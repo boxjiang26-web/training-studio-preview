@@ -4,6 +4,8 @@ server.err
 server.log
 app.js
 acceptance*.json
+sim-report*.json
+sim-morning-summary*.md
 .env*
 *.sqlite*
 *.log

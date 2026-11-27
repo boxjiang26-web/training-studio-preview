@@ -1,9 +1,9 @@
 import {testRoster} from './test-roster.mjs';
 import assert from 'node:assert/strict';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 const testName=await testRoster(base);
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await launchTestBrowser();
 try{
  const p=await browser.newPage();await p.goto(base);
  await p.getByText('新建学员档案',{exact:true}).click();

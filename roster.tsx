@@ -54,6 +54,7 @@ export function Roster({ students, sid, choose, counts }: RosterProps) {
               return (
                 <option key={representative.key} value={representative.id}>
                   {representative.name}
+                  {representative.isSimulated ? ' · [模拟]' : ''}
                   {hasDuplicateName ? ' · #' + representative.id : ''}
                   {unread ? ' · 未读 ' + unread : ''}
                 </option>

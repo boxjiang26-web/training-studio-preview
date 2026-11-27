@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { launchTestBrowser } from './test-browser.mjs';
 import { testRoster } from './test-roster.mjs';
 import { calculateEpley1RM, computeSessionMetrics } from './strength.mjs';
 
@@ -57,7 +57,7 @@ const studentAToken = (await req('trial', '', { student: studentA })).data.token
 const studentBToken = (await req('trial', '', { student: studentB })).data.token;
 
 const customName = `箱式深蹲-${Date.now().toString(36)}`;
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchTestBrowser();
 
 try {
   // 2. Permission check: student cannot create custom exercise.

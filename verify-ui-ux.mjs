@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { launchTestBrowser } from './test-browser.mjs';
 
 const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
 
@@ -47,7 +47,7 @@ await req('feedback', s2Token, { day: today, plan: s2Plan.id, rpe: 9, note: '非
 // Verify student cannot access coach overview API (403).
 assert.equal((await req(`coach/overview?day=${today}`, s1Token)).status, 403);
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchTestBrowser();
 try {
   // 1. Coach desktop workbench: 2-column grid, KPIs, high-RPE alert, clickable jump.
   const coach = await browser.newPage({ viewport: { width: 1280, height: 900 } });

@@ -1,8 +1,8 @@
 import {testRoster} from './test-roster.mjs';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-const base=process.env.STUDIO_URL||'http://127.0.0.1:4186', browser=await chromium.launch({channel:'chrome',headless:true});
+const base=process.env.STUDIO_URL||'http://127.0.0.1:4186', browser=await launchTestBrowser({headless:true});
 const testName=await testRoster(base);
 async function openView(url,mobile=false){const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile});const p=await context.newPage();p.on('request',r=>{const t=r.headers()['x-studio-session'];if(t)p.trialToken=t});await p.goto(url);await p.getByRole('heading',{level:1,name:mobile?'我的训练':'训练编排',exact:true}).waitFor();return p;}
 try{

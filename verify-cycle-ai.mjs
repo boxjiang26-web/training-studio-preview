@@ -1,6 +1,6 @@
 import {testRoster} from './test-roster.mjs';
 import assert from 'node:assert/strict';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 const testName=await testRoster(base);
 async function req(path,body,token=''){return fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)})}
@@ -19,7 +19,7 @@ for(const [i,k] of ['甲','乙'].entries()){
  for(const [j,r] of rows.entries())await api('coach/memory/review',{student,id:r.id,rev:r.rev,note:j?'拒绝的建议'+k:note,status:j?'已拒绝':'已接受'},coach);
  pair.push({name,student,cycle,token,goal,note});
 }
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await launchTestBrowser();
 try{await Promise.all(pair.map(async(s,i)=>{
  const other=pair[1-i];const p=await browser.newPage();await p.goto(base);await p.getByLabel('当前学员').selectOption(String(s.student));await p.getByRole('button',{name:'多周训练周期'}).click();const dlg=p.getByRole('dialog',{name:'多周训练周期'});
  await dlg.getByLabel('当前周期').selectOption(s.cycle);await dlg.getByLabel('编排周次').selectOption('1');

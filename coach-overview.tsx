@@ -4,9 +4,13 @@ import type { ApiClient } from './types';
 interface OverviewStudentRow {
   id: number;
   name: string;
+  isSimulated?: boolean;
+  injuryTags?: string[];
   status: 'completed' | 'pending' | 'draft' | 'rest';
   rpe: number | null;
   volumeKg: number | null;
+  painLevel?: number | null;
+  painAreas?: string[];
   unread: number;
   readinessScore?: number | null;
 }
@@ -28,6 +32,15 @@ interface LowReadinessAlert {
   soreness: number;
 }
 
+interface PainAlert {
+  id: number;
+  name: string;
+  day: string;
+  level: number;
+  areas: string[];
+  note: string;
+}
+
 interface OverviewData {
   day: string;
   totalStudents: number;
@@ -35,6 +48,7 @@ interface OverviewData {
   completedToday: number;
   highRpeAlerts: HighRpeAlert[];
   lowReadinessAlerts?: LowReadinessAlert[];
+  painAlerts?: PainAlert[];
   unreadMessages: number;
   pendingMemories: number;
   rosterToday: OverviewStudentRow[];
@@ -79,7 +93,8 @@ export function CoachOverview({
 
   if (!data) return null;
 
-  const alertCount = data.highRpeAlerts.length + (data.lowReadinessAlerts?.length || 0);
+  const alertCount =
+    data.highRpeAlerts.length + (data.lowReadinessAlerts?.length || 0) + (data.painAlerts?.length || 0);
   const todoCount = data.unreadMessages + data.pendingMemories;
 
   return (
@@ -111,7 +126,7 @@ export function CoachOverview({
           <strong>{data.completedToday}</strong>
         </div>
         <div className={`kpi-card ${alertCount > 0 ? 'kpi-warn' : ''}`}>
-          <small>疲劳 / 状态预警</small>
+          <small>疲劳 / 疼痛 / 状态预警</small>
           <strong>{alertCount}</strong>
         </div>
         <div className="kpi-card">
@@ -155,6 +170,22 @@ export function CoachOverview({
         </div>
       )}
 
+      {(data.painAlerts || []).length > 0 && (
+        <div className="alert-strip pain-strip">
+          <strong>近 7 日疼痛预警（≥4 分）：</strong>
+          {(data.painAlerts || []).slice(0, 6).map((alert) => (
+            <button
+              type="button"
+              key={`p-${alert.id}-${alert.day}`}
+              className="alert-chip"
+              onClick={() => onSelectStudent(alert.id, alert.day)}
+            >
+              {alert.name} · {alert.day.slice(5)} {alert.areas.join('、')}（疼痛 {alert.level}/10）
+            </button>
+          ))}
+        </div>
+      )}
+
       {expanded && (
         <div className="overview-roster">
           {data.rosterToday.length === 0 ? (
@@ -167,10 +198,18 @@ export function CoachOverview({
                 className={`overview-row status-${row.status} ${row.id === selectedStudentId ? 'is-selected' : ''}`}
                 onClick={() => onSelectStudent(row.id, today)}
               >
-                <span className="ov-name">{row.name}</span>
+                <span className="ov-name">
+                  {row.name}
+                  {row.isSimulated && <span className="sim-badge">模拟</span>}
+                </span>
                 <span className="ov-badge">{STATUS_LABEL[row.status]}</span>
                 {row.rpe != null && <small>RPE {row.rpe}</small>}
                 {row.volumeKg != null && <small>{row.volumeKg} kg</small>}
+                {row.painLevel != null && (
+                  <small className="ov-pain">
+                    疼痛 {row.painLevel}/10{row.painAreas?.length ? `(${row.painAreas.join('、')})` : ''}
+                  </small>
+                )}
                 {row.readinessScore != null && <small>状态 {row.readinessScore}</small>}
                 {row.unread > 0 && <small className="ov-unread">未读 {row.unread}</small>}
               </button>

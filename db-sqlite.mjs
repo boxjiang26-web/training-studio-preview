@@ -8,12 +8,16 @@ import { readinessSchema } from './readiness.mjs';
 
 const CORE_SCHEMA = `
 PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS students(
   id INTEGER PRIMARY KEY,
   name TEXT,
   invite TEXT,
   expires INTEGER,
-  archived INTEGER NOT NULL DEFAULT 0
+  archived INTEGER NOT NULL DEFAULT 0,
+  profile TEXT,
+  is_simulated INTEGER NOT NULL DEFAULT 0,
+  sim_persona TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions(
   token TEXT PRIMARY KEY,
@@ -41,7 +45,8 @@ CREATE TABLE IF NOT EXISTS feedback(
   rpe INTEGER,
   note TEXT,
   sets TEXT,
-  set_logs TEXT
+  set_logs TEXT,
+  pain_flags TEXT
 );
 `;
 
@@ -61,9 +66,21 @@ export function createSqliteAdapter(dataDir) {
   if (!studentCols.some((col) => col.name === 'archived')) {
     db.exec('ALTER TABLE students ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
   }
+  if (!studentCols.some((col) => col.name === 'profile')) {
+    db.exec('ALTER TABLE students ADD COLUMN profile TEXT');
+  }
+  if (!studentCols.some((col) => col.name === 'is_simulated')) {
+    db.exec('ALTER TABLE students ADD COLUMN is_simulated INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!studentCols.some((col) => col.name === 'sim_persona')) {
+    db.exec('ALTER TABLE students ADD COLUMN sim_persona TEXT');
+  }
   const feedbackCols = db.prepare('PRAGMA table_info(feedback)').all();
   if (!feedbackCols.some((col) => col.name === 'set_logs')) {
     db.exec('ALTER TABLE feedback ADD COLUMN set_logs TEXT');
+  }
+  if (!feedbackCols.some((col) => col.name === 'pain_flags')) {
+    db.exec('ALTER TABLE feedback ADD COLUMN pain_flags TEXT');
   }
   db.exec(INDEX_SCHEMA);
 

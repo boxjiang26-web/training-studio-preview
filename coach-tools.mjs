@@ -4,6 +4,7 @@ import {aiWeek,aiSchema} from './ai-week.mjs';
 import {assessments,assessmentSchema} from './assessments.mjs';
 import {computeSessionMetrics} from './strength.mjs';
 import {isLowReadiness} from './readiness.mjs';
+import {isPainAlert,normalizeStudentProfile} from './profile-pain.mjs';
 import {randomUUID} from 'node:crypto';
 
 export const coachSchema=cycleSchema+memorySchema+aiSchema+assessmentSchema+`
@@ -23,11 +24,13 @@ export async function coachTools({one,all,run},route,body,url,post,owner){
     const day=url.searchParams.get('day');checkDay(day);
     const weekAgoDate=new Date(day+'T00:00:00Z');weekAgoDate.setUTCDate(weekAgoDate.getUTCDate()-6);
     const weekAgo=weekAgoDate.toISOString().slice(0,10);
-    const activeStudents=await all('SELECT id,name FROM students WHERE archived=0 ORDER BY id DESC');
-    const todayPlans=await all(`SELECT p.owner,p.items,f.rpe,f.sets,f.set_logs FROM plans p LEFT JOIN feedback f ON f.plan=p.id WHERE p.day=? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day)`,day);
+    const activeStudents=await all('SELECT id,name,profile,is_simulated FROM students WHERE archived=0 ORDER BY id DESC');
+    const todayPlans=await all(`SELECT p.owner,p.items,f.rpe,f.sets,f.set_logs,f.pain_flags FROM plans p LEFT JOIN feedback f ON f.plan=p.id WHERE p.day=? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day)`,day);
     const todayDrafts=await all('SELECT owner FROM drafts WHERE day=?',day);
     const highRpeRows=await all(`SELECT s.id,s.name,p.day,f.rpe FROM feedback f JOIN plans p ON p.id=f.plan JOIN students s ON s.id=p.owner WHERE s.archived=0 AND p.day BETWEEN ? AND ? AND f.rpe>=9 ORDER BY p.day DESC,f.rpe DESC LIMIT 12`,weekAgo,day);
-    const unreadRows=await all("SELECT student,COUNT(*) AS count FROM messages WHERE sender='student' AND seen=0 GROUP BY student");
+    const painRawRows=await all(`SELECT s.id,s.name,p.day,f.pain_flags FROM feedback f JOIN plans p ON p.id=f.plan JOIN students s ON s.id=p.owner WHERE s.archived=0 AND p.day BETWEEN ? AND ? AND f.pain_flags IS NOT NULL ORDER BY p.day DESC`,weekAgo,day);
+    const painAlerts=painRawRows.map(r=>({id:r.id,name:r.name,day:r.day,pain:decode(r.pain_flags)})).filter(r=>isPainAlert(r.pain)).slice(0,12).map(r=>({id:r.id,name:r.name,day:r.day,level:r.pain.level,areas:r.pain.areas,note:r.pain.note||''}));
+    const unreadRows=await all("SELECT m.student,COUNT(*) AS count FROM messages m JOIN students s ON s.id=m.student WHERE s.archived=0 AND m.sender='student' AND m.seen=0 GROUP BY m.student");
     const pendingMemRow=await one("SELECT COUNT(*) AS count FROM training_memory m JOIN students s ON s.id=m.student WHERE s.archived=0 AND m.status='待审核'");
     const readinessRows=await all('SELECT r.student,s.name,r.day,r.sleep,r.fatigue,r.soreness,r.mood,r.score FROM readiness r JOIN students s ON s.id=r.student WHERE s.archived=0 AND r.day=?',day);
     const readinessByStudent=new Map(readinessRows.map(r=>[r.student,r]));
@@ -38,17 +41,19 @@ export async function coachTools({one,all,run},route,body,url,post,owner){
     let pendingToday=0,completedToday=0;
     const rosterToday=activeStudents.map(s=>{
       const p=planByStudent.get(s.id);
-      let status='rest',rpe=null,volumeKg=null;
+      const profile=s.profile?decode(s.profile):null;
+      let status='rest',rpe=null,volumeKg=null,painLevel=null,painAreas=[];
       if(p){
         if(p.rpe!=null){
           status='completed';completedToday++;rpe=p.rpe;
           if(p.set_logs){const m=computeSessionMetrics(decode(p.items),decode(p.set_logs));if(m.totalVolumeKg>0)volumeKg=m.totalVolumeKg}
+          if(p.pain_flags){const pf=decode(p.pain_flags);if(pf?.level!=null){painLevel=pf.level;painAreas=pf.areas||[]}}
         }else{status='pending';pendingToday++}
       }else if(draftSet.has(s.id)){status='draft'}
-      return {id:s.id,name:s.name,status,rpe,volumeKg,readinessScore:readinessByStudent.get(s.id)?.score??null,unread:unreadByStudent.get(s.id)||0};
+      return {id:s.id,name:s.name,isSimulated:Boolean(s.is_simulated),injuryTags:profile?.injuryTags||[],status,rpe,volumeKg,painLevel,painAreas,readinessScore:readinessByStudent.get(s.id)?.score??null,unread:unreadByStudent.get(s.id)||0};
     });
     const unreadMessages=unreadRows.reduce((sum,r)=>sum+Number(r.count),0);
-    return {day,totalStudents:activeStudents.length,pendingToday,completedToday,highRpeAlerts:highRpeRows,lowReadinessAlerts,unreadMessages,pendingMemories:Number(pendingMemRow?.count||0),rosterToday};
+    return {day,totalStudents:activeStudents.length,pendingToday,completedToday,highRpeAlerts:highRpeRows,lowReadinessAlerts,painAlerts,unreadMessages,pendingMemories:Number(pendingMemRow?.count||0),rosterToday};
   }
   if(route==='/api/coach/personal-report'&&!post){
     const id=Number(url.searchParams.get('student')),start=url.searchParams.get('start'),end=url.searchParams.get('end');
@@ -89,10 +94,21 @@ export async function coachTools({one,all,run},route,body,url,post,owner){
     requireValue(updated,'学员不存在',404);
     return updated;
   }
+  if(route==='/api/coach/student/profile'&&post){
+    const sid=Number(body.student);
+    const existing=await one('SELECT id FROM students WHERE id=?',sid);
+    requireValue(existing,'学员不存在',404);
+    const profile=normalizeStudentProfile(body.profile);
+    await run('UPDATE students SET profile=? WHERE id=?',profile?JSON.stringify(profile):null,sid);
+    return {id:sid,profile};
+  }
   if(route==='/api/coach/student/archive'&&post){
     const sid=Number(body.student),archived=body.archived?1:0;
     const updated=await one('UPDATE students SET archived=? WHERE id=? RETURNING id,archived',archived,sid);
     requireValue(updated,'学员不存在',404);
+    if(archived===1){
+      await run('UPDATE students SET invite=NULL,expires=NULL WHERE id=?',sid);
+    }
     return {id:updated.id,archived:Boolean(updated.archived)};
   }
   if(route==='/api/coach/resources'&&!post){

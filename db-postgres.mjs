@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS students(
   name TEXT NOT NULL,
   invite TEXT,
   expires BIGINT,
-  archived INTEGER NOT NULL DEFAULT 0
+  archived INTEGER NOT NULL DEFAULT 0,
+  profile JSONB,
+  is_simulated INTEGER NOT NULL DEFAULT 0,
+  sim_persona JSONB
 );
 CREATE TABLE IF NOT EXISTS sessions(
   token TEXT PRIMARY KEY,
@@ -40,7 +43,8 @@ CREATE TABLE IF NOT EXISTS feedback(
   rpe INTEGER NOT NULL,
   note TEXT NOT NULL,
   sets JSONB NOT NULL,
-  set_logs JSONB
+  set_logs JSONB,
+  pain_flags JSONB
 );
 `;
 
@@ -112,7 +116,11 @@ export async function createPostgresAdapter(connectionString = process.env.DATAB
   await pool.query(CORE_SCHEMA);
   await pool.query(coachSchema + messageSchema(true) + customExerciseSchema + readinessSchema);
   await pool.query('ALTER TABLE students ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE students ADD COLUMN IF NOT EXISTS profile JSONB');
+  await pool.query('ALTER TABLE students ADD COLUMN IF NOT EXISTS is_simulated INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE students ADD COLUMN IF NOT EXISTS sim_persona JSONB');
   await pool.query('ALTER TABLE feedback ADD COLUMN IF NOT EXISTS set_logs JSONB');
+  await pool.query('ALTER TABLE feedback ADD COLUMN IF NOT EXISTS pain_flags JSONB');
   await pool.query(INDEX_SCHEMA);
 
   const poolOps = bindClientOps(pool);

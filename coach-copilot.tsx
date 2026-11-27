@@ -5,6 +5,9 @@ interface CopilotTurn {
   role: 'user' | 'assistant';
   content: string;
   toolTrace?: Array<{ tool: string; summary: string }>;
+  modelMode?: 'live' | 'local';
+  modelName?: string;
+  fallbackReason?: string;
 }
 
 interface CoachCopilotProps {
@@ -12,6 +15,7 @@ interface CoachCopilotProps {
   student: number;
   name?: string;
   day: string;
+  aiStatus?: { configured: boolean; model: string };
   onDraftUpdated: (studentId: number, targetDay: string) => void;
 }
 
@@ -21,7 +25,7 @@ const QUICK_PROMPTS = [
   '为当日生成一套低负荷恢复课草稿',
 ];
 
-export function CoachCopilot({ api, student, name, day, onDraftUpdated }: CoachCopilotProps) {
+export function CoachCopilot({ api, student, name, day, aiStatus, onDraftUpdated }: CoachCopilotProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [turns, setTurns] = useState<CopilotTurn[]>([]);
@@ -62,6 +66,9 @@ export function CoachCopilot({ api, student, name, day, onDraftUpdated }: CoachC
           role: 'assistant',
           content: result.reply,
           toolTrace: result.toolTrace || [],
+          modelMode: result.modelMode,
+          modelName: result.modelName,
+          fallbackReason: result.fallbackReason,
         },
       ]);
       if (result.draftUpdated) {
@@ -97,7 +104,11 @@ export function CoachCopilot({ api, student, name, day, onDraftUpdated }: CoachC
           </div>
 
           <small>
-            当前日期 {day} · 副驾驶可查档案、检索动作库并写入教练草稿（严禁直接发布，仍需教练审核发布）。
+            当前日期 {day} ·{' '}
+            {aiStatus?.configured
+              ? `外部模型就绪（${aiStatus.model}）`
+              : `未配置外部模型密钥（默认本地工具兜底，配置 DEEPSEEK_API_KEY 后将启用 ${aiStatus?.model || 'deepseek-chat'}）`}
+            · 副驾驶仅写入草稿，绝不直接发布。
           </small>
 
           <div className="copilot-chips">
@@ -118,7 +129,15 @@ export function CoachCopilot({ api, student, name, day, onDraftUpdated }: CoachC
             {turns.length === 0 && <p>输入自然语言指令，例如「把明天的下肢课改成无器械恢复草稿」。</p>}
             {turns.map((turn, idx) => (
               <div key={idx} className={turn.role === 'user' ? 'bubble mine' : 'bubble'}>
-                <small>{turn.role === 'user' ? '教练' : 'AI 副驾驶'}</small>
+                <small>
+                  {turn.role === 'user'
+                    ? '教练'
+                    : turn.modelMode === 'live'
+                      ? `AI 副驾驶 · 真实模型（${turn.modelName || 'deepseek-chat'}）`
+                      : turn.modelMode === 'local'
+                        ? `AI 副驾驶 · 本地规则兜底（${turn.fallbackReason || '本地模式'}）`
+                        : 'AI 副驾驶'}
+                </small>
                 {turn.toolTrace && turn.toolTrace.length > 0 && (
                   <div className="tool-trace">
                     {turn.toolTrace.map((trace, i) => (

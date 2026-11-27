@@ -9,8 +9,10 @@ export async function messages({one,all,run},url,b,owner,post){
  const sender=owner===0?'coach':'student',incoming=owner===0?'student':'coach';
  const route=url.pathname;
  if(route==='/api/messages/unread'&&!post){
-   const scope=owner===0?[]:[owner];
-   return {counts:await all('SELECT student,COUNT(*) AS count FROM messages WHERE sender=? AND seen=0'+(scope.length?' AND student=?':'')+' GROUP BY student',incoming,...scope)};
+   if(owner===0){
+     return {counts:await all("SELECT m.student,COUNT(*) AS count FROM messages m JOIN students s ON s.id=m.student WHERE s.archived=0 AND m.sender='student' AND m.seen=0 GROUP BY m.student")};
+   }
+   return {counts:await all('SELECT student,COUNT(*) AS count FROM messages WHERE sender=? AND seen=0 AND student=? GROUP BY student',incoming,owner)};
  }
  const student=Number(post?(b.student??owner):(url.searchParams.get('student')??owner));
  check(owner===0||student===owner,'无权访问该对话',403);

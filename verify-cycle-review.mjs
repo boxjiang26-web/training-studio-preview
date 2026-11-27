@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 let token='';
 function request(route,body){return fetch(base+'/api/'+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)})}
@@ -10,7 +10,7 @@ const fixtures=[
  {name:'周知夏（周期AI测试·晨练）',goal:'协调下肢发力',metric:'立定跳远',unit:'厘米',scores:[180,187],rpe:8,done:1,note:'下周期先巩固落地控制，每周复核跳远表现。'},
  {name:'许远航（周期AI测试·晚练）',goal:'加强核心耐力',metric:'平板支撑',unit:'秒',scores:[45,57],rpe:5,done:3,note:'下周期延续核心耐力练习，每周复核支撑时长。'}
 ];
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await launchTestBrowser();
 try {
  for(const f of fixtures){
    f.student=students.find(s=>s.name===f.name).id;

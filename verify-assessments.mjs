@@ -1,9 +1,9 @@
 import {testRoster} from './test-roster.mjs';
 import assert from 'node:assert/strict';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 const url=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 const testName=await testRoster(url);
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await launchTestBrowser();
 try{
   const page=await browser.newPage();await page.goto(url);
   const names=['甲','乙'].map(n=>testName('测评',n)),ids=[];

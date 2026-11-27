@@ -16,7 +16,11 @@
     "typecheck": "tsc --noEmit",
     "verify:phase0": "node verify-phase0.mjs",
     "verify:all": "node verify-all.mjs",
-    "verify:ai": "node verify-all.mjs --include-ai"
+    "verify:ai": "node verify-all.mjs --include-ai",
+    "sim:status": "node simulate-athletes.mjs --status",
+    "sim:seed": "node simulate-athletes.mjs --seed --weeks 3",
+    "sim:step": "node simulate-athletes.mjs --step",
+    "sim:clear": "node simulate-athletes.mjs --clear"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

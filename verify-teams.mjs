@@ -1,10 +1,10 @@
 import {testRoster} from './test-roster.mjs';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 const testName=await testRoster(base);
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await launchTestBrowser();
 try{
  const coach=await browser.newPage();await coach.goto(base);
  const label=Date.now().toString(36), students=[];

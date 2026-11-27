@@ -47,15 +47,43 @@ export interface SessionMetrics {
   exercises: ExerciseMetrics[];
 }
 
+export interface StudentProfile {
+  gender: string;
+  birthYear: number | null;
+  heightCm: number | null;
+  weightKg: number | null;
+  trainingLevel: string;
+  primaryGoal: string;
+  injuryTags: string[];
+  injuryNotes: string;
+}
+
+export interface PainFlags {
+  areas: string[];
+  level: number;
+  note: string;
+}
+
+export interface AiStatusInfo {
+  configured: boolean;
+  model: string;
+}
+
 export interface Student {
   id: number;
   name: string;
+  profile?: StudentProfile | null;
+  isSimulated?: boolean;
 }
 
 export interface MeResponse {
   studentId: number;
   coach: boolean;
   name: string;
+  profile?: StudentProfile | null;
+  isSimulated?: boolean;
+  ai?: AiStatusInfo;
+  sandboxEnabled?: boolean;
   moves: string[];
   customExercises: CustomExercise[];
   students: Student[];
@@ -80,6 +108,7 @@ export interface SessionFeedback {
   note: string;
   sets: boolean[][];
   setLogs?: SetLogEntry[][] | null;
+  painFlags?: PainFlags | null;
   metrics?: SessionMetrics | null;
 }
 

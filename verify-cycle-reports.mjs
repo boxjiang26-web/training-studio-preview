@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 async function api(route,token,body){return fetch(base+'/api/'+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)})}
 const token=(await (await api('trial','',{})).json()).token;
 const {students}=await (await api('me',token)).json();
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await launchTestBrowser();
 try{
  const cases=[['周知夏','晨练','协调下肢发力','立定跳远','+7厘米'],['许远航','晚练','加强核心耐力','平板支撑','+12秒']];
  for(const [i,[name,lane,goal,metric,delta]] of cases.entries()){

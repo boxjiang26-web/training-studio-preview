@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { launchTestBrowser } from './test-browser.mjs';
 
 const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
 
@@ -30,7 +30,7 @@ assert.equal((await req('readiness', coachToken, { student: s1, day: today, slee
 assert.equal((await req(`readiness?student=${s1}&day=${today}`, s2Token)).status, 403);
 assert.equal((await req('readiness', s2Token, { student: s1, day: today, sleep: 3, fatigue: 3, soreness: 3, mood: 3 })).status, 403);
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchTestBrowser();
 try {
   // 1. Student submits low morning readiness check-in on mobile (390px).
   const mobile = await browser.newPage({

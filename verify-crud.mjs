@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { launchTestBrowser } from './test-browser.mjs';
 
 const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
 
@@ -36,7 +36,7 @@ assert.equal((await req('coach/team/delete', coachToken, { team: 'missing-team' 
 assert.equal((await req('coach/template/delete', coachToken, { template: 'missing-tpl' })).status, 404);
 assert.equal((await req('coach/cycle/delete', coachToken, { student: s1, cycle: 'missing-cycle' })).status, 404);
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchTestBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on('dialog', (d) => d.accept());

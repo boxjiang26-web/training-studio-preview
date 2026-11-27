@@ -1,5 +1,5 @@
 import {testRoster} from './test-roster.mjs';
-import {chromium} from '@playwright/test';
+import {launchTestBrowser} from './test-browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
@@ -15,7 +15,7 @@ for(const [i,name] of names.entries()){
  }
  await api('coach/assessments/confirm',coach,{csv:'姓名,日期,项目,成绩,单位\n'+name+',2026-11-01,跳远,'+(200+i)+',厘米\n'+name+',2026-11-15,跳远,'+(210+i)+',厘米'});
 }
-const browser=await chromium.launch({channel:'chrome'});try{
+const browser=await launchTestBrowser();try{
  const p=await browser.newPage();await p.goto(base);await p.getByRole('button',{name:'个人训练报告'}).click();const dlg=p.getByRole('dialog',{name:'个人训练报告'});
  await dlg.getByLabel('开始日期').fill('2026-11-01');await dlg.getByLabel('结束日期').fill('2026-11-15');
  for(const [i,id] of ids.entries()){

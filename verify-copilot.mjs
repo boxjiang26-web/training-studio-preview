@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { launchTestBrowser } from './test-browser.mjs';
 import { createSqliteAdapter } from './db-sqlite.mjs';
 import { executeCopilotTool } from './coach-copilot.mjs';
 
@@ -97,7 +97,7 @@ const sToken = (await req('trial', '', { student: sid })).data.token;
 // Student cannot call coach copilot (403).
 assert.equal((await req('coach/copilot', sToken, { student: sid, day: '2026-12-28', message: '总结', localOnly: true })).status, 403);
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchTestBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(base);

@@ -13,6 +13,8 @@ import { CoachOverview } from './coach-overview';
 import { RestTimer } from './rest-timer';
 import { CoachReadiness, StudentReadiness } from './readiness-panel';
 import { CoachCopilot } from './coach-copilot';
+import { PAIN_AREA_LIST, ProfileSummaryBadge, StudentProfilePanel } from './profile-panel';
+import { SimSandbox } from './sim-sandbox';
 import { Library, lookup } from './library';
 import { Calendar } from './calendar';
 import {
@@ -139,7 +141,8 @@ function App() {
     }
   }
 
-  const selectedStudentName = me?.students.find((s) => s.id === selectedStudentId)?.name;
+  const selectedStudent = me?.students.find((s) => s.id === selectedStudentId);
+  const selectedStudentName = selectedStudent?.name;
   const totalUnread = Object.values(unreadCounts).reduce((sum, count) => sum + count, 0);
 
   return (
@@ -152,6 +155,17 @@ function App() {
           <button className="openlib" onClick={() => setLibraryOpen(true)}>
             动作库
           </button>
+        )}
+        {me?.coach && me.sandboxEnabled && (
+          <SimSandbox
+            api={api}
+            today={formatLocalDate()}
+            onChanged={async () => {
+              await refreshProfile();
+              setCalendarVersion((v) => v + 1);
+              setDayKey((v) => v + 1);
+            }}
+          />
         )}
         {me && !me.coach && authMode === 'trial' && <a href="/">返回教练工作台</a>}
         {me && authMode === 'password' && (
@@ -274,6 +288,11 @@ function App() {
                     sid={selectedStudentId}
                     choose={setSelectedStudentId}
                     counts={unreadCounts}
+                  />
+
+                  <ProfileSummaryBadge
+                    profile={selectedStudent?.profile}
+                    isSimulated={selectedStudent?.isSimulated}
                   />
 
                   <details>
@@ -451,6 +470,7 @@ function App() {
                       student={selectedStudentId}
                       name={selectedStudentName}
                       day={day}
+                      aiStatus={me.ai}
                       onDraftUpdated={(studentId, targetDay) => {
                         setCalendarVersion((v) => v + 1);
                         if (studentId === selectedStudentId) {
@@ -466,6 +486,16 @@ function App() {
 
                   <div className="profiletools">
                     <h3>测评与报告</h3>
+                    <StudentProfilePanel
+                      api={api}
+                      studentId={selectedStudentId}
+                      studentName={selectedStudentName}
+                      profile={selectedStudent?.profile}
+                      onSaved={async () => {
+                        await refreshProfile(selectedStudentId);
+                        setCalendarVersion((v) => v + 1);
+                      }}
+                    />
                     <CoachReports key={'report-' + selectedStudentId} api={api} student={selectedStudentId} />
                     <PersonalReport api={api} students={me.students} sid={selectedStudentId} day={day} />
                     <CoachReadiness key={'readiness-' + selectedStudentId} api={api} student={selectedStudentId} day={day} />
@@ -587,6 +617,10 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
   const [setLogs, setSetLogs] = useState<SetLogEntry[][]>([]);
   const [note, setNote] = useState('');
   const [rpe, setRpe] = useState(5);
+  const [painAreas, setPainAreas] = useState<string[]>([]);
+  const [painLevel, setPainLevel] = useState(4);
+  const [painNote, setPainNote] = useState('');
+  const [painOpen, setPainOpen] = useState(false);
   const [previewName, setPreviewName] = useState('');
   const [restoredDraft, setRestoredDraft] = useState(false);
   const [restTimer, setRestTimer] = useState<{ exerciseName: string; initialSec: number; triggerKey: number } | null>(null);
@@ -606,12 +640,28 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
     return `studio-workout-draft:v1:${me.studentId}:${day}:${planId}`;
   }
 
-  function persistLocalDraft(planId: number, nextSetLogs: SetLogEntry[][], nextRpe: number, nextNote: string) {
+  function persistLocalDraft(
+    planId: number,
+    nextSetLogs: SetLogEntry[][],
+    nextRpe: number,
+    nextNote: string,
+    nextPainAreas = painAreas,
+    nextPainLevel = painLevel,
+    nextPainNote = painNote
+  ) {
     if (me.coach) return;
     try {
       localStorage.setItem(
         draftStorageKey(planId),
-        JSON.stringify({ setLogs: nextSetLogs, rpe: nextRpe, note: nextNote, savedAt: Date.now() })
+        JSON.stringify({
+          setLogs: nextSetLogs,
+          rpe: nextRpe,
+          note: nextNote,
+          painAreas: nextPainAreas,
+          painLevel: nextPainLevel,
+          painNote: nextPainNote,
+          savedAt: Date.now(),
+        })
       );
     } catch {
       // Ignore storage quota or private-mode failures.
@@ -650,6 +700,14 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
               initialLogs = createInitialSetLogs(data.plan.items, saved.setLogs);
               if (Number.isInteger(saved.rpe) && saved.rpe >= 1 && saved.rpe <= 10) setRpe(saved.rpe);
               if (typeof saved.note === 'string') setNote(saved.note);
+              if (Array.isArray(saved.painAreas)) {
+                setPainAreas(saved.painAreas);
+                if (saved.painAreas.length > 0) setPainOpen(true);
+              }
+              if (Number.isInteger(saved.painLevel) && saved.painLevel >= 1 && saved.painLevel <= 10) {
+                setPainLevel(saved.painLevel);
+              }
+              if (typeof saved.painNote === 'string') setPainNote(saved.painNote);
               setRestoredDraft(true);
             }
           }
@@ -964,6 +1022,10 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
                       setSetLogs(createInitialSetLogs(state.plan!.items));
                       setRpe(5);
                       setNote('');
+                      setPainAreas([]);
+                      setPainLevel(4);
+                      setPainNote('');
+                      setPainOpen(false);
                     }}
                   >
                     清空暂存
@@ -1134,6 +1196,12 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
                   {state.feedback.metrics && state.feedback.metrics.totalVolumeKg > 0
                     ? ` · 总容量 ${state.feedback.metrics.totalVolumeKg} kg`
                     : ''}
+                  {state.feedback.painFlags && state.feedback.painFlags.areas.length > 0 && (
+                    <div className="feedback-pain-tag">
+                      疼痛/不适标记：{state.feedback.painFlags.areas.join('、')}（{state.feedback.painFlags.level}/10）
+                      {state.feedback.painFlags.note ? ` · ${state.feedback.painFlags.note}` : ''}
+                    </div>
+                  )}
                   <p>{state.feedback.note}</p>
                   <small>反馈编号 {state.feedback.id}</small>
                 </output>
@@ -1156,6 +1224,79 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
                       ))}
                     </select>
                   </label>
+                  <details
+                    className="pain-picker"
+                    open={painOpen}
+                    onToggle={(event) => setPainOpen(event.currentTarget.open)}
+                  >
+                    <summary>
+                      身体疼痛 / 不适标记（可选{painAreas.length > 0 ? ` · 已选 ${painAreas.join('、')}` : ''}）
+                    </summary>
+                    <div className="pain-chip-grid">
+                      {PAIN_AREA_LIST.map((area) => {
+                        const active = painAreas.includes(area);
+                        return (
+                          <button
+                            key={area}
+                            type="button"
+                            aria-pressed={active}
+                            className={`pain-chip ${active ? 'is-active' : ''}`}
+                            onClick={() => {
+                              const nextAreas = active
+                                ? painAreas.filter((item) => item !== area)
+                                : [...painAreas, area];
+                              setPainAreas(nextAreas);
+                              if (state?.plan) {
+                                persistLocalDraft(state.plan.id, setLogs, rpe, note, nextAreas, painLevel, painNote);
+                              }
+                            }}
+                          >
+                            {area}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {painAreas.length > 0 && (
+                      <div className="editor-row" style={{ marginTop: 8 }}>
+                        <label>
+                          疼痛程度 (1–10)
+                          <select
+                            aria-label="疼痛程度"
+                            value={painLevel}
+                            onChange={(event) => {
+                              const nextLevel = Number(event.target.value);
+                              setPainLevel(nextLevel);
+                              if (state?.plan) {
+                                persistLocalDraft(state.plan.id, setLogs, rpe, note, painAreas, nextLevel, painNote);
+                              }
+                            }}
+                          >
+                            {Array.from({ length: 10 }, (_, idx) => (
+                              <option key={idx + 1} value={idx + 1}>
+                                {idx + 1} {idx + 1 >= 4 ? '（提醒教练）' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label style={{ flex: 1, minWidth: 160 }}>
+                          疼痛说明
+                          <input
+                            aria-label="疼痛说明"
+                            maxLength={200}
+                            placeholder="如：深蹲底端右膝前侧刺痛"
+                            value={painNote}
+                            onChange={(event) => {
+                              const nextPainNote = event.target.value;
+                              setPainNote(nextPainNote);
+                              if (state?.plan) {
+                                persistLocalDraft(state.plan.id, setLogs, rpe, note, painAreas, painLevel, nextPainNote);
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </details>
                   <label style={{ display: 'grid' }}>
                     训练备注
                     <textarea
@@ -1177,6 +1318,10 @@ function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: 
                         setLogs,
                         rpe,
                         note,
+                        painFlags:
+                          painAreas.length > 0
+                            ? { areas: painAreas, level: painLevel, note: painNote }
+                            : null,
                       })
                     }
                   >

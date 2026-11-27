@@ -47,3 +47,22 @@ catalog.json 是动作目录的共同来源。改动作后提交这个文件，�
 确认发布按单周事务执行。遇到已有草稿或计划的训练日会整周回滚；已发布周锁定。学员手机页可从「已发布周期周」跳转对应周，也可用日历的上一周、下一周浏览。运行 node verify-cycles.mjs 可复验两个合成学员的复制、调整、发布、切周和归属隔离。
 ## 多周周期中的 AI 编排
 从教练的学员档案进入「多周训练周期」，选择目标周期和要编排的周，点击「AI 生成本周草稿」。使用服务端 DeepSeek 配置，发送该周期的目标、周次、目标周之前七天该学员最新发布的日计划、完成组数、反馈和 RPE，以及已接受的训练记忆。未提交反馈的训练日保留为待反馈。生成结果保存为该周期的教练草稿，「本周编排依据」保留当次参考快照。逐日编辑后可保存或确认发布。运行 node verify-cycle-ai.mjs 可用两名独立合成学员和真实模型验证数据归属、修改和发布。
+## 学员体征伤病档案与课后疼痛标记（Phase 4）
+教练可在左侧「测评与报告 → 体征与伤病档案」维护性别、出生年份、身高、体重、训练水平、核心目标与伤病禁忌部位；学员在手机端提交训练反馈时可按常见部位多选疼痛点并标注 1–10 疼痛程度（自动随 `localStorage` 暂存防丢失）。疼痛 ≥4 分自动触发教练「今日工作台总览」近 7 日疼痛预警，并脱敏注入训练记忆建议、AI 周/周期编排及 AI 副驾驶以主动避伤。
+
+## DeepSeek 环境变量与夜间虚拟学员沙盒（Harness CLI）
+服务端与 CLI 启动时会自动读取工作区根目录的 `.env`（已被 `.gitignore` 忽略，严禁提交密钥）：
+```env
+DEEPSEEK_API_KEY=你的密钥
+DEEPSEEK_MODEL=deepseek-chat
+# 可选：自定义兼容端点
+# DEEPSEEK_BASE_URL=https://api.deepseek.com
+```
+- **网页交互入口**：在免登录试验模式下，点击教练页头「虚拟学员沙盒」可一键初始化 7 名差异化典型虚拟学员（含近 1–4 周历史、疼痛/低状态/高 RPE 波动与「模拟测试团」）、触发虚拟学员完成今日打卡并回复教练消息，以及一键清场（所有虚拟学员均打标 `is_simulated=1` 并显示 `[模拟]` 徽章，清场绝不触碰真实学员）。
+- **夜间 Harness 无人值守 CLI**（另一台电脑拉取最新代码并配好 `.env` 后可直接执行）：
+  - 初始化 3 周历史并驱动 7 天 DeepSeek 虚拟学员连续模拟，同时输出 JSON 报告：
+    `node simulate-athletes.mjs --seed --step --weeks 3 --days 7 --json --report sim-report.json`
+  - 常用快捷命令：`npm run sim:status`、`npm run sim:seed`、`npm run sim:step`、`npm run sim:clear`
+  - 仅跑本地确定性仿真（不消耗模型额度）：追加 `--local-only`
+  - 全量核心回归（自动兼容本机 Chrome / Edge）：`npm run verify:all`；含真实 DeepSeek 套件：`npm run verify:ai`
+  - 面向 DeepSeek Harness 的完整夜间无人值守操作与验收手册见 `docs/deepseek-harness-guide.md`。

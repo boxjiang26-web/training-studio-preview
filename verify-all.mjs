@@ -17,6 +17,8 @@ const CORE_SCRIPTS = [
   'verify-readiness.mjs',
   'verify-auth.mjs',
   'verify-copilot.mjs',
+  'verify-profile-pain.mjs',
+  'verify-simulator.mjs',
   'verify.mjs',
   'verify-library.mjs',
   'verify-teams.mjs',

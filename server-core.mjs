@@ -19,6 +19,15 @@ import {
 } from './strength.mjs';
 import { handleReadiness } from './readiness.mjs';
 import { runCoachCopilot } from './coach-copilot.mjs';
+import { getDeepSeekConfig } from './ai-config.mjs';
+import { isPainAlert, normalizePainFlags } from './profile-pain.mjs';
+import {
+  clearSimulatedData,
+  getSimulationStatus,
+  isSimulatorEnabled,
+  seedSimulatedRoster,
+  stepSimulationDay,
+} from './simulator.mjs';
 import {
   extractSessionToken,
   handleAuthRoute,
@@ -155,8 +164,9 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
     check(isTrialAuthEnabled(), '当前已启用正式认证，试验切换已关闭', 403);
     const id = body.student ?? 0;
     check(
-      Number.isInteger(id) && (id === 0 || Boolean(await db.one('SELECT id FROM students WHERE id = ?', id))),
-      '学员不存在',
+      Number.isInteger(id) &&
+        (id === 0 || Boolean(await db.one('SELECT id FROM students WHERE id = ? AND archived = 0', id))),
+      '学员不存在或已归档',
       404
     );
     const token = randomBytes(32).toString('hex');
@@ -166,6 +176,11 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
   }
 
   check(owner !== undefined, isPasswordAuthEnabled() ? '请先登录工作台' : '请刷新试验页面', 401);
+
+  if (owner > 0) {
+    const activeOwner = await db.one('SELECT id, archived FROM students WHERE id = ?', owner);
+    check(Boolean(activeOwner) && !activeOwner.archived, '该学员档案已归档或已失效', 403);
+  }
 
   if (route === '/api/cycle-reports' && !isPost) {
     return studentReports(db.all, owner);
@@ -187,6 +202,23 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
   if (route === '/api/coach/copilot' && isPost) {
     return runCoachCopilot(db, body, owner);
   }
+  if (route.startsWith('/api/coach/sim/')) {
+    check(owner === 0, '仅教练可用', 403);
+    check(isSimulatorEnabled(), '当前未启用虚拟学员沙盒', 403);
+    if (route === '/api/coach/sim/status' && !isPost) {
+      return getSimulationStatus(db, url.searchParams.get('day') || undefined);
+    }
+    if (route === '/api/coach/sim/seed' && isPost) {
+      return seedSimulatedRoster(db, body);
+    }
+    if (route === '/api/coach/sim/step' && isPost) {
+      return stepSimulationDay(db, body);
+    }
+    if (route === '/api/coach/sim/clear' && isPost) {
+      return clearSimulatedData(db);
+    }
+    check(false, '页面不存在', 404);
+  }
   if (route === '/api/coach/exercises' || route === '/api/coach/exercises/delete') {
     check(owner === 0, '仅教练可用', 403);
     return db.transaction(isPost, (tx) => handleCustomExercises(tx, route, body, isPost, builtinNames));
@@ -205,17 +237,36 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
 
   if (route === '/api/me' && !isPost) {
     const isCoach = owner === 0;
-    const studentRow = isCoach ? null : await db.one('SELECT name FROM students WHERE id = ?', owner);
+    const studentRow = isCoach
+      ? null
+      : await db.one('SELECT name, profile, is_simulated FROM students WHERE id = ?', owner);
     const customExercises = await listCustomExercises(db.all);
+    const aiCfg = getDeepSeekConfig();
+    const mapStudentRow = (row) => ({
+      id: row.id,
+      name: row.name,
+      profile: row.profile ? decodeJson(row.profile) : null,
+      isSimulated: Boolean(row.is_simulated),
+    });
     return {
       studentId: owner,
       coach: isCoach,
       name: isCoach ? '教练' : studentRow.name,
+      profile: isCoach ? null : studentRow?.profile ? decodeJson(studentRow.profile) : null,
+      isSimulated: isCoach ? false : Boolean(studentRow?.is_simulated),
+      ai: { configured: aiCfg.configured, model: aiCfg.model },
+      sandboxEnabled: isSimulatorEnabled(),
       moves: DEFAULT_MOVES,
       customExercises,
-      students: isCoach ? await db.all('SELECT id, name FROM students WHERE archived = 0 ORDER BY id DESC') : [],
+      students: isCoach
+        ? (await db.all('SELECT id, name, profile, is_simulated FROM students WHERE archived = 0 ORDER BY id DESC')).map(
+            mapStudentRow
+          )
+        : [],
       archivedStudents: isCoach
-        ? await db.all('SELECT id, name FROM students WHERE archived = 1 ORDER BY id DESC')
+        ? (await db.all('SELECT id, name, profile, is_simulated FROM students WHERE archived = 1 ORDER BY id DESC')).map(
+            mapStudentRow
+          )
         : [],
     };
   }
@@ -294,6 +345,7 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
     const fb = plan ? await db.one('SELECT * FROM feedback WHERE plan = ?', plan.id) : null;
     const planItems = plan ? decodeJson(plan.items) : null;
     const setLogs = fb?.set_logs ? decodeJson(fb.set_logs) : null;
+    const painFlags = fb?.pain_flags ? decodeJson(fb.pain_flags) : null;
     return {
       draft: owner === 0 && draft ? { rev: draft.rev, items: decodeJson(draft.items) } : null,
       plan: plan ? { id: plan.id, rev: plan.rev, items: planItems } : null,
@@ -305,6 +357,7 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
             note: fb.note,
             sets: decodeJson(fb.sets),
             setLogs,
+            painFlags,
             metrics: setLogs ? computeSessionMetrics(planItems, setLogs) : null,
           }
         : null,
@@ -339,6 +392,9 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
         }
       }
 
+      const normalizedPainFlags =
+        body.painFlags !== undefined && body.painFlags !== null ? normalizePainFlags(body.painFlags) : null;
+
       check(
         Array.isArray(effectiveSets) &&
           effectiveSets.length === items.length &&
@@ -353,36 +409,43 @@ async function handleApi(db, url, body, owner, isPost, req, res, rawToken) {
 
       const setsJson = JSON.stringify(effectiveSets);
       const setLogsJson = normalizedSetLogs ? JSON.stringify(normalizedSetLogs) : null;
+      const painFlagsJson = normalizedPainFlags ? JSON.stringify(normalizedPainFlags) : null;
 
       if (fb) {
         const storedSets = JSON.stringify(decodeJson(fb.sets));
         const storedSetLogs = fb.set_logs ? JSON.stringify(decodeJson(fb.set_logs)) : null;
+        const storedPainFlags = fb.pain_flags ? JSON.stringify(decodeJson(fb.pain_flags)) : null;
         const setLogsMatch = body.setLogs === undefined ? true : storedSetLogs === setLogsJson;
+        const painFlagsMatch = body.painFlags === undefined ? true : storedPainFlags === painFlagsJson;
         check(
           fb.note === body.note &&
             fb.rpe === body.rpe &&
             storedSets === setsJson &&
-            setLogsMatch,
+            setLogsMatch &&
+            painFlagsMatch,
           '已提交过另一条反馈',
           409
         );
         return {
           id: fb.id,
+          painAlert: isPainAlert(fb.pain_flags ? decodeJson(fb.pain_flags) : null),
           metrics: fb.set_logs ? computeSessionMetrics(items, decodeJson(fb.set_logs)) : null,
         };
       }
       const id = randomUUID();
       await tx.run(
-        'INSERT INTO feedback(id, plan, rpe, note, sets, set_logs) VALUES(?,?,?,?,?,?)',
+        'INSERT INTO feedback(id, plan, rpe, note, sets, set_logs, pain_flags) VALUES(?,?,?,?,?,?,?)',
         id,
         plan.id,
         body.rpe,
         body.note,
         setsJson,
-        setLogsJson
+        setLogsJson,
+        painFlagsJson
       );
       return {
         id,
+        painAlert: isPainAlert(normalizedPainFlags),
         metrics: normalizedSetLogs ? computeSessionMetrics(items, normalizedSetLogs) : null,
       };
     });

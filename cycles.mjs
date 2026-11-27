@@ -4,6 +4,7 @@ import { cycleReport } from './cycle-reports.mjs';
 import { previousReview, reviewWeeks } from './cycle-review.mjs';
 import { generateWeek } from './ai-week.mjs';
 import { listCustomExercises, normalizeExerciseItem } from './strength.mjs';
+import { sanitizePainForAi, sanitizeProfileForAi } from './profile-pain.mjs';
 
 const BUILTIN_NAMES = new Set([
   '徒手深蹲',
@@ -112,7 +113,7 @@ function stripId(item) {
 export async function cycles({ one, all, run }, action, body) {
   const { student } = body;
   const person =
-    Number.isInteger(student) && (await one('SELECT id, name FROM students WHERE id = ?', student));
+    Number.isInteger(student) && (await one('SELECT id, name, profile FROM students WHERE id = ?', student));
   check(Boolean(person), '学员不存在');
 
   if (action === 'create') {
@@ -213,7 +214,7 @@ export async function cycles({ one, all, run }, action, body) {
     const first = shift(week, -7);
     const last = shift(week, -1);
     const sessions = await all(
-      `SELECT p.day, p.items, f.rpe, f.note, f.sets
+      `SELECT p.day, p.items, f.rpe, f.note, f.sets, f.pain_flags
        FROM plans p
        LEFT JOIN feedback f ON f.plan = p.id
        WHERE p.owner = ? AND p.day BETWEEN ? AND ?
@@ -226,6 +227,7 @@ export async function cycles({ one, all, run }, action, body) {
 
     const previous = sessions.map((session) => {
       const items = decodeJson(session.items);
+      const painFlags = sanitizePainForAi(session.pain_flags, person.name);
       return {
         day: session.day,
         plan: items.map(({ name, sets, qty, unit, load, loadUnit, targetRpe, restSec, tempo }) => ({
@@ -242,6 +244,7 @@ export async function cycles({ one, all, run }, action, body) {
         completed: session.sets == null ? null : decodeJson(session.sets).flat().filter(Boolean).length,
         rpe: session.rpe,
         note: (session.note || '').replaceAll(person.name, '学员').slice(0, 240),
+        ...(painFlags ? { painFlags } : {}),
       };
     });
 
@@ -258,6 +261,7 @@ export async function cycles({ one, all, run }, action, body) {
       review.goal = review.goal.replaceAll(person.name, '学员');
     }
 
+    const profile = sanitizeProfileForAi(person.profile, person.name);
     const context = {
       previousReview: review,
       cycleWeek: body.idx + 1,
@@ -266,6 +270,7 @@ export async function cycles({ one, all, run }, action, body) {
       previousEnd: last,
       previous,
       memories,
+      ...(profile ? { profile } : {}),
     };
 
     const customExercises = await listCustomExercises(all);

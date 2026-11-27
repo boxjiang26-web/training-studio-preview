@@ -978,6 +978,133 @@ main.coach-container {
   color: #214e40;
 }
 
+.profile-summary {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: #f4f7f1;
+  border: 1px solid #d7e0d4;
+  border-radius: 8px;
+  display: grid;
+  gap: 4px;
+}
+
+.profile-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.profile-goal {
+  color: #2f4a3f;
+}
+
+.injury-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.injury-chip {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: #fde8e8;
+  color: #9b1c1c;
+  border: 1px solid #f8b4b4;
+}
+
+.pain-picker {
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: #fafaf7;
+  border: 1px solid #d9dfd3;
+  border-radius: 8px;
+}
+
+.pain-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.pain-chip {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 13px;
+  border-radius: 999px;
+  background: #eef2eb;
+  color: #234f3f;
+  border: 1px solid #cdd8c9;
+}
+
+.pain-chip.is-active {
+  background: #9b1c1c;
+  color: #ffffff;
+  border-color: #9b1c1c;
+}
+
+.pain-strip {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.feedback-pain-tag {
+  margin: 6px 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #9b1c1c;
+  font-size: 14px;
+}
+
+.ov-pain {
+  color: #9b1c1c;
+  font-weight: 600;
+}
+
+.sim-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #e0f2fe;
+  color: #075985;
+  border: 1px solid #bae6fd;
+}
+
+.model-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  background: #e6f0e8;
+  color: #1f4d3d;
+  font-weight: 600;
+}
+
+.sim-list {
+  margin-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.sim-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #f6f8f2;
+  border: 1px solid #d5ded3;
+  border-radius: 6px;
+}
+
 @media (max-width: 960px) {
   .coach-shell {
     grid-template-columns: 1fr;

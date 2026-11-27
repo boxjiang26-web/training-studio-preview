@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { launchTestBrowser } from './test-browser.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const SECRET = 'coach-secret-pass-2026!';
@@ -67,7 +67,7 @@ try {
   assert.equal(modeRes.trialEnabled, false);
   assert.equal(modeRes.authenticated, false);
 
-  browser = await chromium.launch({ channel: 'chrome' });
+  browser = await launchTestBrowser();
 
   // 2. Coach login flow via HttpOnly cookie.
   const coachCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
