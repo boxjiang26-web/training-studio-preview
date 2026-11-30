@@ -1,0 +1,62 @@
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const launcherDir = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.dirname(launcherDir);
+const port = Number(process.env.PORT || 4186);
+const host = process.env.HOST || '0.0.0.0';
+const healthUrl = `http://127.0.0.1:${port}/healthz`;
+const dataDir = process.env.DATA_DIR || path.join(rootDir, 'data');
+const pidFile = path.join(dataDir, 'server.pid');
+
+async function isHealthy() {
+  try {
+    const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1200) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+if (await isHealthy()) {
+  console.log(`Training Studio is already running at http://127.0.0.1:${port}/`);
+  process.exit(0);
+}
+
+const appJs = path.join(rootDir, 'app.js');
+if (!fs.existsSync(appJs)) {
+  const npmBin = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  console.log('app.js not found, building frontend...');
+  execFileSync(npmBin, ['run', 'build'], { cwd: rootDir, stdio: 'inherit' });
+}
+
+fs.mkdirSync(dataDir, { recursive: true });
+const outFd = fs.openSync(path.join(rootDir, 'server.log'), 'a');
+const errFd = fs.openSync(path.join(rootDir, 'server.err'), 'a');
+
+const child = spawn(process.execPath, [path.join(rootDir, 'server.mjs')], {
+  cwd: rootDir,
+  env: { ...process.env, HOST: host, PORT: String(port) },
+  detached: true,
+  windowsHide: true,
+  stdio: ['ignore', outFd, errFd],
+});
+child.unref();
+fs.closeSync(outFd);
+fs.closeSync(errFd);
+
+fs.writeFileSync(pidFile, String(child.pid), 'utf8');
+
+const deadline = Date.now() + 15000;
+while (Date.now() < deadline) {
+  if (await isHealthy()) {
+    console.log(`Training Studio started (PID ${child.pid}) -> http://127.0.0.1:${port}/`);
+    process.exit(0);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+
+console.error('Server started but did not become healthy within 15s. Check server.err.');
+process.exit(1);

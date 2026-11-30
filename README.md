@@ -12,7 +12,7 @@
 5. 草稿版本冲突时刷新后重新编辑。已提交反馈的训练日保留发布版本和反馈。数据库位于 data/，需一并保管。
 
 ## 启动和复验
-本机使用 Node.js 24，依赖已装好。停止服务后，在此目录运行 powershell -ExecutionPolicy Bypass -File .\start.ps1，可在同一局域网访问。只在本机使用可运行 npm start（默认回环地址）。变更 app.tsx 后运行 npm run build。在已启动的实例运行 node verify.mjs，会通过 Chrome 新建两个合成测试档案，并将结果写入 acceptance.json。每次复验均使用独立的新档案。
+本机使用 Node.js 24，依赖已装好。Windows 下可直接双击根目录的 `启动练记工作台.bat`（后台静默拉起服务并自动在默认浏览器打开 `http://127.0.0.1:4186/`，不依赖任何 IDE，也不设置开机自启；如需关闭后台服务双击 `停止练记工作台.bat` 即可）。也可以在终端运行 `powershell -ExecutionPolicy Bypass -File .\start.ps1`（同局域网可访问）或 `npm start`（默认回环地址）。变更 app.tsx 后运行 npm run build。在已启动的实例运行 node verify.mjs，会通过 Chrome 新建两个合成测试档案，并将结果写入 acceptance.json。每次复验均使用独立的新档案。
 
 ## 实现
 React + TypeScript 响应式页面，Node.js HTTP API，SQLite 持久化。此版本在一台电脑上运行一个服务进程，使用一个教练工作区。正式发布生成独立快照，场次反馈引用具体发布记录，每个发布记录至多一条反馈。学生身份来自服务端会话；读取或写入前检查记录归属。日期按设备当前本地日期默认选择。
