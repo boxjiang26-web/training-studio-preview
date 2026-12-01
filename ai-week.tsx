@@ -47,7 +47,8 @@ export function WeekAssistant({ api, students, sid, day, close, published }: Wee
       .then((result) => {
         if (!live) return;
         setDraft(result.draft);
-        setGoal(result.draft?.goal || '');
+        // Preserve user-typed goal if they filled it before load resolved.
+        setGoal((prev) => result.draft?.goal || prev);
         setMoves(result.moves);
         setReady(true);
       })

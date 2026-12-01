@@ -39,8 +39,13 @@ function needsFrontendBuild() {
 
 if (needsFrontendBuild()) {
   const npmBin = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  const npmCmd = process.platform === 'win32' ? `"${npmBin}"` : npmBin;
   console.log('Frontend bundle missing or outdated, rebuilding app.js...');
-  execFileSync(npmBin, ['run', 'build'], { cwd: rootDir, stdio: 'inherit' });
+  execFileSync(npmCmd, ['run', 'build'], {
+    cwd: rootDir,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
 }
 
 fs.mkdirSync(dataDir, { recursive: true });
