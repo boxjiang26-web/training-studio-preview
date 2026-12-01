@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { launchTestBrowser } from './test-browser.mjs';
+import { launchTestBrowser, selectRosterStudent } from './test-browser.mjs';
 
 const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
 
@@ -65,6 +65,20 @@ try {
     return shell ? getComputedStyle(shell).gridTemplateColumns.split(' ').length === 2 : false;
   });
   assert.equal(twoCol, true, 'Expected 2-column coach workbench on desktop');
+
+  // 1b. Verify folded fixture roster selection (Defect 3 regression: older ID under shared base name remains selectable).
+  const foldBase = `同名前缀${tag}`;
+  const foldOlderName = `${foldBase}（报告测试·晨练）`;
+  const foldNewerName = `${foldBase}（报告力量测试·晨练）`;
+  const foldOlderId = (await req('students', coachToken, { name: foldOlderName })).data.id;
+  const foldNewerId = (await req('students', coachToken, { name: foldNewerName })).data.id;
+  await coach.reload();
+  await selectRosterStudent(coach, { id: foldOlderId, name: foldOlderName });
+  assert.equal(await coach.getByLabel('当前学员', { exact: true }).inputValue(), String(foldOlderId));
+  assert.equal(await coach.getByLabel('训练档案', { exact: true }).inputValue(), String(foldOlderId));
+  await selectRosterStudent(coach, { id: foldNewerId, name: foldNewerName });
+  assert.equal(await coach.getByLabel('当前学员', { exact: true }).inputValue(), String(foldNewerId));
+  await selectRosterStudent(coach, { id: s1 });
 
   // 2. Student mobile gym mode: weight stepper, auto rest timer, localStorage restore & clear.
   const mobile = await browser.newPage({

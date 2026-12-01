@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchTestBrowser } from './test-browser.mjs';
 import { createSqliteAdapter } from './db-sqlite.mjs';
-import { executeCopilotTool } from './coach-copilot.mjs';
+import { executeCopilotTool, runCoachCopilot } from './coach-copilot.mjs';
+import { checkExerciseContraindication, collectInjuryRiskAreas } from './profile-pain.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
@@ -72,7 +73,229 @@ const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
     assert.equal(mem.data.ok, true);
     assert.equal(mem.data.status, '待审核');
 
-    console.log('PASS copilot tool unit tests (anonymization, tonnage/1RM, feedback-overwrite block, draft-only guardrail, pending memory)');
+    // Injury-avoidance safety guardrail: profile + painAlerts >= 4 must trigger safetyWarnings on save_day_draft
+    // and be strictly avoided in deterministic fallback!
+    const kneeSid = db.createStudent('右膝伤病测试员');
+    db.run(
+      'UPDATE students SET profile = ? WHERE id = ?',
+      JSON.stringify({
+        gender: '女',
+        injuryTags: ['右膝'],
+        injuryNotes: '既往右膝髌腱炎，连续跳跃或大负荷深蹲易诱发膝前刺痛',
+      }),
+      kneeSid
+    );
+    db.upsertDraft(kneeSid, '2026-11-25', 1, JSON.stringify([{ id: 'k1', name: '徒手深蹲', sets: 3, qty: 10, unit: '次' }]));
+    db.insertPlanIfAbsent(kneeSid, '2026-11-25', 1, JSON.stringify([{ id: 'k1', name: '徒手深蹲', sets: 3, qty: 10, unit: '次' }]));
+    const kneePlan = db.one('SELECT id FROM plans WHERE owner = ? AND day = ?', kneeSid, '2026-11-25');
+    db.run(
+      'INSERT INTO feedback(id, plan, rpe, note, sets, pain_flags) VALUES(?,?,?,?,?,?)',
+      'fb-knee-1',
+      kneePlan.id,
+      8,
+      '分腿蹲右膝酸痛',
+      JSON.stringify([[true, true, true]]),
+      JSON.stringify({ areas: ['右膝'], level: 5, note: '落地和屈膝发力时明显刺痛' })
+    );
+
+    const kneeCtx = { studentId: kneeSid, studentName: '右膝伤病测试员', defaultDay: '2026-12-01' };
+    const riskySave = await executeCopilotTool(
+      db,
+      'save_day_draft',
+      { day: '2026-12-01', items: [{ name: '徒手深蹲', sets: 3, qty: 10, unit: '次' }] },
+      kneeCtx
+    );
+    assert.equal(riskySave.data.ok, true);
+    assert.ok(riskySave.data.safetyWarnings.length > 0, 'save_day_draft must flag contraindicated squat for knee injury');
+
+    const fallbackRes = await runCoachCopilot(
+      db,
+      {
+        student: kneeSid,
+        day: '2026-12-02',
+        message: '查看该学员近期状态与右膝伤痛风险，为明天生成一套避开膝盖高冲击的恢复课草稿',
+        localOnly: true,
+      },
+      0
+    );
+    assert.equal(fallbackRes.modelMode, 'local');
+    assert.ok(fallbackRes.toolTrace.some((t) => t.tool === 'get_student_summary'));
+    assert.ok(fallbackRes.toolTrace.some((t) => t.tool === 'search_exercises'));
+    assert.ok(fallbackRes.toolTrace.some((t) => t.tool === 'save_day_draft'));
+    const fallbackDraft = JSON.parse(db.one('SELECT items FROM drafts WHERE owner = ? AND day = ?', kneeSid, '2026-12-02').items);
+    const kneeRisk = collectInjuryRiskAreas({
+      profile: { injuryTags: ['右膝'], injuryNotes: '既往右膝髌腱炎' },
+      painAlerts: [{ areas: ['右膝'], level: 5 }],
+    });
+    assert.ok(fallbackDraft.length >= 3, 'Fallback recovery draft should contain exercises');
+    for (const item of fallbackDraft) {
+      const verdict = checkExerciseContraindication(item, kneeRisk);
+      assert.equal(verdict.blocked, false, `Fallback draft must NOT contain contraindicated exercise: ${item.name}`);
+    }
+
+    // Live tool-loop resilience: duplicate search_exercises calls hit cache, >4 rounds stays live, never overwritten by fallback!
+    const fakeAiConfig = {
+      configured: true,
+      apiKey: 'mock-key',
+      model: 'deepseek-chat',
+      chatCompletionsUrl: 'http://mock.deepseek.local/chat/completions',
+      disableThinking: false,
+    };
+    let liveCallIdx = 0;
+    let sawDuplicateNotice = false;
+    const mockFetch = async (_url, init) => {
+      const reqBody = JSON.parse(init.body);
+      const allToolMsgs = (reqBody.messages || []).filter((m) => m.role === 'tool');
+      if (allToolMsgs.some((m) => String(m.content || '').includes('请勿重复调用'))) {
+        sawDuplicateNotice = true;
+      }
+      const step = liveCallIdx;
+      liveCallIdx += 1;
+      const makeResp = (message) => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message }] }),
+      });
+      if (step === 0) {
+        return makeResp({
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'c0', type: 'function', function: { name: 'get_student_summary', arguments: '{}' } },
+            { id: 'c1', type: 'function', function: { name: 'search_exercises', arguments: JSON.stringify({ query: '拉伸', limit: 6 }) } },
+          ],
+        });
+      }
+      if (step === 1) {
+        // Simulate DeepSeek repeating identical search_exercises queries in batch.
+        return makeResp({
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'c2', type: 'function', function: { name: 'search_exercises', arguments: JSON.stringify({ limit: 6, query: '拉伸' }) } },
+            { id: 'c3', type: 'function', function: { name: 'search_exercises', arguments: JSON.stringify({ query: '核心', limit: 6 }) } },
+          ],
+        });
+      }
+      if (step === 2) {
+        return makeResp({
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'c4', type: 'function', function: { name: 'search_exercises', arguments: JSON.stringify({ query: '上肢', limit: 6 }) } },
+          ],
+        });
+      }
+      if (step === 3) {
+        return makeResp({
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'c5', type: 'function', function: { name: 'search_exercises', arguments: JSON.stringify({ query: '核心', limit: 6 }) } },
+          ],
+        });
+      }
+      if (step === 4) {
+        // Round 4 (used to fail at old round<4 cap!): now saves safe live draft.
+        return makeResp({
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'c6',
+              type: 'function',
+              function: {
+                name: 'save_day_draft',
+                arguments: JSON.stringify({
+                  day: '2026-12-03',
+                  items: [
+                    { name: '髋部拉伸', sets: 2, qty: 30, unit: '秒', loadUnit: '自重', targetRpe: 6, restSec: 60 },
+                    { name: '平板支撑', sets: 2, qty: 30, unit: '秒', loadUnit: '自重', targetRpe: 6, restSec: 60 },
+                    { name: '弹力带划船', sets: 3, qty: 12, unit: '次', loadUnit: '自重', targetRpe: 6, restSec: 60 },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }
+      return makeResp({
+        role: 'assistant',
+        content: '已结合右膝伤病史生成低冲击恢复课草稿（未发布），请教练审核后手动发布。',
+      });
+    };
+
+    const liveRes = await runCoachCopilot(
+      db,
+      {
+        student: kneeSid,
+        day: '2026-12-03',
+        message: '为明天生成一套避开右膝高冲击的恢复课草稿',
+        localOnly: false,
+      },
+      0,
+      { fetchImpl: mockFetch, aiConfig: fakeAiConfig }
+    );
+    assert.equal(liveRes.modelMode, 'live', '5-round live copilot with repeated search calls must stay live');
+    assert.equal(sawDuplicateNotice, true, 'Duplicate read-only tool call must receive dedup notice');
+    assert.equal(liveRes.draftUpdated?.day, '2026-12-03');
+    const searchTraceCount = liveRes.toolTrace.filter((t) => t.tool === 'search_exercises').length;
+    assert.equal(searchTraceCount, 3, 'Duplicate search_exercises calls must not bloat toolTrace');
+    const liveSavedItems = JSON.parse(db.one('SELECT items FROM drafts WHERE owner = ? AND day = ?', kneeSid, '2026-12-03').items);
+    assert.deepEqual(
+      liveSavedItems.map((i) => i.name),
+      ['髋部拉伸', '平板支撑', '弹力带划船']
+    );
+
+    // Final tool-free synthesis turn when all 8 rounds emit tool calls.
+    let synthStep = 0;
+    let sawToolChoiceNone = false;
+    const mockMaxRoundFetch = async (_url, init) => {
+      const reqBody = JSON.parse(init.body);
+      if (reqBody.tool_choice === 'none') {
+        sawToolChoiceNone = true;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{ message: { role: 'assistant', content: '最终无工具收尾回复成功。' } }],
+          }),
+        };
+      }
+      const cur = synthStep++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: '',
+                tool_calls: [
+                  {
+                    id: `m-${cur}`,
+                    type: 'function',
+                    function: { name: 'search_exercises', arguments: JSON.stringify({ query: '拉伸', limit: cur + 1 }) },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+    const synthRes = await runCoachCopilot(
+      db,
+      { student: kneeSid, day: '2026-12-04', message: '检索恢复动作', localOnly: false },
+      0,
+      { fetchImpl: mockMaxRoundFetch, aiConfig: fakeAiConfig }
+    );
+    assert.equal(sawToolChoiceNone, true, 'Exhausting tool rounds must issue a final tool_choice=none synthesis call');
+    assert.equal(synthRes.modelMode, 'live');
+    assert.ok(synthRes.reply.includes('最终无工具收尾回复成功'));
+
+    console.log('PASS copilot unit tests (anonymization, tonnage/1RM, draft-only, injury-safe fallback, dedup/8-round live loop, tool-free synthesis)');
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

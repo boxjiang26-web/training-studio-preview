@@ -119,5 +119,41 @@ const base = process.env.STUDIO_URL || 'http://127.0.0.1:4186';
   const loaded = await req('coach/ai/load', coachToken, { student: studentId, week: '2026-12-07' });
   assert.equal(loaded.status, 200);
   assert.ok(loaded.data.moves.includes(exName), '/api/coach/ai/load must expose custom exercises');
-  console.log('PASS /api/coach/ai/load includes custom exercises');
+
+  // Verify GET parity for read-only /api/coach/{ai,cycle,memory}/* routes and 405/404 guards (Defect 2).
+  const loadedGet = await req(`coach/ai/load?student=${studentId}&week=2026-12-07`, coachToken);
+  assert.equal(loadedGet.status, 200, 'GET /api/coach/ai/load must succeed');
+  assert.ok(loadedGet.data.moves.includes(exName), 'GET /api/coach/ai/load must expose custom exercises');
+
+  const memListGet = await req(`coach/memory/list?student=${studentId}`, coachToken);
+  assert.equal(memListGet.status, 200, 'GET /api/coach/memory/list must succeed');
+  assert.ok(Array.isArray(memListGet.data.rows));
+
+  const cycleCreated = await req('coach/cycle/create', coachToken, {
+    student: studentId,
+    goal: 'GET 路由验收周期',
+    start: '2026-12-07',
+    weeks: 2,
+  });
+  assert.equal(cycleCreated.status, 200);
+  const cycleId = cycleCreated.data.id;
+
+  const cycleListGet = await req(`coach/cycle/list?student=${studentId}`, coachToken);
+  assert.equal(cycleListGet.status, 200, 'GET /api/coach/cycle/list must succeed');
+  assert.ok(cycleListGet.data.cycles.some((c) => c.id === cycleId));
+
+  const cycleLoadGet = await req(`coach/cycle/load?student=${studentId}&cycle=${cycleId}&idx=0`, coachToken);
+  assert.equal(cycleLoadGet.status, 200, 'GET /api/coach/cycle/load must succeed');
+  assert.equal(cycleLoadGet.data.days.length, 7);
+
+  const cycleReviewGet = await req(`coach/cycle/review?student=${studentId}&cycle=${cycleId}`, coachToken);
+  assert.equal(cycleReviewGet.status, 200, 'GET /api/coach/cycle/review must succeed');
+
+  // Write-only actions must reject GET with 405 (never fall through to "请先选择团队").
+  assert.equal((await req(`coach/ai/generate?student=${studentId}&week=2026-12-07`, coachToken)).status, 405);
+  assert.equal((await req(`coach/memory/generate?student=${studentId}`, coachToken)).status, 405);
+  assert.equal((await req(`coach/cycle/create?student=${studentId}`, coachToken)).status, 405);
+  assert.equal((await req('coach/nonexistent-route', coachToken)).status, 404);
+
+  console.log('PASS /api/coach/{ai,cycle,memory}/* POST+GET read routes & 405/404 method guards');
 }

@@ -171,3 +171,185 @@ export function sanitizePainForAi(rawPain, studentName = '') {
     ...(pain.note ? { note: scrubName(pain.note, studentName).slice(0, 160) } : {}),
   };
 }
+
+const INJURY_RISK_RULES = [
+  {
+    key: 'knee',
+    label: '膝关节',
+    areaPattern: /膝|髌|半月板|前交叉|韧带/i,
+    blockedPattern:
+      /深蹲|分腿蹲|弓步|箭步|保加利亚|登阶|单腿蹲|箱式蹲|跳|落地|冲刺|小步跑|折返跑|加速跑|跑步|踢|跪姿|哈克|腿屈伸|leg\s*extension|squat|lunge|split\s*squat|jump|plyo|sprint|run|kneel|step-?up/i,
+    safeMobilityPattern: /^(?!.*跪姿).*(拉伸|放松|泡沫轴|绕环|激活)/i,
+    reason: '规避高冲击跳跃、跪姿及高屈膝负荷动作',
+  },
+  {
+    key: 'low_back',
+    label: '下背/腰部',
+    areaPattern: /下背|腰|椎间盘|骶髂/i,
+    blockedPattern:
+      /硬拉|深蹲|早安|山羊挺身|罗马椅|仰卧起坐|V字|健腹轮|高翻|抓举|挺举|农夫行走|摆荡|划船.*杠铃|杠铃.*划船|deadlift|squat|good\s*morning|sit-?up|swing|clean|snatch|hyperextension/i,
+    safeMobilityPattern: /拉伸|放松|泡沫轴|呼吸/i,
+    reason: '规避高脊柱轴向负重、大负荷屈伸与爆发硬拉动作',
+  },
+  {
+    key: 'shoulder',
+    label: '肩关节',
+    areaPattern: /肩|肩袖|肩峰|冈上肌/i,
+    blockedPattern:
+      /卧推|推举|肩推|过头|双杠|臂屈伸|俯卧撑|飞鸟|侧平举|提拉|抓举|挺举|引体|高翻|土耳其起立|bench|press|dip|push-?up|snatch|pull-?up|overhead|fly/i,
+    safeMobilityPattern: /拉伸|放松|泡沫轴|外旋|面拉|绕环/i,
+    reason: '规避过头推举、大负荷卧推、双杠与高张力悬垂拉动作',
+  },
+  {
+    key: 'ankle_calf',
+    label: '小腿/踝足',
+    areaPattern: /小腿|跟腱|踝|足/i,
+    blockedPattern:
+      /跳|落地|冲刺|小步跑|折返跑|跑步|提踵|踮脚|单腿站立跳|jump|plyo|sprint|run|calf\s*raise|hop/i,
+    safeMobilityPattern: /拉伸|放松|泡沫轴|绕环/i,
+    reason: '规避跳跃落地、冲刺跑动及大负荷提踵动作',
+  },
+  {
+    key: 'hip_hamstring',
+    label: '髋/臀/腘绳肌',
+    areaPattern: /髋|臀|大腿|腘绳肌|股二头|腹股沟/i,
+    blockedPattern:
+      /硬拉|冲刺|跑|跳|深蹲|分腿蹲|弓步|箭步|摆荡|腿弯举|北欧|deadlift|sprint|jump|squat|lunge|swing|nordic|curl/i,
+    safeMobilityPattern: /拉伸|放松|泡沫轴|绕环/i,
+    reason: '规避高速冲刺、重负荷髋铰链与大牵拉爆发动作',
+  },
+  {
+    key: 'wrist_elbow',
+    label: '肘/腕',
+    areaPattern: /肘|腕|手腕|前臂/i,
+    blockedPattern:
+      /俯卧撑|卧推|弯举|臂屈伸|引体|农夫行走|硬拉|双杠|高翻|抓举|推举|平板支撑|push-?up|bench|curl|dip|pull-?up|clean|snatch|plank/i,
+    safeMobilityPattern: /拉伸|放松|绕环/i,
+    reason: '规避高腕部承重、握持拉扯及肘关节高张力推拉动作',
+  },
+  {
+    key: 'neck',
+    label: '颈部',
+    areaPattern: /颈|斜方/i,
+    blockedPattern:
+      /颈部负重|过头|耸肩|倒立|杠铃后深蹲|neck\s*harness|shrug|overhead/i,
+    safeMobilityPattern: /拉伸|放松|绕环/i,
+    reason: '规避颈部负重、过头支撑及上斜方肌高负荷动作',
+  },
+  {
+    key: 'upper_back',
+    label: '上背/胸椎',
+    areaPattern: /上背|胸椎|肩胛/i,
+    blockedPattern:
+      /高翻|抓举|挺举|硬拉|杠铃划船|耸肩|clean|snatch|deadlift|barbell\s*row/i,
+    safeMobilityPattern: /拉伸|放松|泡沫轴|面拉|外旋/i,
+    reason: '规避高冲击奥举与大负荷上背拉扯动作',
+  },
+];
+
+function extractAvoidanceText(extraText) {
+  const text = String(extraText || '').trim();
+  if (!text) return '';
+  const signal = /避开|避伤|规避|保护|伤病|伤痛|受伤|疼痛|疼|痛|不适|拉伤|肌腱|腱炎|劳损|复健|康复/;
+  if (!signal.test(text)) return '';
+  return text
+    .split(/[，,。；;！!？?\n]+/)
+    .filter((clause) => signal.test(clause))
+    .join(' ');
+}
+
+export function collectInjuryRiskAreas({ profile = null, painAlerts = [], extraText = '' } = {}) {
+  const areaLabels = new Set();
+  const rawSources = [];
+
+  if (Array.isArray(profile?.injuryTags)) {
+    for (const tag of profile.injuryTags) {
+      const cleaned = String(tag || '').trim();
+      if (cleaned) {
+        areaLabels.add(cleaned);
+        rawSources.push(cleaned);
+      }
+    }
+  }
+  if (profile?.injuryNotes) {
+    rawSources.push(String(profile.injuryNotes));
+  }
+  if (Array.isArray(painAlerts)) {
+    for (const alert of painAlerts) {
+      if (!alert || !Array.isArray(alert.areas)) continue;
+      if (alert.level != null && Number(alert.level) < 4) continue;
+      for (const area of alert.areas) {
+        const cleaned = String(area || '').trim();
+        if (cleaned) {
+          areaLabels.add(cleaned);
+          rawSources.push(cleaned);
+        }
+      }
+      if (alert.note) rawSources.push(String(alert.note));
+    }
+  }
+  const avoidanceClause = extractAvoidanceText(extraText);
+  if (avoidanceClause) {
+    rawSources.push(avoidanceClause);
+  }
+
+  const combinedText = rawSources.join(' ');
+  const groups = [];
+  for (const rule of INJURY_RISK_RULES) {
+    if (rule.areaPattern.test(combinedText)) {
+      groups.push(rule);
+    }
+  }
+
+  const labels =
+    areaLabels.size > 0
+      ? Array.from(areaLabels)
+      : groups.map((rule) => rule.label);
+
+  return {
+    groups,
+    labels,
+  };
+}
+
+export function checkExerciseContraindication(exercise, riskProfile) {
+  if (!riskProfile || !Array.isArray(riskProfile.groups) || riskProfile.groups.length === 0) {
+    return { blocked: false, reasons: [] };
+  }
+
+  const name = typeof exercise === 'string' ? exercise : String(exercise?.name || '');
+  const en = typeof exercise === 'string' ? '' : String(exercise?.en || '');
+  const notes = typeof exercise === 'string' ? '' : String(exercise?.notes || '');
+  const searchText = `${name} ${en} ${notes}`.trim();
+  const reasons = [];
+
+  for (const rule of riskProfile.groups) {
+    if (rule.safeMobilityPattern && rule.safeMobilityPattern.test(name)) {
+      continue;
+    }
+    if (rule.blockedPattern.test(searchText)) {
+      reasons.push(`${rule.label}：${rule.reason}`);
+    }
+  }
+
+  return {
+    blocked: reasons.length > 0,
+    reasons,
+  };
+}
+
+export function filterSafeExercises(exercises, riskProfile) {
+  const safe = [];
+  const excluded = [];
+
+  for (const exercise of exercises || []) {
+    const verdict = checkExerciseContraindication(exercise, riskProfile);
+    if (verdict.blocked) {
+      excluded.push({ exercise, reasons: verdict.reasons });
+    } else {
+      safe.push(exercise);
+    }
+  }
+
+  return { safe, excluded };
+}

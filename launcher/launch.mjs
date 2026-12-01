@@ -26,9 +26,20 @@ if (await isHealthy()) {
 }
 
 const appJs = path.join(rootDir, 'app.js');
-if (!fs.existsSync(appJs)) {
+function needsFrontendBuild() {
+  if (!fs.existsSync(appJs)) return true;
+  const appMtime = fs.statSync(appJs).mtimeMs;
+  for (const name of fs.readdirSync(rootDir)) {
+    if (!/\.(tsx?|json)$/.test(name) || name === 'package-lock.json') continue;
+    const stat = fs.statSync(path.join(rootDir, name));
+    if (stat.isFile() && stat.mtimeMs > appMtime) return true;
+  }
+  return false;
+}
+
+if (needsFrontendBuild()) {
   const npmBin = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
-  console.log('app.js not found, building frontend...');
+  console.log('Frontend bundle missing or outdated, rebuilding app.js...');
   execFileSync(npmBin, ['run', 'build'], { cwd: rootDir, stdio: 'inherit' });
 }
 

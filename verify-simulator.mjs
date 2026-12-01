@@ -168,7 +168,27 @@ try {
   );
   const cleared = JSON.parse(clearRaw);
   assert.equal(cleared.results.clear.clearedStudents, 7);
-  console.log('PASS TASK-013 Simulator CLI: --seed --step --days 2 --local-only --json --report + --clear');
+
+  // Verify --backfill-days and --dry-run (no future dates, zero DB mutation).
+  const dryRaw = execFileSync(
+    process.execPath,
+    [
+      path.join(root, 'simulate-athletes.mjs'),
+      '--step',
+      '--backfill-days',
+      '3',
+      '--day',
+      '2026-11-30',
+      '--dry-run',
+      '--json',
+    ],
+    { cwd: root, encoding: 'utf8' }
+  );
+  const dryParsed = JSON.parse(dryRaw);
+  assert.equal(dryParsed.dryRun, true);
+  assert.deepEqual(dryParsed.stepDays, ['2026-11-28', '2026-11-29', '2026-11-30']);
+
+  console.log('PASS TASK-013 Simulator CLI: --seed --step --days 2 --local-only --json --report + --clear + --backfill-days --dry-run');
 } finally {
   fs.rmSync(cliDir, { recursive: true, force: true });
 }

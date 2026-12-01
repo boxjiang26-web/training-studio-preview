@@ -15,11 +15,36 @@ const decode=v=>typeof v==='string'?JSON.parse(v):v;
 function requireValue(ok,message,status=400){if(!ok)throw Object.assign(Error(message),{status})}
 function cleanName(value){requireValue(typeof value==='string'&&value.trim().length>0&&value.trim().length<=60,'名称须为 1–60 个字');return value.trim()}
 function checkDay(day){requireValue(typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&new Date(day).toJSON()?.slice(0,10)===day,'请选择有效日期')}
-export async function coachTools({one,all,run},route,body,url,post,owner){
-  requireValue(owner===0,'仅教练可用',403);
-  if(route.startsWith('/api/coach/cycle/')&&post)return cycles({one,all,run},route.split('/').pop(),body);
-  if(route.startsWith('/api/coach/memory/')&&post)return trainingMemory({one,all,run},route.split('/').pop(),body);
-  if(route.startsWith('/api/coach/ai/')&&post)return aiWeek({one,all},route.split('/').pop(),body,owner);
+function readCoachQuery(url) {
+  const query = {};
+  if (url.searchParams.has('student')) query.student = Number(url.searchParams.get('student'));
+  if (url.searchParams.has('week')) query.week = url.searchParams.get('week') || '';
+  if (url.searchParams.has('cycle')) query.cycle = url.searchParams.get('cycle') || '';
+  if (url.searchParams.has('idx')) query.idx = Number(url.searchParams.get('idx'));
+  return query;
+}
+
+const CYCLE_GET_ACTIONS = new Set(['list', 'load', 'review', 'preview-report']);
+const MEMORY_GET_ACTIONS = new Set(['list']);
+const AI_GET_ACTIONS = new Set(['load']);
+
+export async function coachTools({ one, all, run }, route, body, url, post, owner) {
+  requireValue(owner === 0, '仅教练可用', 403);
+  if (route.startsWith('/api/coach/cycle/')) {
+    const action = route.split('/').pop();
+    if (!post) requireValue(CYCLE_GET_ACTIONS.has(action), '该接口仅支持 POST 请求', 405);
+    return cycles({ one, all, run }, action, post ? body : readCoachQuery(url));
+  }
+  if (route.startsWith('/api/coach/memory/')) {
+    const action = route.split('/').pop();
+    if (!post) requireValue(MEMORY_GET_ACTIONS.has(action), '该接口仅支持 POST 请求', 405);
+    return trainingMemory({ one, all, run }, action, post ? body : readCoachQuery(url));
+  }
+  if (route.startsWith('/api/coach/ai/')) {
+    const action = route.split('/').pop();
+    if (!post) requireValue(AI_GET_ACTIONS.has(action), '该接口仅支持 POST 请求', 405);
+    return aiWeek({ one, all }, action, post ? body : readCoachQuery(url), owner);
+  }
   if(route==='/api/coach/overview'&&!post){
     const day=url.searchParams.get('day');checkDay(day);
     const weekAgoDate=new Date(day+'T00:00:00Z');weekAgoDate.setUTCDate(weekAgoDate.getUTCDate()-6);
@@ -162,32 +187,75 @@ export async function coachTools({one,all,run},route,body,url,post,owner){
     requireValue(deleted,'模板不存在',404);
     return {deleted:deleted.id};
   }
-  const teamId=post?body.team:url.searchParams.get('team');
-  const team=await one('SELECT members FROM training_teams WHERE id=?',teamId||'');
-  requireValue(team,'请先选择团队');const members=decode(team.members);
-  if(route==='/api/coach/distribute'&&post){
-    checkDay(body.day);const template=await one('SELECT items FROM training_templates WHERE id=?',body.template||'');
-    requireValue(template,'请选择训练模板');const published=[],skipped=[];
-    for(const id of members){
-      const items=JSON.stringify(decode(template.items).map(x=>({...x,id:randomUUID()})));
-      const occupied=await one('SELECT id FROM plans WHERE owner=? AND day=? LIMIT 1',id,body.day);
-      if(occupied){skipped.push(id);continue}
-      const inserted=await one('INSERT INTO drafts(owner,day,rev,items) VALUES(?,?,1,?) ON CONFLICT(owner,day) DO NOTHING RETURNING owner',id,body.day,items);
-      if(!inserted){skipped.push(id);continue}
-      await run('INSERT INTO plans(owner,day,rev,items) VALUES(?,?,1,?)',id,body.day,items);published.push(id);
+  if ((route === '/api/coach/distribute' && post) || (route === '/api/coach/report' && !post)) {
+    const teamId = post ? body.team : url.searchParams.get('team');
+    const team = await one('SELECT members FROM training_teams WHERE id=?', teamId || '');
+    requireValue(team, '请先选择团队');
+    const members = decode(team.members);
+
+    if (route === '/api/coach/distribute' && post) {
+      checkDay(body.day);
+      const template = await one('SELECT items FROM training_templates WHERE id=?', body.template || '');
+      requireValue(template, '请选择训练模板');
+      const published = [];
+      const skipped = [];
+      for (const id of members) {
+        const items = JSON.stringify(decode(template.items).map((x) => ({ ...x, id: randomUUID() })));
+        const occupied = await one('SELECT id FROM plans WHERE owner=? AND day=? LIMIT 1', id, body.day);
+        if (occupied) {
+          skipped.push(id);
+          continue;
+        }
+        const inserted = await one(
+          'INSERT INTO drafts(owner,day,rev,items) VALUES(?,?,1,?) ON CONFLICT(owner,day) DO NOTHING RETURNING owner',
+          id,
+          body.day,
+          items
+        );
+        if (!inserted) {
+          skipped.push(id);
+          continue;
+        }
+        await run('INSERT INTO plans(owner,day,rev,items) VALUES(?,?,1,?)', id, body.day, items);
+        published.push(id);
+      }
+      return { published, skipped };
     }
-    return {published,skipped};
+
+    const day = url.searchParams.get('day');
+    checkDay(day);
+    const start = new Date(day);
+    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 6);
+    const first = start.toISOString().slice(0, 10);
+    const last = end.toISOString().slice(0, 10);
+    const placeholders = members.map(() => '?').join(',');
+    const records = await all(
+      `SELECT s.name,p.owner,p.day,p.items,f.rpe,f.sets,f.note FROM plans p JOIN students s ON s.id=p.owner LEFT JOIN feedback f ON f.plan=p.id WHERE p.owner IN (${placeholders}) AND p.day BETWEEN ? AND ? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day,s.name,p.owner`,
+      ...members,
+      first,
+      last
+    );
+    const rows = records.map((r) => ({
+      name: r.name,
+      student: r.owner,
+      day: r.day,
+      exercises: decode(r.items).map((x) => x.name).join('、'),
+      planned: decode(r.items).reduce((s, x) => s + x.sets, 0),
+      done: r.sets ? decode(r.sets).flat().filter(Boolean).length : 0,
+      rpe: r.rpe,
+      note: r.note,
+    }));
+    const submitted = rows.filter((r) => r.rpe != null);
+    return {
+      first,
+      last,
+      rows,
+      planned: rows.length,
+      submitted: submitted.length,
+      mean: submitted.length ? Math.round((submitted.reduce((s, r) => s + r.rpe, 0) * 10) / submitted.length) / 10 : null,
+    };
   }
-  if(route==='/api/coach/report'&&!post){
-    const day=url.searchParams.get('day');checkDay(day);
-    const start=new Date(day);start.setUTCDate(start.getUTCDate()-(start.getUTCDay()+6)%7);
-    const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);
-    const first=start.toISOString().slice(0,10),last=end.toISOString().slice(0,10);
-    const placeholders=members.map(()=>'?').join(',');
-    const records=await all(`SELECT s.name,p.owner,p.day,p.items,f.rpe,f.sets,f.note FROM plans p JOIN students s ON s.id=p.owner LEFT JOIN feedback f ON f.plan=p.id WHERE p.owner IN (${placeholders}) AND p.day BETWEEN ? AND ? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day,s.name,p.owner`,...members,first,last);
-    const rows=records.map(r=>({name:r.name,student:r.owner,day:r.day,exercises:decode(r.items).map(x=>x.name).join('、'),planned:decode(r.items).reduce((s,x)=>s+x.sets,0),done:r.sets?decode(r.sets).flat().filter(Boolean).length:0,rpe:r.rpe,note:r.note}));
-    const submitted=rows.filter(r=>r.rpe!=null);
-    return {first,last,rows,planned:rows.length,submitted:submitted.length,mean:submitted.length?Math.round(submitted.reduce((s,r)=>s+r.rpe,0)*10/submitted.length)/10:null};
-  }
-  requireValue(false,'页面不存在',404);
+  requireValue(false, '页面不存在', 404);
 }

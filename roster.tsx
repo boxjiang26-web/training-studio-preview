@@ -52,7 +52,11 @@ export function Roster({ students, sid, choose, counts }: RosterProps) {
                 students.filter((item) => item.name === representative.name).length > 1;
 
               return (
-                <option key={representative.key} value={representative.id}>
+                <option
+                  key={representative.key}
+                  value={representative.id}
+                  data-group-ids={group.map((item) => item.id).join(',')}
+                >
                   {representative.name}
                   {representative.isSimulated ? ' · [模拟]' : ''}
                   {hasDuplicateName ? ' · #' + representative.id : ''}
@@ -67,12 +71,18 @@ export function Roster({ students, sid, choose, counts }: RosterProps) {
         <label>
           训练档案
           <select aria-label="训练档案" value={sid} onChange={(event) => choose(+event.target.value)}>
-            {currentGroup.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.context}
-                {counts[item.id] ? ' · 未读 ' + counts[item.id] : ''}
-              </option>
-            ))}
+            {currentGroup.map((item) => {
+              const hasDuplicateContext =
+                currentGroup.filter((other) => other.context === item.context).length > 1;
+              return (
+                <option key={item.id} value={item.id}>
+                  {item.context}
+                  {item.isSimulated ? ' · [模拟]' : ''}
+                  {hasDuplicateContext ? ' · #' + item.id : ''}
+                  {counts[item.id] ? ' · 未读 ' + counts[item.id] : ''}
+                </option>
+              );
+            })}
           </select>
         </label>
       )}

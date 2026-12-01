@@ -28,8 +28,8 @@
 1. 执行 git pull origin main，运行 npm.cmd ci、npm.cmd run typecheck、npm.cmd run build。
 2. 检查 .env 与 DeepSeek 可用性（不要打印密钥明文），运行 node simulate-athletes.mjs --status --json 确认 deepseek 已就绪且模型名正确。
 3. 运行全量核心隔离回归（npm.cmd run verify:all），记录全部 17 套脚本的通过情况（若本机缺 ffmpeg 导致 verify-library.mjs 超时，请单独记录原因并确认其余 16 套均通过）。
-4. 在本地数据目录执行 7 名虚拟学员的 3 周历史回填 + 连续 7 天真实 DeepSeek 模拟推进，并生成 sim-report.json：
-   node simulate-athletes.mjs --seed --step --weeks 3 --days 7 --json --report sim-report.json
+4. 在本地数据目录执行 7 名虚拟学员的 3 周历史回填 + 过去 7 天（含今日，不写入未来日期）真实 DeepSeek 模拟推进，并生成 sim-report.json：
+   node simulate-athletes.mjs --seed --step --weeks 3 --backfill-days 7 --json --report sim-report.json
 5. 运行模拟教练与虚拟学员交互加测（见指南第四节 Step 4B），验证：
    - 疼痛 ≥4 分进入今日看板 painAlerts、并生成「伤病注意」训练记忆；
    - 教练向「苏晴」「沈川」「周默」发送消息后，再次 --step 能触发 DeepSeek 生成符合人设的中文回复；
@@ -95,15 +95,21 @@ npm.cmd run verify:all
 
 > 说明：`simulate-athletes.mjs` 会自动检测 `http://127.0.0.1:4186/healthz`。若本地服务已在运行则通过 HTTP API 调用；若未启动则直接安全读写 `DATA_DIR`（默认 `data/studio.sqlite`）。
 
-执行 **3 周历史回填 + 连续 7 天真实 DeepSeek 驱动**：
+执行 **3 周历史回填 + 过去 7 天（截至今日，不生成未来日期）真实 DeepSeek 驱动**：
 
 ```powershell
-node simulate-athletes.mjs --seed --step --weeks 3 --days 7 --json --report sim-report.json
+# 先预览本次将写入的日期范围（可选，不修改任何数据）
+node simulate-athletes.mjs --seed --step --weeks 3 --backfill-days 7 --dry-run
+
+# 正式执行
+node simulate-athletes.mjs --seed --step --weeks 3 --backfill-days 7 --json --report sim-report.json
 ```
 
 **参数说明**：
 - `--seed`：幂等创建 7 名内置典型人设（`林燃`力量举进阶、`苏晴`右膝史篮球爆发、`周默`熬夜减脂上班族、`陈越`半马跑者、`顾晚`居家徒手新手、`沈川`高 RPE 狠人、`许知`肩颈康复），写入体征/伤病档案、「模拟测试团」及 3 周历史训练/反馈/疼痛/晨起状态/测评/初始留言，并为起始日预排示范课表。
-- `--step --days 7`：从当天起连续推进 7 天，驱动虚拟学员完成晨起打卡、训练反馈（含逐组重量与疼痛标记）及回复教练消息。
+- `--backfill-days 7`：回溯包含今日在内的最近 7 天（`today-6 .. today`），避免产生未来日期记录；若需从指定 `--day` 往后推进多天，仍可使用 `--days <N>`。
+- `--dry-run`：仅输出本次计划执行的模式与目标日期区间，不写入数据库。
+- `--password <密码>`：若服务端开启了 `COACH_PASSWORD` 认证，CLI 会自动读取 `.env` 中的 `COACH_PASSWORD`（或此参数）完成登录。
 - `--report sim-report.json`：输出完整结构化统计（已被 `.gitignore` 忽略）。
 - 如需离线零费用预演，只需追加 `--local-only`。
 
@@ -176,3 +182,27 @@ npm.cmd run verify:ai
 | `verify-library.mjs` 75 秒超时 | 本机未安装完整版 `ffmpeg`（缺 `h264`/`gif` 编解码器） | 安装完整版 `ffmpeg` 或配置 `FFMPEG_PATH`；不影响其余 16 套回归 |
 | 浏览器测试报找不到 Chrome | 本机未装 Chrome | `test-browser.mjs` 会自动回退 Edge；也可显式设置 `$env:STUDIO_BROWSER_CHANNEL="msedge"` |
 | `POST /api/coach/sim/*` 返回 `403` | 当前开启了 `COACH_PASSWORD` 生产认证 | 沙盒在生产模式默认关闭；确需开启请设 `ENABLE_SIMULATOR=1` |
+
+---
+
+## 七、三台电脑协作方案（开发机 + DeepSeek 主机 + 朋友教练端）
+
+现阶段无需云服务器，采用 **「代码走 Git，数据只在家里主机留一份，朋友用异地组网直连浏览器」** 架构（严禁用网盘/Git 同步 `data/studio.sqlite` 文件，以免 WAL 模式多端写入损坏数据库）：
+
+| 电脑角色 | 职责 | 日常操作 |
+| :--- | :--- | :--- |
+| **公司电脑（开发机）** | 写代码、跑隔离回归、推送 GitHub | 改完后 `npm.cmd run build` → `git push`（不共享测试库） |
+| **家里电脑（唯一主机 + DeepSeek 机）** | 持有唯一 `data/studio.sqlite` 与 `.env`，对外提供工作台服务，夜间跑 DeepSeek 模拟 | 1. 收到更新时：`git pull origin main` → 双击 `停止练记工作台.bat` 再双击 `启动练记工作台.bat`（已默认监听 `0.0.0.0:4186`，拉代码不会覆盖 `.env` 和 `data/`）；<br>2. 电源设置改为「仅关闭屏幕、接通电源时永不休眠」；<br>3. 夜间跑 `node simulate-athletes.mjs --step --json` 推进虚拟学员。 |
+| **朋友电脑（真实教练端）** | 体验教练工作台，与 DeepSeek 虚拟学员实时互动 | **不用装 Node、不用拉代码**：浏览器直接打开家里电脑的虚拟局域网地址（如 `http://100.x.y.z:4186/`）收藏为书签即可。 |
+
+### 异地组网配置（0 元，推荐二选一）
+
+1. **贝锐蒲公英（国内免翻墙、免费版支持 3 台设备）**：
+   - 在家里电脑与朋友电脑分别安装蒲公英客户端，登录同一账号组建默认虚拟局域网。
+   - 在蒲公英客户端查看家里电脑分配到的固定虚拟 IP（例如 `172.16.x.x`）。
+   - 朋友直接访问 `http://<家里电脑虚拟IP>:4186/`（Windows 首次弹窗提示防火墙时，勾选允许「专用/公用网络」放行 Node.js 的 4186 端口）。
+2. **Tailscale（P2P 直连加密、免费个人版支持多设备）**：
+   - 在家里电脑与朋友电脑安装 Tailscale 并加入同一 Tailnet（或通过 Tailscale Share 共享家里主机）。
+   - 朋友直接访问家里电脑的固定 `100.x.y.z` 地址：`http://100.x.y.z:4186/`（手机安装 Tailscale 后也能直接打开学员端页面体验）。
+
+> **安全建议**：虽在私有虚拟局域网内，如仍希望加一道教练登录口令，可在家里电脑 `.env` 增加 `COACH_PASSWORD=强密码` 与 `ENABLE_SIMULATOR=1`；`simulate-athletes.mjs` 已原生支持读取 `.env` 中的 `COACH_PASSWORD` 自动登录，不会与网页端抢锁。

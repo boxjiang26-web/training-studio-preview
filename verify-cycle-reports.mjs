@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {roleTag} from './test-roster.mjs';
 import {launchTestBrowser} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 async function api(route,token,body){return fetch(base+'/api/'+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)})}
@@ -6,9 +7,15 @@ const token=(await (await api('trial','',{})).json()).token;
 const {students}=await (await api('me',token)).json();
 const browser=await launchTestBrowser();
 try{
- const cases=[['周知夏','晨练','协调下肢发力','立定跳远','+7厘米'],['许远航','晚练','加强核心耐力','平板支撑','+12秒']];
- for(const [i,[name,lane,goal,metric,delta]] of cases.entries()){
- const other=cases[1-i],student=students.find(s=>s.name===name+'（周期AI测试·'+lane+'）').id;
+ const cases=[['甲','协调下肢发力','立定跳远','+7厘米'],['乙','加强核心耐力','平板支撑','+12秒']];
+ const resolved=cases.map(([role,goal,metric,delta])=>{
+  const match=students.find(s=>s.name.endsWith(roleTag('周期AI',role)));
+  assert.ok(match,'未找到周期AI测试学员（请先运行 verify-cycle-ai.mjs）: '+roleTag('周期AI',role));
+  const name=match.name.replace(/（[^（）]+测试·(?:晨练|晚练|组外)）$/,'');
+  return {role,name,student:match.id,goal,metric,delta};
+ });
+ for(const [i,cur] of resolved.entries()){
+ const other=resolved[1-i],{name,student,goal,metric,delta}=cur;
  const coach=await browser.newPage();await coach.goto(base);
  const pick=coach.getByLabel('当前学员',{exact:true});await pick.selectOption({label:name});
  assert.equal(await pick.locator('option').filter({hasText:new RegExp('^'+name+'$')}).count(),1);
@@ -27,8 +34,8 @@ try{
  }
  await mobile.reload();await inbox.locator('summary').filter({hasText:goal}).click();
  assert.equal(await inbox.locator('.reportbody').innerText(),await preview.innerText());
- assert.ok(!(await inbox.innerText()).includes(other[2]));
- const peer=students.find(s=>s.name===other[0]+'（周期AI测试·'+other[1]+'）').id;
+ assert.ok(!(await inbox.innerText()).includes(other.goal));
+ const peer=other.student;
  const peerToken=(await (await api('trial','',{student:peer})).json()).token;
  const rows=await (await api('cycle-reports?student='+student,peerToken)).json();assert.ok(!rows.some(r=>r.cycle===cycle));
  assert.equal((await api('coach/cycle/send-report',peerToken,{student,cycle})).status,403);

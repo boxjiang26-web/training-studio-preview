@@ -1,6 +1,6 @@
 import {testRoster} from './test-roster.mjs';
 import assert from 'node:assert/strict';
-import {launchTestBrowser} from './test-browser.mjs';
+import {launchTestBrowser,selectRosterStudent} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 const testName=await testRoster(base);
 async function req(path,body,token=''){return fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)})}
@@ -21,7 +21,7 @@ for(const [i,k] of ['甲','乙'].entries()){
 }
 const browser=await launchTestBrowser();
 try{await Promise.all(pair.map(async(s,i)=>{
- const other=pair[1-i];const p=await browser.newPage();await p.goto(base);await p.getByLabel('当前学员').selectOption(String(s.student));await p.getByRole('button',{name:'多周训练周期'}).click();const dlg=p.getByRole('dialog',{name:'多周训练周期'});
+ const other=pair[1-i];const p=await browser.newPage();await p.goto(base);await selectRosterStudent(p,{id:s.student,name:s.name});await p.getByRole('button',{name:'多周训练周期'}).click();const dlg=p.getByRole('dialog',{name:'多周训练周期'});
  await dlg.getByLabel('当前周期').selectOption(s.cycle);await dlg.getByLabel('编排周次').selectOption('1');
  const response=p.waitForResponse(r=>r.url().endsWith('/cycle/generate'),{timeout:300000});await dlg.getByRole('button',{name:'AI 生成本周草稿'}).click();const gen=await (await response).json();assert.ok(gen.reference,gen.error);const ctx=gen.reference;
  assert.equal(ctx.previousStart,start);assert.deepEqual(ctx.memories,[s.note]);assert.deepEqual(ctx.previous.map(x=>[x.completed,x.rpe]),[[i?3:1,i?5:8],[null,null]]);

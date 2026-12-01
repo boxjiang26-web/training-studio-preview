@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {launchTestBrowser} from './test-browser.mjs';
+import {roleTag} from './test-roster.mjs';
+import {launchTestBrowser,selectRosterStudent} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 let token='';
 function request(route,body){return fetch(base+'/api/'+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)})}
@@ -7,13 +8,16 @@ async function api(route,body){const res=await request(route,body),r=await res.j
 token=(await api('trial',{})).token;
 const {students}=await api('me');
 const fixtures=[
- {name:'周知夏（周期AI测试·晨练）',goal:'协调下肢发力',metric:'立定跳远',unit:'厘米',scores:[180,187],rpe:8,done:1,note:'下周期先巩固落地控制，每周复核跳远表现。'},
- {name:'许远航（周期AI测试·晚练）',goal:'加强核心耐力',metric:'平板支撑',unit:'秒',scores:[45,57],rpe:5,done:3,note:'下周期延续核心耐力练习，每周复核支撑时长。'}
+ {role:'甲',goal:'协调下肢发力',metric:'立定跳远',unit:'厘米',scores:[180,187],rpe:8,done:1,note:'下周期先巩固落地控制，每周复核跳远表现。'},
+ {role:'乙',goal:'加强核心耐力',metric:'平板支撑',unit:'秒',scores:[45,57],rpe:5,done:3,note:'下周期延续核心耐力练习，每周复核支撑时长。'}
 ];
 const browser=await launchTestBrowser();
 try {
  for(const f of fixtures){
-   f.student=students.find(s=>s.name===f.name).id;
+   const matched=students.find(s=>s.name.endsWith(roleTag('周期AI',f.role)));
+   assert.ok(matched,'未找到周期AI测试学员（请先运行 verify-cycle-ai.mjs）: '+roleTag('周期AI',f.role));
+   f.name=matched.name;
+   f.student=matched.id;
    const {cycles}=await api('coach/cycle/list',{student:f.student});
    f.cycle=cycles.find(c=>c.goal===f.goal&&c.start_day==='2026-11-16').id;
    const csv=['姓名,日期,项目,成绩,单位',...f.scores.map((score,i)=>[f.name,i?'2026-11-23':'2026-11-16',f.metric,score,f.unit].join(','))].join('\n');
@@ -23,7 +27,7 @@ try {
  }
  await Promise.all(fixtures.map(async(f,i)=>{
    const other=fixtures[1-i],page=await browser.newPage();
-   await page.goto(base);await page.getByLabel('当前学员').selectOption(String(f.student));
+   await page.goto(base);await selectRosterStudent(page,{id:f.student,name:f.name});
    await page.getByRole('button',{name:'多周训练周期'}).click();
    const dlg=page.getByRole('dialog',{name:'多周训练周期'});
    await dlg.getByLabel('当前周期').selectOption(f.cycle);await dlg.getByText('训练周期复盘',{exact:true}).click();

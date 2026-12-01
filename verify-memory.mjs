@@ -1,15 +1,19 @@
 import {roleTag} from './test-roster.mjs';
 import assert from 'node:assert/strict';
-import {launchTestBrowser} from './test-browser.mjs';
+import {launchTestBrowser,selectRosterStudent} from './test-browser.mjs';
 const base=process.env.STUDIO_URL||'http://127.0.0.1:4186';
 async function request(path,body,token=''){const r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','x-studio-session':token},body:body&&JSON.stringify(body)});return {status:r.status,data:await r.json()}}
 const coach=(await request('trial',{})).data.token;
 const students=(await request('me',null,coach)).data.students;
-const pair=['甲','乙'].map(prefix=>students.find(s=>s.name.endsWith(roleTag('报告',prefix))));
+const pair=['甲','乙'].map(prefix=>{
+ const match=students.find(s=>s.name.endsWith(roleTag('报告',prefix)));
+ assert.ok(match,'未找到报告测试学员（请先运行 verify-report.mjs）: '+roleTag('报告',prefix));
+ return match;
+});
 const browser=await launchTestBrowser();
 try{
  for(const [i,s] of pair.entries()){
-  const p=await browser.newPage();await p.goto(base);await p.getByLabel('当前学员').selectOption(String(s.id));await p.getByRole('button',{name:'训练记忆',exact:true}).click();
+  const p=await browser.newPage();await p.goto(base);await selectRosterStudent(p,s);await p.getByRole('button',{name:'训练记忆',exact:true}).click();
   const dlg=p.getByRole('dialog',{name:'训练记忆'});await dlg.getByRole('button',{name:'生成记忆建议'}).click();
   const load=async()=>(await request('coach/memory/list',{student:s.id},coach)).data.rows;
   const item=dlg.locator('article').filter({has:dlg.page().getByRole('heading',{name:/训练负荷/})});
