@@ -1,0 +1,40 @@
+{
+  "pages": [
+    "pages/today/index",
+    "pages/progress/index",
+    "pages/profile/index",
+    "pages/login/index",
+    "pages/workout-complete/index",
+    "pages/exercise-detail/index"
+  ],
+  "darkmode": true,
+  "themeLocation": "theme.json",
+  "style": "v2",
+  "window": {
+    "navigationBarTitleText": "练记",
+    "navigationBarBackgroundColor": "@navBgColor",
+    "navigationBarTextStyle": "@navTxtStyle",
+    "backgroundColor": "@bgColor",
+    "backgroundTextStyle": "@bgTxtStyle"
+  },
+  "tabBar": {
+    "backgroundColor": "@tabBgColor",
+    "color": "@tabTxtColor",
+    "selectedColor": "@tabSelectedColor",
+    "borderStyle": "@tabBorderStyle",
+    "list": [
+      {
+        "pagePath": "pages/today/index",
+        "text": "今日"
+      },
+      {
+        "pagePath": "pages/progress/index",
+        "text": "成果"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的"
+      }
+    ]
+  }
+}

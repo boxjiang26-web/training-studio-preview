@@ -1,0 +1,166 @@
+<view class="screen">
+  <view wx:if="{{loading}}" class="card muted">正在读取训练计划…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view>{{error}}</view>
+    <button class="full space" bindtap="reload">重新加载</button>
+  </view>
+  <block wx:else>
+    <view class="row brand">
+      <image wx:if="{{me.gymBrand.logoUrl}}" src="{{me.gymBrand.logoUrl}}" mode="aspectFill" />
+      <view class="grow">
+        <view class="title">{{me.gymBrand.name}}</view>
+        <view wx:if="{{me.gymBrand.slogan}}" class="muted">{{me.gymBrand.slogan}}</view>
+      </view>
+      <text class="pill blue">教练 · {{me.coachName}}</text>
+    </view>
+    <view class="card calendar">
+      <view class="spread">
+        <button class="link" data-offset="-7" bindtap="changeDay" aria-label="上一周">‹</button>
+        <view class="heading">{{day}}</view>
+        <button class="link" bindtap="changeDay">回今天</button>
+        <button class="link" data-offset="7" bindtap="changeDay" aria-label="下一周">›</button>
+      </view>
+      <view class="spread days">
+        <button wx:for="{{week}}" wx:key="day" bindtap="changeDay" data-date="{{item.day}}"
+          class="date {{item.day === day ? 'active' : ''}}">
+          <text class="muted">{{item.label}}</text>
+          <text>{{item.number}}</text>
+          <view class="dot {{item.completed ? 'done' : item.published ? 'published' : ''}}"></view>
+        </button>
+      </view>
+      <view class="row legend muted">
+        <view class="dot published"></view>已排课
+        <view class="dot done"></view>已完成
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="spread">
+        <view class="heading purple">晨起状态</view>
+        <text wx:if="{{score}}">{{score}} / 5</text>
+        <button class="link" bindtap="toggleReady">{{editingReady ? '收起' : score ? '修改' : '打卡'}}</button>
+      </view>
+      <view wx:if="{{low}}" class="orange">状态偏低，训练前请告知教练。</view>
+      <block wx:if="{{editingReady}}">
+        <block wx:for="{{ratings}}" wx:key="key" wx:for-item="rating">
+          <view class="spread">{{rating.label}}<text class="muted">{{rating.ends}}</text></view>
+          <view class="choices">
+            <button wx:for="{{scale}}" wx:key="*this" data-key="{{rating.key}}" data-value="{{item}}"
+              class="{{ready[rating.key] === item ? 'selected' : ''}}" bindtap="rate">{{item}}</button>
+          </view>
+        </block>
+        <textarea value="{{ready.note}}" bindinput="readyNote" maxlength="300" placeholder="今天感觉如何？（选填）" />
+        <button class="full primary space" disabled="{{busy}}" bindtap="checkIn">保存晨起状态</button>
+      </block>
+    </view>
+
+    <view wx:if="{{!plan}}" class="card">
+      <view class="heading">当天暂无训练计划</view>
+      <view class="muted">可以选择周历中带圆点的日期查看训练。</view>
+    </view>
+    <block wx:else>
+      <view class="spread caption">
+        <text>{{submitted ? '已完成训练' : '训练记录'}} · {{completed}} / {{planned}} 组</text>
+        <text class="red">{{metrics.totalVolumeKg}} kg</text>
+      </view>
+      <view wx:for="{{plan.items}}" wx:key="id" wx:for-item="move" wx:for-index="i" class="card exercise">
+        <view class="spread">
+          <view class="heading grow">{{i + 1}}. {{move.name}}</view>
+          <button class="link" bindtap="demo" data-name="{{move.name}}">动作示范</button>
+        </view>
+        <view class="wrap">
+          <text class="pill blue">{{move.sets}} 组 × {{move.qty}} {{move.unit}}</text>
+          <text wx:for="{{tags[i]}}" wx:key="*this" class="pill">{{item}}</text>
+        </view>
+        <view wx:if="{{move.cue}}" class="space">{{move.cue}}</view>
+        <view class="space">
+          <view wx:for="{{workout.setLogs[i]}}" wx:for-item="entry" wx:for-index="j" class="line row">
+            <block wx:if="{{submitted}}">
+              <text class="{{entry.done ? 'green' : 'muted'}}">{{entry.done ? '✓' : '–'}} 第 {{j + 1}} 组</text>
+              <text wx:if="{{entry.weight != null}}">{{entry.weight}} {{entry.unit}} ×</text>
+              <text>{{entry.reps == null ? '—' : entry.reps}} {{move.unit}}</text>
+            </block>
+            <block wx:else>
+              <button class="check {{entry.done ? 'checked' : ''}}" data-exercise="{{i}}" data-set="{{j}}"
+                bindtap="toggleSet" aria-label="第 {{j+1}} 组{{entry.done ? '已完成' : '未完成'}}">
+                <text>{{entry.done ? '✓' : j + 1}}</text>
+                <text class="small">{{entry.done ? '已完成' : '完成'}}</text>
+              </button>
+              <view class="grow">
+                <view class="row stepper">
+                  <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="-2.5" bindtap="step">−2.5</button>
+                  <input class="grow" type="digit" value="{{entry.weight == null ? '' : entry.weight}}" placeholder="自重"
+                    data-exercise="{{i}}" data-set="{{j}}" data-field="weight" bindinput="inputSet" />
+                  <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="2.5" bindtap="step">+2.5</button>
+                  <button class="link" data-exercise="{{i}}" data-set="{{j}}" bindtap="toggleUnit">{{entry.unit}}</button>
+                </view>
+                <view class="row stepper">
+                  <button data-exercise="{{i}}" data-set="{{j}}" data-field="reps" data-delta="-1" bindtap="step">−1</button>
+                  <input class="grow" type="number" value="{{entry.reps == null ? '' : entry.reps}}" placeholder="数量"
+                    data-exercise="{{i}}" data-set="{{j}}" data-field="reps" bindinput="inputSet" />
+                  <button data-exercise="{{i}}" data-set="{{j}}" data-field="reps" data-delta="1" bindtap="step">+1</button>
+                  <text class="center muted">{{move.unit}}</text>
+                </view>
+              </view>
+            </block>
+          </view>
+        </view>
+        <view class="spread muted">
+          <text class="red">容量 {{metrics.exercises[i].volumeKg}} kg</text>
+          <text wx:if="{{metrics.exercises[i].bestE1rmKg}}" class="blue">预估 1RM {{metrics.exercises[i].bestE1rmKg}} kg</text>
+        </view>
+      </view>
+
+      <view wx:if="{{submitted}}" class="card">
+        <view class="heading">训练日志 · RPE {{workout.rpe}}</view>
+        <view class="space">{{workout.note || '无备注'}}</view>
+        <block wx:if="{{workout.painFlags}}">
+          <view class="orange space">疼痛 {{workout.painFlags.level}} / 10</view>
+          <text wx:for="{{workout.painFlags.areas}}" wx:key="*this" class="pill">{{item}}</text>
+          <view>{{workout.painFlags.note}}</view>
+        </block>
+      </view>
+      <view wx:else class="card">
+        <view class="heading">训练感受 · RPE</view>
+        <view class="spread muted"><text>轻松</text><text>竭尽全力</text></view>
+        <view class="choices">
+          <button wx:for="{{scores}}" wx:key="*this" class="{{workout.rpe === item ? 'selected' : ''}}"
+            data-value="{{item}}" bindtap="selectRpe">{{item}}</button>
+        </view>
+        <textarea maxlength="1000" placeholder="单向训练日志（选填）" value="{{workout.note}}" bindinput="note" />
+        <view class="spread space">
+          <text>疼痛标记 {{workout.painFlags ? '· 已标记' : ''}}</text>
+          <button class="link" bindtap="togglePain">{{painOpen ? '收起' : '展开'}}</button>
+        </view>
+        <block wx:if="{{painOpen}}">
+          <view class="wrap">
+            <button wx:for="{{painAreas}}" wx:key="name" data-name="{{item.name}}" bindtap="toggleArea"
+              class="{{item.selected ? 'selected' : ''}}">{{item.name}}</button>
+          </view>
+          <view class="space">疼痛程度（1 轻微 → 10 剧烈）</view>
+          <view class="choices">
+            <button wx:for="{{scores}}" wx:key="*this" data-value="{{item}}" bindtap="painLevel"
+              class="{{workout.painFlags.level === item ? 'selected' : ''}}">{{item}}</button>
+          </view>
+          <textarea maxlength="200" value="{{workout.painFlags.note || ''}}" placeholder="疼痛说明（选填）" bindinput="painNote" />
+          <button class="link full" bindtap="clearPain">清除疼痛标记</button>
+        </block>
+        <button class="primary full space" loading="{{busy}}" disabled="{{busy}}" bindtap="confirmSubmit">提交训练记录</button>
+        <button class="link full" disabled="{{busy}}" bindtap="reload">刷新计划</button>
+      </view>
+    </block>
+    <view wx:if="{{plan && !submitted}}" class="timer spread">
+      <block wx:if="{{remaining}}">
+        <text class="heading blue">{{remaining}}s</text>
+        <button data-delta="-15" bindtap="adjustTimer">−15s</button>
+        <button data-delta="15" bindtap="adjustTimer">+15s</button>
+        <button bindtap="pauseTimer">{{paused ? '继续' : '暂停'}}</button>
+        <button class="link" bindtap="skip">跳过</button>
+      </block>
+      <block wx:else>
+        <text class="muted">组间休息</text>
+        <button wx:for="{{manualRest}}" wx:key="*this" data-seconds="{{item}}" bindtap="manualTimer">{{item}}s</button>
+      </block>
+    </view>
+  </block>
+</view>

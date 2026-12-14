@@ -1,6 +1,6 @@
 # 系统架构现状与 V2 目标蓝图（Architecture）
 
-最后更新：2026-12-15（Milestone 1–2 已交付通过，进入 Milestone 3 微信原生小程序开发）
+最后更新：2026-12-15（Milestone 1–3 已交付通过，进入 Milestone 4 小程序 Canvas 2D 可视化与战报长图）
 
 ## 1. V2 总体架构
 

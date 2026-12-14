@@ -1,0 +1,95 @@
+.screen {
+  padding-bottom: calc(176rpx + env(safe-area-inset-bottom));
+}
+
+.brand {
+  padding: 12rpx 8rpx 32rpx;
+}
+
+.brand image {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 24rpx;
+}
+
+.calendar {
+  padding: 8rpx 24rpx 22rpx;
+}
+
+.days { gap: 0; }
+
+button.date {
+  flex-direction: column;
+  width: 88rpx;
+  padding: 12rpx 0;
+  gap: 6rpx;
+  background: transparent;
+}
+
+.date.active {
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 3rpx var(--accent-strength);
+  color: var(--accent-strength);
+}
+
+.dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+}
+
+.dot.published { background: var(--accent-strength); }
+.dot.done { background: var(--accent-ring); }
+
+.legend {
+  justify-content: center;
+  margin-top: 18rpx;
+  font-size: 22rpx;
+}
+
+.legend .done { margin-left: 20rpx; }
+
+button.check {
+  flex-direction: column;
+  width: 110rpx;
+  min-height: 188rpx;
+  padding: 0;
+  font-size: 42rpx;
+}
+
+.checked {
+  background: var(--accent-ring);
+  color: #102A16;
+}
+
+.small { font-size: 24rpx; }
+.stepper + .stepper { margin-top: 12rpx; }
+
+.stepper button, .stepper text {
+  width: 96rpx;
+  padding: 0;
+}
+
+.stepper input {
+  padding: 0;
+  text-align: center;
+  font-size: 34rpx;
+}
+
+.timer {
+  position: fixed;
+  z-index: 3;
+  bottom: calc(16rpx + env(safe-area-inset-bottom));
+  left: 24rpx;
+  right: 24rpx;
+  padding: 18rpx 24rpx;
+  border: 1rpx solid var(--border-subtle);
+  border-radius: 36rpx;
+  background: var(--bg-card);
+  box-shadow: 0 8rpx 42rpx rgba(0, 0, 0, .14);
+}
+
+.timer button {
+  padding: 12rpx;
+  flex: 1;
+}

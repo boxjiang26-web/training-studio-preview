@@ -1,0 +1,16 @@
+.segments {
+  padding: 8rpx;
+  background: var(--border-subtle);
+  border-radius: 28rpx;
+  margin-bottom: 28rpx;
+}
+
+.segments button { background: transparent; }
+
+.segments .chosen {
+  background: var(--bg-card);
+  box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, .08);
+}
+
+.track { margin-top: 16rpx; }
+.totals { padding-bottom: 22rpx; }

@@ -1,0 +1,115 @@
+import { getExercises } from '../../utils/api';
+import type { Exercise } from '../../utils/api';
+import { getApiBaseUrl } from '../../utils/config';
+import { errorText } from '../../utils/format';
+import { requireMembership } from '../../utils/navigation';
+
+const categories: Record<string, string> = {
+  lower_strength: '下肢力量',
+  upper_strength: '上肢力量',
+  power_conditioning: '爆发与体能',
+  prep_recovery: '准备与恢复',
+  core: '核心',
+  neck_specialty: '颈部专项',
+  full_body_strength: '全身力量',
+  custom: '本馆自定义',
+  basic: '基础动作',
+};
+
+function describe(row: Exercise) {
+  const category = categories[row.category] || row.category;
+  const muscles = row.muscles.join('、');
+  const equipment = row.equipment.join('、');
+  return {
+    ...row, category, muscles, equipment,
+    search: [row.name, row.en, category, muscles, equipment].join(' ').toLowerCase(),
+    gif: row.video ? getApiBaseUrl() + '/exercise-preview/' + row.id + '.gif' : '',
+  };
+}
+
+type Detail = ReturnType<typeof describe>;
+const pageSize = 30;
+
+Page({
+  data: {
+    loading: true,
+    error: '',
+    keyword: '',
+    groups: ['全部'],
+    group: 0,
+    rows: [] as Pick<Detail, 'name' | 'category' | 'id'>[],
+    count: 0,
+    detail: null as Detail | null,
+    gif: false,
+    failed: false,
+  },
+  catalog: [] as Detail[],
+  initialName: '',
+
+  onLoad(query: WechatMiniprogram.Query) {
+    if (!requireMembership()) return;
+    this.initialName = query.name || '';
+    void this.load();
+  },
+
+  async load() {
+    this.setData({ loading: true, error: '' });
+    try {
+      const { catalog, customExercises, moves } = await getExercises();
+      const rows: Exercise[] = [...customExercises, ...catalog];
+      for (const name of moves) {
+        if (!rows.some(row => row.name === name)) {
+          rows.push({ id: 'basic-' + name, name, category: 'basic', muscles: [], equipment: [] });
+        }
+      }
+      this.catalog = rows.map(describe);
+      const groups = ['全部', ...new Set(this.catalog.map(row => row.category))];
+      const name = this.initialName;
+      const detail = this.catalog.find(row => row.name === name || encodeURIComponent(row.name) === name);
+      this.setData({ groups, loading: false, detail: detail ?? null });
+      this.filter();
+    } catch (error) {
+      this.setData({ loading: false, error: errorText(error) });
+    }
+  },
+
+  filter(limit: number = pageSize) {
+    const { keyword, group, groups } = this.data;
+    const term = keyword.trim().toLowerCase();
+    const matches = this.catalog.filter(row =>
+      (!group || row.category === groups[group]) && row.search.includes(term));
+    const rows = matches.slice(0, limit).map(({ name, category, id }) => ({ name, category, id }));
+    this.setData({ count: matches.length, rows });
+  },
+
+  search(event: WechatMiniprogram.Input) {
+    this.setData({ keyword: event.detail.value });
+    this.filter();
+  },
+
+  chooseGroup(event: WechatMiniprogram.Input) {
+    this.setData({ group: Number(event.detail.value) });
+    this.filter();
+  },
+
+  more() {
+    this.filter(this.data.rows.length + pageSize);
+  },
+
+  select(event: WechatMiniprogram.Tap) {
+    const detail = this.catalog.find(row => row.id === event.currentTarget.dataset.id);
+    if (detail) this.setData({ detail, failed: false, gif: false });
+  },
+
+  browse() {
+    this.setData({ detail: null });
+  },
+
+  switchMedia(event: WechatMiniprogram.Tap) {
+    this.setData({ gif: event.currentTarget.dataset.mode === 'gif', failed: false });
+  },
+
+  mediaError() {
+    this.setData({ failed: true });
+  },
+});

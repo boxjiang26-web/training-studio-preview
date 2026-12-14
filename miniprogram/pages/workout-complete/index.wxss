@@ -1,0 +1,28 @@
+.hero {
+  padding: 36rpx 0 48rpx;
+}
+
+.seal {
+  margin: 0 auto 24rpx;
+  width: 132rpx;
+  height: 132rpx;
+  line-height: 132rpx;
+  border-radius: 50%;
+  background: var(--accent-ring);
+  color: #102A16;
+  font-size: 80rpx;
+  font-weight: 700;
+}
+
+.hero .metric { font-size: 84rpx; }
+
+.badge {
+  background: var(--accent-orange);
+  color: #382200;
+  font-weight: 800;
+  padding: 12rpx;
+  border-radius: 18rpx;
+}
+
+.track { margin-top: 14rpx; }
+.footer { padding: 20rpx 0 40rpx; }

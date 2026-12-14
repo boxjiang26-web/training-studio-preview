@@ -1,0 +1,33 @@
+<view class="screen">
+  <view class="intro">
+    <view class="mark row">
+      <view class="stroke"></view>
+      <view class="stroke middle"></view>
+      <view class="stroke last"></view>
+    </view>
+    <view class="title">练记</view>
+    <view class="muted">记录每一组，看见每一周的进步。</view>
+  </view>
+  <view wx:if="{{error}}" class="card red">{{error}}</view>
+  <view wx:if="{{!signedIn}}" class="card">
+    <view wx:if="{{code}}" class="muted">已识别绑定码 {{code}}，登录后确认绑定。</view>
+    <button class="primary full" loading="{{busy}}" disabled="{{busy}}" bindtap="wechat">微信一键登录</button>
+    <button class="link full space" bindtap="toggleDev">本地开发联调 {{dev ? '−' : '＋'}}</button>
+    <block wx:if="{{dev}}">
+      <view class="muted">服务器地址（仅填写可信服务）</view>
+      <input value="{{base}}" data-key="base" bindinput="edit" maxlength="200" />
+      <view class="muted space">开发账号标识</view>
+      <input placeholder="dev:runner" value="{{tag}}" data-key="tag" bindinput="edit" />
+      <button class="full space" disabled="{{busy}}" bindtap="development">使用开发账号登录</button>
+    </block>
+  </view>
+  <view wx:else class="card">
+    <view class="heading">绑定训练档案</view>
+    <view class="muted">输入教练提供的 6 位绑定码或场馆入馆码</view>
+    <input class="code space" value="{{code}}" data-key="code" bindinput="edit" maxlength="6" placeholder="绑定码" />
+    <input class="space" value="{{name}}" data-key="name" bindinput="edit" placeholder="入馆时使用的姓名（选填）" maxlength="32" />
+    <button class="primary full space" disabled="{{busy || code.length !== 6}}" bindtap="bind">确认绑定</button>
+    <button wx:if="{{hasGym}}" class="link full" disabled="{{busy}}" bindtap="showToday">返回当前场馆</button>
+    <button wx:else class="link full" disabled="{{busy}}" bindtap="signOut">切换账号</button>
+  </view>
+</view>

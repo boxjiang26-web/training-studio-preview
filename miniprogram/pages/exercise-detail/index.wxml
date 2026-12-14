@@ -1,0 +1,48 @@
+<view class="screen">
+  <view wx:if="{{loading}}" class="card muted">正在加载动作库…</view>
+  <view wx:elif="{{error}}" class="card">
+    {{error}}
+    <button class="full space" bindtap="load">重试</button>
+  </view>
+  <block wx:elif="{{detail}}">
+    <view class="card">
+      <text class="pill blue">{{detail.category}}</text>
+      <view class="title space">{{detail.name}}</view>
+      <view class="muted">{{detail.en}}</view>
+      <block wx:if="{{detail.video}}">
+        <view class="row space">
+          <button class="grow {{!gif ? 'selected' : ''}}" data-mode="video" bindtap="switchMedia">视频</button>
+          <button class="grow {{gif ? 'selected' : ''}}" data-mode="gif" bindtap="switchMedia">循环 GIF</button>
+        </view>
+        <view wx:if="{{failed}}" class="space muted">示范加载失败，可点上方按钮重试或切换格式。</view>
+        <image wx:elif="{{gif}}" class="media" mode="aspectFit" src="{{detail.gif}}" binderror="mediaError" />
+        <video wx:else class="media" src="{{detail.video}}" poster="{{detail.poster}}" controls binderror="mediaError" />
+      </block>
+      <view wx:else class="space muted">此动作暂无视频示范</view>
+      <view class="caption">主要肌群</view>
+      <view>{{detail.muscles || '未标注'}}</view>
+      <view class="caption">使用器械</view>
+      <view>{{detail.equipment || '未标注'}}</view>
+      <view class="caption">动作要领</view>
+      <view>{{detail.notes || '请按教练给出的动作提示练习'}}</view>
+    </view>
+    <button class="link full" bindtap="browse">浏览全部动作</button>
+  </block>
+  <block wx:else>
+    <view class="row">
+      <input class="grow" placeholder="名称、肌群或器械" value="{{keyword}}" bindinput="search" />
+      <picker value="{{group}}" range="{{groups}}" bindchange="chooseGroup">
+        <view class="field">{{groups[group]}} ▾</view>
+      </picker>
+    </view>
+    <view class="caption">共 {{count}} 个动作</view>
+    <view class="card" wx:if="{{count}}">
+      <button wx:for="{{rows}}" wx:key="id" class="result full" data-id="{{item.id}}" bindtap="select">
+        <text class="grow">{{item.name}}</text>
+        <text class="muted">{{item.category}} ›</text>
+      </button>
+      <button class="link full" wx:if="{{rows.length < count}}" bindtap="more">加载更多</button>
+    </view>
+    <view wx:else class="card muted">没有匹配的动作，请换个关键词。</view>
+  </block>
+</view>

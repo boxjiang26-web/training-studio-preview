@@ -1,0 +1,37 @@
+.intro {
+  padding: 108rpx 20rpx 60rpx;
+}
+
+.intro .title {
+  font-size: 76rpx;
+  letter-spacing: 4rpx;
+}
+
+.mark {
+  align-items: flex-end;
+  height: 88rpx;
+  gap: 10rpx;
+}
+
+.stroke {
+  width: 24rpx;
+  height: 44rpx;
+  border-radius: 12rpx;
+  background: var(--accent-strength);
+}
+
+.middle {
+  height: 66rpx;
+  background: var(--accent-recovery);
+}
+
+.last {
+  height: 88rpx;
+  background: var(--accent-ring);
+}
+
+.code {
+  letter-spacing: 14rpx;
+  text-align: center;
+  font-size: 40rpx;
+}

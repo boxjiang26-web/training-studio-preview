@@ -1,0 +1,24 @@
+.goals { gap: 0; }
+
+.goals button {
+  width: 88rpx;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.field, .measure {
+  text-align: center;
+  width: 280rpx;
+}
+
+.jump {
+  text-align: left;
+  font-weight: 500;
+}
+
+.conclusion {
+  white-space: pre-wrap;
+  margin: 28rpx 0;
+  border-left: 6rpx solid var(--accent-recovery);
+  padding-left: 22rpx;
+}

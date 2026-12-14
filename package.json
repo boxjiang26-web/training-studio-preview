@@ -15,7 +15,9 @@
     "build": "esbuild web-coach/app.tsx --bundle --outfile=web-coach/dist/app.js --minify",
     "prestart": "npm run build",
     "start": "node server/server.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck:web": "tsc --noEmit",
+    "typecheck:mp": "tsc -p miniprogram/tsconfig.json --noEmit",
+    "typecheck": "npm run typecheck:web && npm run typecheck:mp",
     "migrate": "node server/migrate-v1-to-v2.mjs",
     "preverify:all": "npm run build",
     "verify:all": "node tests/verify-all.mjs"

@@ -1,0 +1,36 @@
+<view class="screen" wx:if="{{result}}">
+  <view class="center hero">
+    <view class="seal">✓</view>
+    <view class="title">训练完成！</view>
+    <view class="muted">{{result.day}} · 已记录 {{result.sets}} 组</view>
+    <view class="metric red space">{{result.metrics.totalVolumeKg}} <text class="heading">kg</text></view>
+    <view class="muted">本次训练容量</view>
+  </view>
+  <view wx:if="{{result.newPrs.length}}" class="card">
+    <view class="heading orange">个人新纪录</view>
+    <view class="row space" wx:for="{{result.newPrs}}">
+      <text class="badge">PR</text>
+      <view class="grow">
+        <view>{{item.exercise}}</view>
+        <view class="muted">{{names[item.kind]}}</view>
+      </view>
+      <view>{{item.value}} {{item.unit}}</view>
+    </view>
+  </view>
+  <view class="card">
+    <view class="spread">
+      <text class="heading">本周进度</text>
+      <text class="pill green">连续达标 {{result.streakWeeks}} 周</text>
+    </view>
+    <view class="space">课次 · {{result.weeklyRing.completedSessions}} / {{result.weeklyRing.weeklyGoal}}</view>
+    <view class="track"><view class="fill green" style="width:{{result.weeklyRing.sessionPct}}%"></view></view>
+    <view class="space">组数 · {{result.weeklyRing.completedSets}} / {{result.weeklyRing.plannedSets}}</view>
+    <view class="track"><view class="fill blue" style="width:{{result.weeklyRing.setPct}}%"></view></view>
+  </view>
+  <view class="center footer">
+    <view class="heading">{{result.gymBrand.name}}</view>
+    <view class="muted">{{result.gymBrand.slogan}}</view>
+  </view>
+  <button class="primary full" bindtap="progress">查看训练成果</button>
+  <button class="link full" bindtap="showToday">返回今日</button>
+</view>
