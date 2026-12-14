@@ -11,8 +11,8 @@
     "skipLibCheck": true,
     "noEmit": true,
     "strict": false,
-    "noImplicitAny": false,
+    "noImplicitAny": true,
     "isolatedModules": true
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": ["shared/*.ts", "web-coach/*.tsx"]
 }

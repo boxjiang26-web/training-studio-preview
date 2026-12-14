@@ -2,7 +2,7 @@ node_modules/
 data/
 server.err
 server.log
-app.js
+web-coach/dist/
 acceptance*.json
 sim-report*.json
 sim-morning-summary*.md

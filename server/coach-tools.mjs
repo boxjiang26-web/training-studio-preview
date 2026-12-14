@@ -1,0 +1,406 @@
+import { randomUUID } from 'node:crypto';
+import { cycles } from './cycles.mjs';
+import { assessments } from './assessments.mjs';
+import { computeSessionMetrics } from './strength.mjs';
+import {
+  check as requireValue,
+  requireActiveCoach,
+  issueStudentBindCode,
+  issueGymJoinCode,
+  unbindStudentAccount,
+  revokeUserSessions,
+} from './auth.mjs';
+import { normalizeStudentProfile, decodeJson as decode } from './profile-pain.mjs';
+import { requireStudent, visibleStudents } from './scope.mjs';
+import { checkDay, computeStudentAnalytics, computeCoachOverview } from './analytics.mjs';
+
+function cleanName(value) {
+  requireValue(
+    typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 60,
+    '名称须为 1–60 个字',
+  );
+  return value.trim();
+}
+
+function readCoachQuery(url) {
+  const query = {};
+  if (url.searchParams.has('student')) query.student = Number(url.searchParams.get('student'));
+  if (url.searchParams.has('cycle')) query.cycle = url.searchParams.get('cycle') || '';
+  if (url.searchParams.has('idx')) query.idx = Number(url.searchParams.get('idx'));
+  return query;
+}
+
+const CYCLE_GET_ACTIONS = new Set(['list', 'load', 'review', 'preview-report']);
+
+function weeklyGoal(goal) {
+  requireValue(Number.isInteger(goal) && goal >= 1 && goal <= 7, '周目标须为 1 至 7');
+  return goal;
+}
+
+export async function saveProfile(db, student, body) {
+  const goal = weeklyGoal(body.weeklyGoal === undefined ? student.weekly_goal : body.weeklyGoal);
+  const current = decode(student.profile);
+  let profile = current;
+  if (body.profile !== undefined) {
+    requireValue(
+      body.profile === null || (typeof body.profile === 'object' && !Array.isArray(body.profile)),
+      '档案格式错误',
+    );
+    profile = body.profile === null ? null : normalizeStudentProfile({ ...current, ...body.profile });
+  }
+  await db.run(
+    'UPDATE students SET profile=?,weekly_goal=? WHERE gym_id=? AND id=?',
+    profile ? JSON.stringify(profile) : null,
+    goal,
+    student.gym_id,
+    student.id,
+  );
+  return { id: student.id, profile, weeklyGoal: goal };
+}
+
+export async function coachTools(db, route, body, url, post, session) {
+  const { one, all, run } = db;
+  const gymId = session.activeGymId;
+  const coachId = session.user.id;
+  const admin = session.isSuperadmin || session.gymRole === 'gym_admin';
+  const query = readCoachQuery(url);
+  const input = post ? body : query;
+  if (route === '/api/students' && post) {
+    const coach = admin ? (body.coachUserId ?? coachId) : coachId;
+    await requireActiveCoach(db, gymId, coach);
+    const goal = weeklyGoal(body.weeklyGoal ?? session.activeGym.defaultWeeklyGoal);
+    const id = await db.insertReturningId(
+      'INSERT INTO students(gym_id,coach_user_id,name,weekly_goal,created_at) VALUES(?,?,?,?,?)',
+      gymId,
+      coach,
+      cleanName(body.name),
+      goal,
+      new Date().toISOString(),
+    );
+    return { id };
+  }
+  if (route === '/api/coach/gym-join-code' && post) return issueGymJoinCode(db, session, body.coachUserId);
+  if (route === '/api/coach/student/bind-code' && post)
+    return issueStudentBindCode(db, session, body.student);
+  if (route === '/api/coach/student/unbind' && post) return unbindStudentAccount(db, session, body.student);
+  if (route === '/api/coach/student/archive' && post) {
+    requireValue(typeof body.archived === 'boolean', '归档状态无效');
+    const student = await requireStudent(db, session, body.student, true);
+    await run(
+      'UPDATE students SET archived=? WHERE gym_id=? AND id=?',
+      Number(body.archived),
+      gymId,
+      student.id,
+    );
+    if (body.archived) {
+      await run(
+        'DELETE FROM bind_codes WHERE gym_id=? AND student_id=? AND used_at IS NULL',
+        gymId,
+        student.id,
+      );
+      if (student.user_id != null) await revokeUserSessions(db, student.user_id, 'mp_student', gymId);
+    }
+    return { id: student.id, archived: body.archived };
+  }
+  if (route === '/api/coach/student/update' && post) {
+    const student = await requireStudent(db, session, body.student);
+    const name = body.name === undefined ? student.name : cleanName(body.name);
+    const goal = weeklyGoal(body.weeklyGoal === undefined ? student.weekly_goal : body.weeklyGoal);
+    await run(
+      'UPDATE students SET name=?,weekly_goal=? WHERE gym_id=? AND id=?',
+      name,
+      goal,
+      gymId,
+      student.id,
+    );
+    return { id: student.id, name, weeklyGoal: goal };
+  }
+  if (route === '/api/coach/profile') {
+    const person = await requireStudent(db, session, input.student);
+    return post
+      ? saveProfile(db, person, body)
+      : { id: person.id, profile: decode(person.profile), weeklyGoal: person.weekly_goal };
+  }
+  if (route.startsWith('/api/coach/assessments/')) return assessments(db, route, body, url, post, session);
+  if (route.startsWith('/api/coach/cycle/')) {
+    const action = route.slice('/api/coach/cycle/'.length);
+    requireValue(post || CYCLE_GET_ACTIONS.has(action), '该操作仅支持 POST', 405);
+    return cycles(db, action, input, await requireStudent(db, session, input.student));
+  }
+  const day = url.searchParams.get('day');
+  if (route === '/api/coach/overview' && !post) {
+    return computeCoachOverview(db, session, day, Number(url.searchParams.get('churnDays') ?? 7));
+  }
+  if (route === '/api/coach/student/analytics' && !post) {
+    return computeStudentAnalytics(
+      db,
+      await requireStudent(db, session, query.student),
+      url.searchParams.get('range') ?? 'month',
+      day,
+    );
+  }
+  if (route === '/api/coach/personal-report' && !post) {
+    const id = query.student,
+      start = url.searchParams.get('start'),
+      end = url.searchParams.get('end');
+    checkDay(start);
+    checkDay(end);
+    requireValue(start <= end, '结束日期应在开始日期之后');
+    const student = await requireStudent(db, session, id);
+    const plans = await all(
+      `SELECT p.day,p.items,f.sets,f.set_logs,f.rpe FROM plans p LEFT JOIN feedback f ON f.plan=p.id WHERE p.owner=? AND p.day BETWEEN ? AND ? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day`,
+      id,
+      start,
+      end,
+    );
+    const e1rmByKey = new Map();
+    let totalVolumeRaw = 0;
+    const sessions = plans.map((p) => {
+      const items = decode(p.items);
+      const setLogs = p.set_logs ? decode(p.set_logs) : null;
+      const metrics = setLogs ? computeSessionMetrics(items, setLogs) : null;
+      const volumeKg = metrics && metrics.totalVolumeKg > 0 ? metrics.totalVolumeKg : null;
+      if (volumeKg != null) totalVolumeRaw += volumeKg;
+      if (metrics) {
+        items.forEach((item, idx) => {
+          const ex = metrics.exercises[idx];
+          if (ex?.bestE1rmKg == null) return;
+          const key = p.day + '\0' + item.name;
+          const prev = e1rmByKey.get(key);
+          if (!prev || ex.bestE1rmKg > prev.e1rmKg) {
+            e1rmByKey.set(key, {
+              day: p.day,
+              exercise: item.name,
+              e1rmKg: ex.bestE1rmKg,
+              volumeKg: ex.volumeKg,
+            });
+          }
+        });
+      }
+      return {
+        day: p.day,
+        total: items.reduce((n, x) => n + x.sets, 0),
+        done: p.sets ? decode(p.sets).flat().filter(Boolean).length : 0,
+        rpe: p.rpe,
+        volumeKg,
+      };
+    });
+    const e1rmSeries = Array.from(e1rmByKey.values()).sort(
+      (a, b) => a.exercise.localeCompare(b.exercise, 'zh-CN') || a.day.localeCompare(b.day),
+    );
+    const totalVolumeKg = totalVolumeRaw > 0 ? Math.round(totalVolumeRaw * 10) / 10 : null;
+    const scores = await all(
+      'SELECT day,metric,unit,score FROM assessments WHERE student=? AND day BETWEEN ? AND ? ORDER BY metric,unit,day',
+      id,
+      start,
+      end,
+    );
+    return { student: { id, name: student.name }, start, end, sessions, scores, totalVolumeKg, e1rmSeries };
+  }
+
+  const teamScope = admin ? 'gym_id=?' : 'gym_id=? AND coach_user_id=?';
+  const params = admin ? [gymId] : [gymId, coachId];
+  const memberIds = async () => new Set((await visibleStudents(db, session)).map((s) => s.id));
+  const resource = route.match(/^\/api\/coach\/(teams|templates)(?:\/(list|create|update|delete))?$/);
+  if ((resource || route === '/api/coach/resources') && !post) {
+    requireValue(!resource?.[2] || resource[2] === 'list', '接口不存在', 404);
+    const result = {};
+    if (resource?.[1] !== 'templates') {
+      const known = await memberIds();
+      const rows = await all(
+        'SELECT * FROM training_teams WHERE ' + teamScope + ' ORDER BY name,id',
+        ...params,
+      );
+      result.teams = rows.map((t) => ({
+        id: t.id,
+        name: t.name,
+        gymId,
+        coachUserId: t.coach_user_id,
+        members: decode(t.members).filter((id) => known.has(id)),
+      }));
+    }
+    if (resource?.[1] !== 'teams') {
+      const rows = await all('SELECT * FROM training_templates WHERE gym_id=? ORDER BY name,id', gymId);
+      result.templates = rows.map((t) => ({
+        id: t.id,
+        name: t.name,
+        gymId,
+        createdBy: t.created_by,
+        shared: Boolean(t.shared),
+        items: decode(t.items),
+      }));
+    }
+    return result;
+  }
+  if (resource && post) {
+    const [, type, action = 'create'] = resource;
+    requireValue(action !== 'list', '接口不存在', 404);
+    const creating = action === 'create';
+    if (type === 'teams') {
+      const id = creating ? randomUUID() : (body.team ?? body.id ?? '');
+      if (action === 'delete') {
+        const deleted = await one(
+          'DELETE FROM training_teams WHERE ' + teamScope + ' AND id=? RETURNING id',
+          ...params,
+          id,
+        );
+        requireValue(deleted, '团队不存在', 404);
+        return { deleted: id };
+      }
+      const name = cleanName(body.name);
+      requireValue(
+        Array.isArray(body.members) && body.members.length > 0 && body.members.length <= 200,
+        '请选择 1–200 名学员',
+      );
+      const members = [...new Set(body.members)];
+      const known = await memberIds();
+      requireValue(
+        members.every((id) => known.has(id)),
+        '无权访问该学员',
+        403,
+      );
+      if (creating)
+        await run(
+          'INSERT INTO training_teams(id,gym_id,coach_user_id,name,members) VALUES(?,?,?,?,?)',
+          id,
+          gymId,
+          coachId,
+          name,
+          JSON.stringify(members),
+        );
+      else {
+        const saved = await one(
+          'UPDATE training_teams SET name=?,members=? WHERE ' + teamScope + ' AND id=? RETURNING id',
+          name,
+          JSON.stringify(members),
+          ...params,
+          id,
+        );
+        requireValue(saved, '团队不存在', 404);
+      }
+      return { id, name, members };
+    }
+    const id = creating ? randomUUID() : (body.template ?? body.id ?? '');
+    const existing = creating
+      ? null
+      : await one('SELECT * FROM training_templates WHERE id=? AND gym_id=?', id, gymId);
+    requireValue(creating || existing, '模板不存在', 404);
+    if (action === 'delete') {
+      await run('DELETE FROM training_templates WHERE id=? AND gym_id=?', id, gymId);
+      return { deleted: id };
+    }
+    const name = cleanName(body.name ?? existing?.name);
+    let items = decode(existing?.items);
+    if (creating || body.student !== undefined || body.day !== undefined) {
+      const student = await requireStudent(db, session, body.student);
+      checkDay(body.day);
+      const draft = await one('SELECT items FROM drafts WHERE owner=? AND day=?', student.id, body.day);
+      requireValue(draft, '请先保存草稿');
+      items = decode(draft.items);
+    }
+    if (creating)
+      await run(
+        'INSERT INTO training_templates(id,gym_id,created_by,name,items) VALUES(?,?,?,?,?)',
+        id,
+        gymId,
+        coachId,
+        name,
+        JSON.stringify(items),
+      );
+    else
+      await run(
+        'UPDATE training_templates SET name=?,items=? WHERE id=? AND gym_id=?',
+        name,
+        JSON.stringify(items),
+        id,
+        gymId,
+      );
+    return { id, name, items };
+  }
+  if ((route === '/api/coach/distribute' && post) || (route === '/api/coach/report' && !post)) {
+    const teamId = post ? body.team : url.searchParams.get('team');
+    const team = await one(
+      'SELECT members FROM training_teams WHERE ' + teamScope + ' AND id=?',
+      ...params,
+      teamId || '',
+    );
+    requireValue(team, '团队不存在', 404);
+    const known = await memberIds();
+    const members = decode(team.members).filter((id) => known.has(id));
+    if (route === '/api/coach/distribute' && post) {
+      checkDay(body.day);
+      const template = await one(
+        'SELECT items FROM training_templates WHERE gym_id=? AND id=?',
+        gymId,
+        body.template || '',
+      );
+      requireValue(template, '请选择训练模板');
+      const published = [];
+      const skipped = [];
+      for (const id of members) {
+        const items = JSON.stringify(decode(template.items).map((x) => ({ ...x, id: randomUUID() })));
+        const occupied = await one('SELECT id FROM plans WHERE owner=? AND day=? LIMIT 1', id, body.day);
+        if (occupied) {
+          skipped.push(id);
+          continue;
+        }
+        const inserted = await one(
+          'INSERT INTO drafts(owner,day,rev,items) VALUES(?,?,1,?) ON CONFLICT(owner,day) DO NOTHING RETURNING owner',
+          id,
+          body.day,
+          items,
+        );
+        if (!inserted) {
+          skipped.push(id);
+          continue;
+        }
+        await run('INSERT INTO plans(owner,day,rev,items) VALUES(?,?,1,?)', id, body.day, items);
+        published.push(id);
+      }
+      return { published, skipped };
+    }
+
+    const day = url.searchParams.get('day');
+    checkDay(day);
+    const start = new Date(day);
+    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 6);
+    const first = start.toISOString().slice(0, 10);
+    const last = end.toISOString().slice(0, 10);
+    if (!members.length) return { first, last, rows: [], planned: 0, submitted: 0, mean: null };
+    const placeholders = members.map(() => '?').join(',');
+    const records = await all(
+      `SELECT s.name,p.owner,p.day,p.items,f.rpe,f.sets,f.note FROM plans p JOIN students s ON s.id=p.owner LEFT JOIN feedback f ON f.plan=p.id WHERE s.gym_id=? AND p.owner IN (${placeholders}) AND p.day BETWEEN ? AND ? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day,s.name,p.owner`,
+      gymId,
+      ...members,
+      first,
+      last,
+    );
+    const rows = records.map((r) => ({
+      name: r.name,
+      student: r.owner,
+      day: r.day,
+      exercises: decode(r.items)
+        .map((x) => x.name)
+        .join('、'),
+      planned: decode(r.items).reduce((s, x) => s + x.sets, 0),
+      done: r.sets ? decode(r.sets).flat().filter(Boolean).length : 0,
+      rpe: r.rpe,
+      note: r.note,
+    }));
+    const submitted = rows.filter((r) => r.rpe != null);
+    return {
+      first,
+      last,
+      rows,
+      planned: rows.length,
+      submitted: submitted.length,
+      mean: submitted.length
+        ? Math.round((submitted.reduce((s, r) => s + r.rpe, 0) * 10) / submitted.length) / 10
+        : null,
+    };
+  }
+
+  requireValue(false, '接口不存在', 404);
+}

@@ -9,18 +9,16 @@
     "react-dom": "^19.3.1"
   },
   "name": "training-studio",
-  "private": "true",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "build": "esbuild app.tsx --bundle --outfile=app.js --minify",
-    "start": "node server.mjs",
+    "build": "esbuild web-coach/app.tsx --bundle --outfile=web-coach/dist/app.js --minify",
+    "prestart": "npm run build",
+    "start": "node server/server.mjs",
     "typecheck": "tsc --noEmit",
-    "verify:phase0": "node verify-phase0.mjs",
-    "verify:all": "node verify-all.mjs",
-    "verify:ai": "node verify-all.mjs --include-ai",
-    "sim:status": "node simulate-athletes.mjs --status",
-    "sim:seed": "node simulate-athletes.mjs --seed --weeks 3",
-    "sim:step": "node simulate-athletes.mjs --step",
-    "sim:clear": "node simulate-athletes.mjs --clear"
+    "migrate": "node server/migrate-v1-to-v2.mjs",
+    "preverify:all": "npm run build",
+    "verify:all": "node tests/verify-all.mjs"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

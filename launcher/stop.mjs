@@ -4,6 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 const launcherDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.dirname(launcherDir);
+try {
+  process.loadEnvFile(path.join(rootDir, '.env'));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 const dataDir = process.env.DATA_DIR || path.join(rootDir, 'data');
 const pidFile = path.join(dataDir, 'server.pid');
 

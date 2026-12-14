@@ -1,44 +1,37 @@
-# 系统架构现状（Architecture Snapshot）
+# 系统架构现状与 V2 目标蓝图（Architecture）
 
-最后核对日期：2026-11-27（Phase 0 ~ Phase 4 全部软件能力已完成）
+最后更新：2026-12-14（V2 多场馆 SaaS + 微信小程序架构定稿，Milestone 1 启动）
 
-## 1. 技术栈与目录结构
+## 1. V2 总体架构
 
-- **前端**：React 19 + TypeScript（`tsconfig.json` + `types.ts` + `strength-calc.ts`，`npm run typecheck` 静态门禁），`esbuild app.tsx --bundle --outfile=app.js --minify`，响应式双端样式 `style.css`，入口 `index.html`。
-- **后端**：原生 Node.js 24 HTTP 服务，采用「统一核心路由层 + 极薄数据库适配层」架构：
-  - `server-core.mjs`：统一承载 HTTP 路由、可切换认证/Preview Basic Auth、静态资源内存缓存 + `gzip` + `ETag`（304 协商缓存）、JSON/Content-Type 校验与事务调度。
-  - `db-sqlite.mjs` + `server.mjs`：本地 SQLite 适配器（`node:sqlite` `DatabaseSync` + WAL + 事务串行队列 + 幂等列迁移），默认数据目录 `data/studio.sqlite`。
-  - `db-postgres.mjs` + `server-postgres.mjs`：PostgreSQL 适配器（`pg.Pool` + 无状态局部 `convertPlaceholders` + 独立连接事务 + 幂等列迁移），用于 Docker / Render 云端部署。
-- **静态资源与媒体**：
-  - `catalog.json`：648 条 ReadyNex 公开动作目录 + `custom_exercises` 教练自定义动作库。
-  - `exercise-media.mjs`：按需通过 FFmpeg 截取前 5 秒生成循环 GIF，缓存于 `DATA_DIR/exercise-previews`。
+- **仓库形态**：单仓库 Monorepo：
+  - `shared/`：跨端共享领域类型（`types.ts`）与纯计算模块（`strength-calc.ts`：总容量、Epley 1RM、`%1RM` 换算、PR 判定与周闭环计算）。
+  - `server/`：原生 Node.js 24 HTTP API 服务，保留「统一核心路由层 + 极薄双库适配层（SQLite 本地开发 / PostgreSQL 云端生产）」。
+  - `web-coach/`：React 19 + TypeScript（`esbuild` 打包至 `web-coach/dist/app.js`）独立教练/馆长/超管桌面端，采用 Apple 健康风浅/深双主题，支持通过 `API_BASE_URL` 配置解耦部署。
+  - `miniprogram/`：微信原生小程序（WXML + WXSS + TypeScript + Canvas 2D）独立学员端，采用 3 Tab（`今日` / `成果` / `我的`）与浅/深双主题。
+  - `tests/`：独立隔离实例自动化回归测试套件（`npm.cmd run verify:all`）。
+- **部署目标**：标准 `Dockerfile` 容器部署至国内云服务器（配已备案 HTTPS 域名）或微信云托管（CloudRun），同时服务 Web 教练端与微信小程序；本地开发可通过 Node.js 24 + SQLite 直连 `127.0.0.1:4186` 联调。
+- **动作库现状**：本阶段保持 `server/catalog.json`（648 条基础动作）与 `server/exercise-media.mjs` 既有逻辑不变，`custom_exercises` 升级为按 `gym_id` 场馆共享隔离。
 
-### 模块清单
+## 2. 多场馆 SaaS 租户与权限模型
 
-| 层级 | 文件 | 职责 |
+| 角色 | 登录通道 | 权限范围 |
 | :--- | :--- | :--- |
-| 前端类型与计算 | `tsconfig.json`, `types.ts`, `strength-calc.ts` | TypeScript 类型检查配置、共享领域接口与浏览器端总容量/Epley 1RM 实时计算 |
-| 前端入口与工作台 | `app.tsx`, `style.css`, `index.html`, `coach-overview.tsx` | 可切换认证/邀请绑定、教练双栏工作台与今日总览看板、日计划编排、学员单手模式与本地草稿暂存 |
-| 前端核心组件 | `roster.tsx`, `calendar.tsx`, `library.tsx`, `rest-timer.tsx` | 学员分组选择、周历导航、动作库（含自定义动作 CRUD）与视频/GIF 播放器、组间倒计时条 |
-| 前端业务组件 | `coach-desk.tsx`, `assessment-panel.tsx`, `personal-report.tsx`, `readiness-panel.tsx`, `profile-panel.tsx`, `sim-sandbox.tsx` | 团队/模板 CRUD 与分发/周报 CSV、测评导入与单条修正/删除、个人容量/1RM PDF 报告、晨起状态打卡与监控、学员体征伤病档案、虚拟学员沙盒面板 |
-| 前端 AI 与周期 | `ai-week.tsx`, `coach-copilot.tsx`, `training-memory.tsx`, `messages.tsx`, `cycles.tsx`, `cycle-review.tsx`, `cycle-reports.tsx` | AI 单周编排、受控工具型 AI 教练副驾驶（明示模型/降级状态）、训练记忆审核、站内消息、多周周期与力量递进、周期复盘与报告 |
-| 后端底座与安全 | `server-core.mjs`, `db-sqlite.mjs`, `db-postgres.mjs`, `server.mjs`, `server-postgres.mjs`, `ai-config.mjs`, `auth.mjs`, `preview-access.mjs` | 统一 HTTP/API 路由、SQLite（WAL+外键）/PG 适配器、`.env` 与 DeepSeek 模型配置、可切换密码登录/归档访问拦截/7 天邀请链接、静态资源 gzip/ETag 缓存 |
-| 后端业务模块 | `strength.mjs`, `exercise-retriever.mjs`, `readiness.mjs`, `profile-pain.mjs`, `simulator.mjs`, `simulate-athletes.mjs`, `coach-tools.mjs` | 自定义动作/结构化处方/容量与 Epley 1RM、648+自定义动作智能检索、晨起状态、学员档案与课后疼痛校验、DeepSeek 虚拟学员混合引擎与夜间 CLI、今日总览/团队/模板/个人报告/CRUD |
-| 后端 AI 与周期 | `ai-week.mjs`, `coach-copilot.mjs`, `training-memory.mjs`, `assessments.mjs`, `cycles.mjs`, `cycle-review.mjs`, `cycle-reports.mjs`, `messages.mjs` | 智能检索 AI 周编排（含伤病避让）、受控工具型教练副驾驶、证据指纹记忆（含伤病候选）、测评 CRUD、周期力量递进与复盘/报告、站内消息 |
-| 自动化验证 | `test-browser.mjs`, `verify-all.mjs`, `verify-phase0.mjs`, `verify-strength.mjs`, `verify-crud.mjs`, `verify-ai-retrieval.mjs`, `verify-ui-ux.mjs`, `verify-readiness.mjs`, `verify-auth.mjs`, `verify-copilot.mjs`, `verify-profile-pain.mjs`, `verify-simulator.mjs`, `verify*.mjs` | 跨浏览器 Playwright 启动器（自动兼容 Chrome/Edge）、一键隔离实例 17 套全量核心回归（`npm run verify:all`）与真实模型套件（`npm run verify:ai`） |
+| **平台超管（`is_superadmin=1`）** | Web Cookie | 开通/停用场馆、配置场馆基础信息、初始化场馆首位馆长账号 |
+| **馆长（`gym_admin`）** | Web Cookie | 维护本馆名称/Logo/口号/默认周目标、创建/禁用/重置本馆教练账号、查看全馆学员并重新分配主责教练、全馆看板 |
+| **教练（`coach`）** | Web Cookie | 管理名下学员档案、生成/作废 7 天一次性 6 位绑定码、日草稿与发布、多周周期与统计复盘、测评导入、共享本馆模板与自定义动作 |
+| **学员（`mp_student`）** | 小程序 Bearer Token | 微信 `wx.login()` 静默登录、输入 6 位码或扫码认领档案/加入场馆、跨馆切换、仅读写本人当前场馆训练/反馈/状态/成果数据 |
 
-## 2. 数据库核心表与索引
+## 3. 核心数据表（SQLite & PostgreSQL 双库同步）
 
-- **基础训练与身份**：`students`（含 `invite`, `expires`, `archived`, `profile`, `is_simulated`, `sim_persona`）、`sessions`、`drafts`、`plans`、`feedback`（含可空 `set_logs`, `pain_flags`）、`custom_exercises`
-  - 复合索引：`plans_owner_day_rev(owner, day, rev)`
-- **晨起状态监控**：`readiness`
-  - 复合索引：`readiness_day(day, score)`
-- **团队与模板**：`training_teams`, `training_templates`
-- **体能测评**：`assessments`
-  - 复合索引：`assessments_student_day(student, day)`
-- **AI 与训练记忆**：`ai_weeks`, `training_memory`
-  - 复合索引：`training_memory_student_created(student, created)`
-- **站内消息**：`messages`
-  - 索引：`messages_thread(student, id)`、`messages_unread(sender, seen, student)`
-- **多周周期与报告**：`training_cycles`, `cycle_weeks`, `cycle_reviews`, `cycle_reports`
-  - 复合索引：`training_cycles_student_start(student, start_day)`
+- **租户与身份**：`gyms`、`users`、`gym_staff`、`students`（含 `gym_id`, `coach_user_id`, `user_id`, `weekly_goal`, `profile`, `archived`）、`bind_codes`、`sessions`（含 `user_id`, `channel`, `active_gym_id`, `expires`）
+- **核心训练与日志**：`drafts`、`plans`、`feedback`（保留单向 `note` 与 `pain_flags`，新增 `submitted_at`）、`readiness`、`assessments`
+- **场馆共享资产**：`training_teams`（按 `gym_id` + `coach_user_id`）、`training_templates`（按 `gym_id` 共享）、`custom_exercises`（按 `gym_id` 共享，`UNIQUE(gym_id, name)`）
+- **多周周期与统计报告**：`training_cycles`、`cycle_weeks`、`cycle_reviews`、`cycle_reports`
+- **已彻底移除**：`messages`、`ai_weeks`、`training_memory` 及全部 AI/DeepSeek 模拟沙盒模块
+
+## 4. 表现可视化与统计引擎（`server/analytics.mjs`）
+
+- **周闭环与 Weekly Streak**：按学员每周目标课次（默认 `3`，支持 `1–7`）统计外环（课次完成度）与内环（组数完成度），连续达标周数记为 Weekly Streak。
+- **个人 PR 自动判定**：负重动作按同动作历史最高 Epley 预估 1RM 与单组最大重量判定；自重/计时动作按同动作历史最高单组次数或最长秒数判定；提交反馈时即时返回 `newPrs[]`。
+- **场馆断练流失预警**：活跃未归档学员连续 ≥7 天（可切 7/14/30 天）未完成训练自动预警。

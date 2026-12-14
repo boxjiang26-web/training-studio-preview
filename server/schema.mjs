@@ -1,0 +1,201 @@
+export function schema(isPostgres = false) {
+  const id = isPostgres ? 'SERIAL' : 'INTEGER';
+  const timestamp = isPostgres ? 'BIGINT' : 'INTEGER';
+  const json = isPostgres ? 'JSONB' : 'TEXT';
+
+  return `
+CREATE TABLE IF NOT EXISTS gyms(
+  id ${id} PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  logo_url TEXT NOT NULL DEFAULT '',
+  slogan TEXT NOT NULL DEFAULT '',
+  default_weekly_goal INTEGER NOT NULL DEFAULT 3,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','suspended')),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users(
+  id ${id} PRIMARY KEY,
+  username TEXT UNIQUE,
+  phone TEXT UNIQUE,
+  password_hash TEXT,
+  wechat_openid TEXT UNIQUE,
+  wechat_unionid TEXT,
+  display_name TEXT NOT NULL,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  is_superadmin INTEGER NOT NULL DEFAULT 0,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gym_staff(
+  id ${id} PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  role TEXT NOT NULL CHECK(role IN ('gym_admin','coach')),
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(gym_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS students(
+  id ${id} PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  coach_user_id INTEGER NOT NULL REFERENCES users(id),
+  user_id INTEGER REFERENCES users(id),
+  name TEXT NOT NULL,
+  weekly_goal INTEGER NOT NULL DEFAULT 3,
+  profile ${json},
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS students_active_user ON students(gym_id, user_id)
+  WHERE user_id IS NOT NULL AND archived = 0;
+CREATE TABLE IF NOT EXISTS bind_codes(
+  code TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  student_id INTEGER REFERENCES students(id),
+  coach_user_id INTEGER NOT NULL REFERENCES users(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  expires_at ${timestamp} NOT NULL,
+  used_at ${timestamp},
+  used_by_user_id INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  channel TEXT NOT NULL CHECK(channel IN ('web_coach','mp_student')),
+  active_gym_id INTEGER REFERENCES gyms(id),
+  expires ${timestamp} NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drafts(
+  owner INTEGER NOT NULL REFERENCES students(id),
+  day TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  items ${json} NOT NULL,
+  PRIMARY KEY(owner, day)
+);
+CREATE TABLE IF NOT EXISTS plans(
+  id ${id} PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES students(id),
+  day TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  items ${json} NOT NULL,
+  UNIQUE(owner, day, rev)
+);
+CREATE TABLE IF NOT EXISTS feedback(
+  id TEXT PRIMARY KEY NOT NULL,
+  plan INTEGER UNIQUE NOT NULL REFERENCES plans(id),
+  rpe INTEGER NOT NULL,
+  note TEXT NOT NULL,
+  sets ${json} NOT NULL,
+  set_logs ${json},
+  pain_flags ${json},
+  submitted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS readiness(
+  student INTEGER NOT NULL REFERENCES students(id),
+  day TEXT NOT NULL,
+  sleep INTEGER NOT NULL,
+  fatigue INTEGER NOT NULL,
+  soreness INTEGER NOT NULL,
+  mood INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  score DOUBLE PRECISION NOT NULL,
+  updated TEXT NOT NULL,
+  PRIMARY KEY(student, day)
+);
+CREATE INDEX IF NOT EXISTS readiness_day ON readiness(day, score);
+CREATE TABLE IF NOT EXISTS assessments(
+  student INTEGER NOT NULL REFERENCES students(id),
+  day TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  score DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY(student, metric, unit, day)
+);
+CREATE TABLE IF NOT EXISTS training_teams(
+  id TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  coach_user_id INTEGER NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  members TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS training_templates(
+  id TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  items TEXT NOT NULL,
+  shared INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS custom_exercises(
+  id TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  muscles TEXT NOT NULL,
+  equipment TEXT NOT NULL,
+  notes TEXT NOT NULL,
+  created TEXT NOT NULL,
+  UNIQUE(gym_id, name)
+);
+CREATE TABLE IF NOT EXISTS training_cycles(
+  id TEXT PRIMARY KEY NOT NULL,
+  student INTEGER NOT NULL REFERENCES students(id),
+  goal TEXT NOT NULL,
+  start_day TEXT NOT NULL,
+  weeks INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cycle_weeks(
+  cycle TEXT NOT NULL REFERENCES training_cycles(id),
+  idx INTEGER NOT NULL,
+  rev INTEGER NOT NULL,
+  published INTEGER NOT NULL,
+  days TEXT NOT NULL,
+  PRIMARY KEY(cycle, idx)
+);
+CREATE TABLE IF NOT EXISTS cycle_reports(
+  cycle TEXT PRIMARY KEY NOT NULL REFERENCES training_cycles(id),
+  content TEXT NOT NULL,
+  version TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cycle_reviews(
+  cycle TEXT PRIMARY KEY NOT NULL REFERENCES training_cycles(id),
+  note TEXT NOT NULL,
+  rev INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_students_gym_coach ON students(gym_id, coach_user_id, archived);
+CREATE INDEX IF NOT EXISTS idx_students_user ON students(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_bind_codes_gym ON bind_codes(gym_id);
+CREATE INDEX IF NOT EXISTS plans_owner_day_rev ON plans(owner, day, rev);
+CREATE INDEX IF NOT EXISTS assessments_student_day ON assessments(student, day);
+CREATE INDEX IF NOT EXISTS training_cycles_student_start ON training_cycles(student, start_day);
+`;
+}
+
+export function databaseOps(one, all, run) {
+  async function insertReturningId(sql, ...params) {
+    const row = await one(sql + ' RETURNING id', ...params);
+    return row?.id;
+  }
+
+  function upsertDraft(owner, day, rev, items) {
+    return run(
+      `INSERT INTO drafts(owner, day, rev, items) VALUES(?,?,?,?)
+       ON CONFLICT(owner, day) DO UPDATE SET rev = excluded.rev, items = excluded.items`,
+      owner, day, rev, items
+    );
+  }
+
+  function insertPlanIfAbsent(owner, day, rev, items) {
+    return run(
+      `INSERT INTO plans(owner, day, rev, items) VALUES(?,?,?,?)
+       ON CONFLICT(owner, day, rev) DO NOTHING`,
+      owner, day, rev, items
+    );
+  }
+
+  return { one, all, run, insertReturningId, upsertDraft, insertPlanIfAbsent };
+}

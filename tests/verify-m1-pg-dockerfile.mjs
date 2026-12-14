@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { schema } from '../server/schema.mjs';
+import { convertPlaceholders } from '../server/db-postgres.mjs';
+
+export default async function verify(api, base) {
+  assert.equal(
+    convertPlaceholders('SELECT ? FROM gyms WHERE id=? AND slug=?'),
+    'SELECT $1 FROM gyms WHERE id=$2 AND slug=$3',
+  );
+  const sqlite = schema(false);
+  const pg = schema(true);
+  assert.equal(
+    pg.replaceAll('SERIAL', 'INTEGER').replaceAll('JSONB', 'TEXT').replaceAll('BIGINT', 'INTEGER'),
+    sqlite,
+  );
+  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 18);
+  assert.doesNotMatch(pg, /PRAGMA|AUTOINCREMENT|INSERT OR/i);
+  assert.match(pg, /students_active_user/);
+  const docker = fs.readFileSync('Dockerfile', 'utf8').replaceAll('\r\n', '\n');
+  const [build, runtime] = docker.split('\nFROM node:24-bookworm-slim\n');
+  for (const dir of ['shared', 'server', 'web-coach']) assert.ok(build.includes('COPY ' + dir + '/'));
+  assert.match(build, /RUN npm run build/);
+  for (const file of [
+    'server/*.mjs',
+    'server/catalog.json',
+    'shared/',
+    'web-coach/index.html',
+    'web-coach/style.css',
+    'web-coach/dist/app.js',
+  ]) {
+    assert.ok(runtime.includes('/app/' + file), file);
+  }
+  assert.match(runtime, /CMD \["node", "server\/server-postgres.mjs"\]/);
+  for (const file of fs.readdirSync('server').filter((file) => file.endsWith('.mjs'))) {
+    const source = fs.readFileSync('server/' + file, 'utf8');
+    for (const [, dependency] of source.matchAll(/from ['"](\.[^'"]+)['"]/g)) {
+      assert.ok(fs.existsSync('server/' + dependency), file + ' -> ' + dependency);
+      assert.match(dependency, /^(?:\.\/[^/]+\.mjs|\.\.\/shared\/[^/]+\.ts)$/);
+    }
+  }
+  for (const path of ['/', '/style.css', '/app.js']) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200);
+    assert.ok((await response.text()).length > 100);
+  }
+  const cors = await fetch(base + '/api/me', { method: 'OPTIONS' });
+  assert.equal(cors.status, 204);
+  assert.equal(cors.headers.get('Access-Control-Allow-Origin'), 'https://coach.example');
+  for (const route of [
+    'trial',
+    'messages/list',
+    'coach/ai/week',
+    'coach/copilot',
+    'coach/memory/list',
+    'coach/sim/start',
+    'coach/cycle/generate',
+    'feedback',
+    'cycle-weeks',
+  ]) {
+    await api(route, undefined, 404);
+    await api(route, {}, 404);
+  }
+}

@@ -5,8 +5,13 @@ import { fileURLToPath } from 'node:url';
 
 const launcherDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.dirname(launcherDir);
+try {
+  process.loadEnvFile(path.join(rootDir, '.env'));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 const port = Number(process.env.PORT || 4186);
-const host = process.env.HOST || '0.0.0.0';
+const host = process.env.HOST || '127.0.0.1';
 const healthUrl = `http://127.0.0.1:${port}/healthz`;
 const dataDir = process.env.DATA_DIR || path.join(rootDir, 'data');
 const pidFile = path.join(dataDir, 'server.pid');
@@ -25,14 +30,17 @@ if (await isHealthy()) {
   process.exit(0);
 }
 
-const appJs = path.join(rootDir, 'app.js');
+const appJs = path.join(rootDir, 'web-coach', 'dist', 'app.js');
 function needsFrontendBuild() {
   if (!fs.existsSync(appJs)) return true;
   const appMtime = fs.statSync(appJs).mtimeMs;
-  for (const name of fs.readdirSync(rootDir)) {
-    if (!/\.(tsx?|json)$/.test(name) || name === 'package-lock.json') continue;
-    const stat = fs.statSync(path.join(rootDir, name));
-    if (stat.isFile() && stat.mtimeMs > appMtime) return true;
+  for (const folder of ['web-coach', 'shared', 'server']) {
+    const directory = path.join(rootDir, folder);
+    for (const name of fs.readdirSync(directory)) {
+      if (!/\.(tsx?|json)$/.test(name)) continue;
+      const stat = fs.statSync(path.join(directory, name));
+      if (stat.isFile() && stat.mtimeMs > appMtime) return true;
+    }
   }
   return false;
 }
@@ -52,9 +60,9 @@ fs.mkdirSync(dataDir, { recursive: true });
 const outFd = fs.openSync(path.join(rootDir, 'server.log'), 'a');
 const errFd = fs.openSync(path.join(rootDir, 'server.err'), 'a');
 
-const child = spawn(process.execPath, [path.join(rootDir, 'server.mjs')], {
+const child = spawn(process.execPath, [path.join(rootDir, 'server', 'server.mjs')], {
   cwd: rootDir,
-  env: { ...process.env, HOST: host, PORT: String(port) },
+  env: { ...process.env, DATA_DIR: dataDir, HOST: host, PORT: String(port) },
   detached: true,
   windowsHide: true,
   stdio: ['ignore', outFd, errFd],
