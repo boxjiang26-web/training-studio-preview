@@ -302,14 +302,17 @@ export function AssessmentPanel({
   api,
   sid,
   students,
+  version,
+  onChanged,
 }: {
   api: ApiClient;
   sid: number;
   students: Student[];
+  version: number;
+  onChanged: () => void;
 }) {
   const [open, toggle] = useState(false),
-    [history, expand] = useState(false),
-    [version, refresh] = useState(0);
+    [history, expand] = useState(false);
   const [record, setRecord] = useState<{ sid: number; rows: Result[] } | null>(null),
     [err, setErr] = useState('');
   useEffect(() => {
@@ -356,7 +359,7 @@ export function AssessmentPanel({
                   unit: r.unit,
                   score,
                 });
-                refresh((v) => v + 1);
+                onChanged();
               } catch (e) {
                 setErr((e as Error).message);
               }
@@ -370,7 +373,7 @@ export function AssessmentPanel({
                   metric: r.metric,
                   unit: r.unit,
                 });
-                refresh((v) => v + 1);
+                onChanged();
               } catch (e) {
                 setErr((e as Error).message);
               }
@@ -385,7 +388,7 @@ export function AssessmentPanel({
           students={students}
           onClose={() => toggle(false)}
           onSaved={() => {
-            refresh((v) => v + 1);
+            onChanged();
             expand(true);
           }}
         />

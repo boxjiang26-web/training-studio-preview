@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Roster } from './roster';
 import { CoachReports } from './cycle-reports';
@@ -6,34 +6,50 @@ import { CycleDesk } from './cycles';
 import { PersonalReport } from './personal-report';
 import { AssessmentPanel } from './assessment-panel';
 import { CoachDesk } from './coach-desk';
-import { CoachOverview } from './coach-overview';
+import { CoachOverview } from './components/coach-overview';
+import { StudentAnalyticsPanel } from './components/student-analytics-panel';
 
 import { CoachReadiness } from './readiness-panel';
 import { ProfileSummaryBadge, StudentProfilePanel } from './profile-panel';
-import { Library, lookup } from './library';
+import { Library } from './library';
 import { Calendar } from './calendar';
-import { formatPrescriptionTags } from '../shared/strength-calc';
-import type { ApiClient, AuthResponses, DayState, ExerciseItem, LoadUnit, MeResponse } from '../shared/types';
 
-const api: ApiClient = async (path, data) => {
-  const headers: Record<string, string> = {};
-  if (data !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(
-    '/api/' + path,
-    data === undefined
-      ? { headers }
-      : {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(data),
-        },
+import type { AnalyticsResponse, AuthResponses, GymStaff, MeResponse } from '../shared/types';
+import { api } from './api';
+import { AdminPanel, switchGym } from './components/admin-panel';
+import { GymPanel } from './components/gym-panel';
+import { DayEditor } from './components/day-editor';
+import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
+
+function ThemeSwitch() {
+  const root = document.documentElement;
+  const [mode, setMode] = useState(root.dataset.mode);
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="segments" role="group" aria-label="主题">
+      {Object.entries({ system: '跟随系统', light: '浅色', dark: '深色' }).map(([value, label]) => (
+        <button
+          key={value}
+          aria-pressed={mode === value}
+          onClick={() => {
+            setMode(value);
+            root.dataset.mode = value;
+            root.dispatchEvent(new Event('studio-theme'));
+            try {
+              localStorage.setItem('studio_theme', value);
+              setFailed(false);
+            } catch {
+              setFailed(true);
+            }
+          }}
+        >
+          {label}
+        </button>
+      ))}
+      {failed && <small>仅本次生效</small>}
+    </div>
   );
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new Error(payload.error);
-  }
-  return payload;
-};
+}
 
 function formatLocalDate(date = new Date()): string {
   return [
@@ -51,10 +67,17 @@ function App() {
   const [loginBusy, setLoginBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [newStudentName, setNewStudentName] = useState('');
-  const [renameText, setRenameText] = useState('');
+  const [panel, setPanel] = useState<'platform' | 'gym' | 'password' | null>(null);
+  const [staff, setStaff] = useState<GymStaff[]>([]);
+  const [filter, setFilter] = useState(0);
+  const [strength, setStrength] = useState<{ id: number; values: Record<string, number> }>();
+  const today = formatLocalDate();
   const [selectedStudentId, setSelectedStudentId] = useState(0);
+  const [view, setView] = useState<'plan' | 'analytics'>('plan');
+  const workspace = useRef<HTMLDivElement>(null);
   const [day, setDay] = useState(formatLocalDate());
   const [calendarVersion, setCalendarVersion] = useState(0);
+  const [assessmentVersion, setAssessmentVersion] = useState(0);
   const [cycleOpen, setCycleOpen] = useState(false);
   const [deskOpen, setDeskOpen] = useState(false);
   const [dayKey, setDayKey] = useState(0);
@@ -62,9 +85,15 @@ function App() {
 
   async function refreshProfile(preferStudentId?: number) {
     const profile: MeResponse = await api('me');
+    if (profile.isSuperadmin || profile.gymRole === 'gym_admin') {
+      const team = await api<{ staff: GymStaff[] }>('gym/staff');
+      setStaff(team.staff);
+    }
     setMe(profile);
+    setCalendarVersion((v) => v + 1);
 
     const targetId = preferStudentId ?? selectedStudentId;
+    if (filter && !profile.students.some((s) => s.id === targetId && s.coachUserId === filter)) setFilter(0);
     if (targetId && profile.students.some((s) => s.id === targetId)) {
       setSelectedStudentId(targetId);
     } else {
@@ -75,7 +104,7 @@ function App() {
   async function enterWorkspace(
     identity: AuthResponses['login'] | Extract<AuthResponses['me'], { authenticated: true }>,
   ) {
-    if (identity.isSuperadmin && !identity.activeGym) {
+    if (identity.isSuperadmin && identity.activeGym?.status !== 'active') {
       setPlatformUser(identity.user.displayName);
       setMe(null);
       return;
@@ -106,43 +135,97 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    if (!selectedStudentId) return;
+    let current = true;
+    api<AnalyticsResponse>(`coach/student/analytics?student=${selectedStudentId}&range=year&day=${today}`)
+      .then((data) => {
+        if (current) setStrength({ id: selectedStudentId, values: data.latestE1rms });
+      })
+      .catch((error: Error) => {
+        if (current) setErrorMsg(error.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [selectedStudentId, today, calendarVersion]);
+
+  const manager = me?.gymRole === 'gym_admin' || me?.isSuperadmin;
+  const roster = me?.students.filter((s) => !filter || s.coachUserId === filter) ?? [];
   const selectedStudent = me?.students.find((s) => s.id === selectedStudentId);
   const selectedStudentName = selectedStudent?.name;
 
   return (
     <>
       <header>
-        <strong>练记</strong>
-        <span>{me?.user.displayName || platformUser || '训练工作台'}</span>
-        {me && <button onClick={() => setDeskOpen(true)}>团队工作台</button>}
-        {me && (
-          <button className="openlib" onClick={() => setLibraryOpen(true)}>
-            动作库
-          </button>
-        )}
-        {(me || platformUser) && (
-          <button
-            type="button"
-            className="alt"
-            onClick={() =>
-              runAction(async () => {
-                await api('auth/coach/logout', {});
-                setPlatformUser('');
-                setSelectedStudentId(0);
-                setRenameText('');
-                setNewStudentName('');
-                setDeskOpen(false);
-                setCycleOpen(false);
-                setLibraryOpen(false);
-                setMe(null);
-              })
-            }
+        <Brand gym={me?.activeGym} />
+        {me && me.memberships.length > 1 && (
+          <select
+            aria-label="切换场馆"
+            value={me.activeGym.id}
+            onChange={(event) => {
+              const id = Number(event.target.value);
+              runAction(() => switchGym(id));
+            }}
           >
-            退出登录
-          </button>
+            {!me.gymRole && <option value={me.activeGym.id}>{me.activeGym.name}</option>}
+            {me.memberships.map((m) => (
+              <option key={m.gymId} value={m.gymId}>
+                {m.gym.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <nav aria-label="工作台导航">
+          {me?.isSuperadmin && <button onClick={() => setPanel('platform')}>平台管理</button>}
+          {manager && <button onClick={() => setPanel('gym')}>场馆管理</button>}
+          {me && (
+            <>
+              <button onClick={() => setDeskOpen(true)}>团队工作台</button>
+              <button
+                onClick={() => {
+                  setView('plan');
+                  setLibraryOpen(true);
+                }}
+              >
+                动作库
+              </button>
+            </>
+          )}
+        </nav>
+        <ThemeSwitch />
+        {(me || platformUser) && (
+          <>
+            <strong>{me?.user.displayName || platformUser}</strong>
+            <button onClick={() => setPanel('password')}>修改密码</button>
+            <button
+              onClick={() =>
+                runAction(async () => {
+                  await api('auth/coach/logout', {});
+                  location.reload();
+                })
+              }
+            >
+              退出登录
+            </button>
+          </>
         )}
       </header>
-
+      {panel === 'password' && (
+        <Modal title="修改密码" close={() => setPanel(null)}>
+          <PasswordForm />
+        </Modal>
+      )}
+      {panel === 'platform' && me?.isSuperadmin && (
+        <Modal title="平台管理" close={() => setPanel(null)}>
+          <AdminPanel activeGymId={me.activeGym.id} />
+        </Modal>
+      )}
+      {panel === 'gym' && manager && (
+        <Modal title="场馆管理" close={() => setPanel(null)}>
+          <GymPanel me={me} staff={staff} refresh={() => refreshProfile()} />
+        </Modal>
+      )}
       <main className="coach-container">
         {me && cycleOpen && (
           <CycleDesk
@@ -181,7 +264,7 @@ function App() {
         {me === undefined ? (
           '加载中…'
         ) : platformUser ? (
-          <p>已登录平台超管账号，当前未选择场馆。</p>
+          <AdminPanel />
         ) : !me ? (
           <section className="login" aria-label="教练登录">
             <h1>练记 · 教练登录</h1>
@@ -200,7 +283,7 @@ function App() {
                   .finally(() => setLoginBusy(false));
               }}
             >
-              <label style={{ display: 'grid' }}>
+              <label>
                 账号或手机号
                 <input
                   required
@@ -209,10 +292,11 @@ function App() {
                   onChange={(event) => setIdentifier(event.target.value)}
                 />
               </label>
-              <label style={{ display: 'grid' }}>
+              <label>
                 教练密码
                 <input
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={loginPassword}
                   onChange={(event) => setLoginPassword(event.target.value)}
@@ -223,23 +307,83 @@ function App() {
           </section>
         ) : (
           <>
-            <h1>训练编排</h1>
+            <h1>训练工作台</h1>
 
             <div className="coach-shell">
               <section className="coach-sidebar">
                 <h2>学员档案</h2>
 
-                <Roster students={me.students} sid={selectedStudentId} choose={setSelectedStudentId} />
-
-                <ProfileSummaryBadge profile={selectedStudent?.profile} />
-
+                {manager && (
+                  <label>
+                    按教练筛选
+                    <select
+                      value={filter}
+                      onChange={(event) => {
+                        const id = Number(event.target.value);
+                        setFilter(id);
+                        setSelectedStudentId(me.students.find((s) => !id || s.coachUserId === id)?.id ?? 0);
+                      }}
+                    >
+                      <option value={0}>全部教练</option>
+                      {staff.map((person) => (
+                        <option key={person.userId} value={person.userId}>
+                          {person.displayName}
+                          {person.disabled ? '（停用）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <Roster students={roster} sid={selectedStudentId} choose={setSelectedStudentId} />
+                {selectedStudent && (
+                  <>
+                    <div className="pills">
+                      <span className={selectedStudent.bound ? 'pill good' : 'pill warn'}>
+                        {selectedStudent.bound ? '已绑小程序' : '待扫码认领'}
+                      </span>
+                      <span className="pill">每周 {selectedStudent.weeklyGoal} 次</span>
+                      <span className="pill">{selectedStudent.coachName}</span>
+                    </div>
+                    <ProfileSummaryBadge profile={selectedStudent.profile} />
+                    <button
+                      className="alt"
+                      onClick={() => runAction(() => refreshProfile(selectedStudentId))}
+                    >
+                      刷新绑定状态
+                    </button>
+                    {selectedStudent.bound ? (
+                      <button
+                        className="danger"
+                        onClick={() =>
+                          runAction(async () => {
+                            await api('coach/student/unbind', { student: selectedStudentId });
+                            await refreshProfile();
+                          })
+                        }
+                      >
+                        解绑小程序
+                      </button>
+                    ) : (
+                      <CodeButton
+                        key={selectedStudentId + '-' + selectedStudent.coachUserId}
+                        label="生成 6 位绑定码"
+                        student={selectedStudentId}
+                      />
+                    )}
+                  </>
+                )}
+                {me.gymRole && <CodeButton label="生成我的入馆码" />}
                 <details>
                   <summary>新建学员档案</summary>
                   <form
                     onSubmit={(event) => {
                       event.preventDefault();
+                      const data = new FormData(event.currentTarget);
                       runAction(async () => {
-                        const created = await api<{ id: number }>('students', { name: newStudentName });
+                        const created = await api<{ id: number }>('students', {
+                          name: newStudentName,
+                          coachUserId: Number(data.get('coachUserId')) || undefined,
+                        });
                         await refreshProfile(created.id);
                         setNewStudentName('');
                       });
@@ -254,39 +398,58 @@ function App() {
                         onChange={(event) => setNewStudentName(event.target.value)}
                       />
                     </label>
+                    {manager && (
+                      <label>
+                        负责教练
+                        <select
+                          required
+                          name="coachUserId"
+                          key={filter}
+                          defaultValue={filter || (me.gymRole ? me.user.id : '')}
+                        >
+                          <option value="">选择教练</option>
+                          <StaffOptions staff={staff} />
+                        </select>
+                      </label>
+                    )}
                     <button>建立档案</button>
                   </form>
                 </details>
 
                 <details>
                   <summary>管理学员档案</summary>
-                  {selectedStudentId > 0 && (
-                    <div className="editor-row">
+                  {selectedStudent && (
+                    <form
+                      key={selectedStudentId}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const data = new FormData(event.currentTarget);
+                        runAction(async () => {
+                          await api('coach/student/update', {
+                            student: selectedStudentId,
+                            name: data.get('name'),
+                            weeklyGoal: Number(data.get('weeklyGoal')),
+                          });
+                          await refreshProfile();
+                        });
+                      }}
+                    >
                       <label>
                         修改学员姓名
+                        <input required maxLength={60} name="name" defaultValue={selectedStudent.name} />
+                      </label>
+                      <label>
+                        每周训练目标
                         <input
-                          maxLength={60}
-                          placeholder={selectedStudentName || ''}
-                          value={renameText}
-                          onChange={(event) => setRenameText(event.target.value)}
+                          required
+                          type="number"
+                          min={1}
+                          max={7}
+                          name="weeklyGoal"
+                          defaultValue={selectedStudent.weeklyGoal}
                         />
                       </label>
-                      <button
-                        type="button"
-                        disabled={!renameText.trim()}
-                        onClick={() =>
-                          runAction(async () => {
-                            await api('coach/student/update', {
-                              student: selectedStudentId,
-                              name: renameText,
-                            });
-                            setRenameText('');
-                            await refreshProfile(selectedStudentId);
-                          })
-                        }
-                      >
-                        保存改名
-                      </button>
+                      <button>保存档案</button>
                       <button
                         type="button"
                         className="alt"
@@ -296,14 +459,13 @@ function App() {
                               student: selectedStudentId,
                               archived: true,
                             });
-                            setRenameText('');
                             await refreshProfile(0);
                           })
                         }
                       >
                         归档当前学员
                       </button>
-                    </div>
+                    </form>
                   )}
                   {(me.archivedStudents || []).length > 0 && (
                     <div className="archived-list">
@@ -361,19 +523,31 @@ function App() {
                     student={selectedStudentId}
                     day={day}
                   />
-                  <AssessmentPanel api={api} sid={selectedStudentId} students={me.students} />
+                  <AssessmentPanel
+                    api={api}
+                    sid={selectedStudentId}
+                    students={me.students}
+                    version={assessmentVersion}
+                    onChanged={() => setAssessmentVersion((v) => v + 1)}
+                  />
                 </div>
               </section>
 
               <div className="coach-workspace">
                 <CoachOverview
                   api={api}
-                  today={formatLocalDate()}
-                  version={calendarVersion + me.students.length}
+                  today={today}
+                  version={calendarVersion}
                   selectedStudentId={selectedStudentId}
                   onSelectStudent={(id, targetDay) => {
+                    setFilter(0);
                     setSelectedStudentId(id);
-                    if (targetDay) setDay(targetDay);
+                    setView('plan');
+                    setDay(targetDay);
+                    requestAnimationFrame(() => {
+                      workspace.current?.focus({ preventScroll: true });
+                      workspace.current?.scrollIntoView({ block: 'start' });
+                    });
                   }}
                 />
 
@@ -389,26 +563,49 @@ function App() {
 
                 {selectedStudentId > 0 && (
                   <>
-                    <Calendar
-                      key={selectedStudentId}
-                      api={api}
-                      sid={selectedStudentId}
-                      day={day}
-                      version={calendarVersion}
-
-                      choose={setDay}
-                      today={formatLocalDate()}
-                    />
-                    <Day
-                      library={libraryOpen}
-                      toggleLibrary={setLibraryOpen}
-                      key={`${selectedStudentId}${day}-${dayKey}`}
-                      me={me}
-                      sid={selectedStudentId}
-                      day={day}
-                      changed={() => setCalendarVersion((v) => v + 1)}
-                      refreshProfile={refreshProfile}
-                    />
+                    <div className="health-head workspace-head" ref={workspace} tabIndex={-1}>
+                      <h2>{selectedStudentName}</h2>
+                      <Segments<'plan' | 'analytics'>
+                        label="学员工作区"
+                        value={view}
+                        onChange={setView}
+                        options={[
+                          ['plan', '日计划编排'],
+                          ['analytics', '表现趋势'],
+                        ]}
+                      />
+                    </div>
+                    {view === 'analytics' && (
+                      <StudentAnalyticsPanel
+                        key={selectedStudentId}
+                        student={selectedStudentId}
+                        today={today}
+                        version={calendarVersion + assessmentVersion}
+                      />
+                    )}
+                    <div hidden={view !== 'plan'}>
+                      <Calendar
+                        key={selectedStudentId}
+                        api={api}
+                        sid={selectedStudentId}
+                        day={day}
+                        version={calendarVersion}
+                        choose={setDay}
+                        today={today}
+                      />
+                      <DayEditor
+                        deskOpen={deskOpen}
+                        latestE1rms={strength?.id === selectedStudentId ? strength.values : {}}
+                        library={libraryOpen}
+                        toggleLibrary={setLibraryOpen}
+                        key={`${selectedStudentId}-${day}-${dayKey}`}
+                        me={me}
+                        sid={selectedStudentId}
+                        day={day}
+                        changed={() => setCalendarVersion((v) => v + 1)}
+                        refreshProfile={refreshProfile}
+                      />
+                    </div>
                   </>
                 )}
               </div>
@@ -417,391 +614,6 @@ function App() {
         )}
       </main>
     </>
-  );
-}
-
-interface DayProps {
-  me: MeResponse;
-  sid: number;
-  day: string;
-  changed: () => void;
-  library: boolean;
-  toggleLibrary: (open: boolean) => void;
-  refreshProfile: () => Promise<void>;
-}
-
-function Day({ me, sid, day, changed, library, toggleLibrary, refreshProfile }: DayProps) {
-  const [state, setState] = useState<DayState | null>(null);
-  const [items, setItems] = useState<ExerciseItem[]>([]);
-  const [dirty, setDirty] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const [previewName, setPreviewName] = useState('');
-
-  const customExercises = me.customExercises || [];
-  const customByName = useMemo(
-    () => new Map(customExercises.map((item) => [item.name, item])),
-    [customExercises],
-  );
-
-  const quickMoves = useMemo(
-    () => Array.from(new Set([...me.moves, ...customExercises.map((item) => item.name)])),
-    [me.moves, customExercises],
-  );
-
-  async function loadDay() {
-    const data: DayState = await api('day?day=' + day + '&student=' + sid);
-    setState(data);
-    setItems(data.draft?.items ?? data.plan?.items ?? []);
-    setDirty(false);
-  }
-
-  useEffect(() => {
-    loadDay().catch((error: Error) => setStatusMsg(error.message));
-  }, []);
-
-  async function submitAction(route: 'draft' | 'publish', payload: Record<string, unknown>) {
-    setBusy(true);
-    try {
-      await api(route, {
-        day,
-        student: sid,
-        ...payload,
-      });
-
-      await loadDay();
-      changed();
-      setStatusMsg(route === 'draft' ? '已保存草稿' : '计划已发布');
-    } catch (error) {
-      setStatusMsg((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function editItems(nextItems: ExerciseItem[]) {
-    setItems(nextItems);
-    setDirty(true);
-    setStatusMsg('');
-  }
-
-  const liveMetrics = state?.feedback?.metrics;
-
-  return (
-    <section>
-      {library && (
-        <Library
-          onClose={() => toggleLibrary(false)}
-          customExercises={customExercises}
-          api={api}
-          coach
-          onCustomChanged={refreshProfile}
-          onAdd={
-            state
-              ? (exercise) => {
-                  editItems([
-                    ...items,
-                    { name: exercise.name, sets: 3, qty: 10, unit: '次', loadUnit: '自重' },
-                  ]);
-                  toggleLibrary(false);
-                }
-              : undefined
-          }
-        />
-      )}
-
-      {previewName && (
-        <Library initial={previewName} customExercises={customExercises} onClose={() => setPreviewName('')} />
-      )}
-
-      <small>{day}</small>
-      {statusMsg && <p role="status">{statusMsg}</p>}
-
-      {!state ? (
-        '正在读取…'
-      ) : (
-        <>
-          <h2>
-            日计划 ·{' '}
-            {state.draft?.rev === state.plan?.rev && state.plan ? '已发布' : state.draft ? '草稿' : '待编排'}
-          </h2>
-
-          {items.map((item, index) => {
-            const updateField = <K extends keyof ExerciseItem>(key: K, value: ExerciseItem[K]) => {
-              editItems(
-                items.map((entry, entryIndex) => (entryIndex === index ? { ...entry, [key]: value } : entry)),
-              );
-            };
-            const moveOptions = quickMoves.includes(item.name) ? quickMoves : [item.name, ...quickMoves];
-            const loadUnit: LoadUnit = item.loadUnit || (item.load != null ? 'kg' : '自重');
-
-            return (
-              <article key={index} className="plan-editor-item">
-                <div className="editor-row">
-                  <label>
-                    动作
-                    <select
-                      aria-label="动作"
-                      value={item.name}
-                      onChange={(event) => updateField('name', event.target.value)}
-                    >
-                      {moveOptions.map((move) => (
-                        <option key={move}>{move}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    组数
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      value={item.sets}
-                      onChange={(event) => updateField('sets', +event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    每组
-                    <input
-                      type="number"
-                      min={1}
-                      max={3600}
-                      value={item.qty}
-                      onChange={(event) => updateField('qty', +event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    单位
-                    <select
-                      aria-label="单位"
-                      value={item.unit}
-                      onChange={(event) => updateField('unit', event.target.value as ExerciseItem['unit'])}
-                    >
-                      <option>次</option>
-                      <option>秒</option>
-                    </select>
-                  </label>
-                  <button className="alt" onClick={() => editItems(items.filter((_, j) => j !== index))}>
-                    移除
-                  </button>
-                </div>
-
-                <div className="editor-row strength-fields">
-                  <label>
-                    负荷类型
-                    <select
-                      aria-label="负荷类型"
-                      value={loadUnit}
-                      onChange={(event) => {
-                        const nextUnit = event.target.value as LoadUnit;
-                        editItems(
-                          items.map((entry, entryIndex) =>
-                            entryIndex === index
-                              ? {
-                                  ...entry,
-                                  loadUnit: nextUnit,
-                                  load: nextUnit === '自重' ? null : (entry.load ?? null),
-                                }
-                              : entry,
-                          ),
-                        );
-                      }}
-                    >
-                      <option value="自重">自重</option>
-                      <option value="kg">kg</option>
-                      <option value="lb">lb</option>
-                      <option value="%1RM">%1RM</option>
-                    </select>
-                  </label>
-                  <label>
-                    负荷
-                    <input
-                      aria-label="负荷"
-                      type="number"
-                      step="0.5"
-                      min={0}
-                      max={2000}
-                      disabled={loadUnit === '自重'}
-                      placeholder={loadUnit === '自重' ? '—' : loadUnit}
-                      value={item.load ?? ''}
-                      onChange={(event) =>
-                        updateField('load', event.target.value === '' ? null : Number(event.target.value))
-                      }
-                    />
-                  </label>
-                  <label>
-                    目标 RPE
-                    <input
-                      aria-label="目标 RPE"
-                      type="number"
-                      step="0.5"
-                      min={1}
-                      max={10}
-                      placeholder="如 8"
-                      value={item.targetRpe ?? ''}
-                      onChange={(event) =>
-                        updateField(
-                          'targetRpe',
-                          event.target.value === '' ? null : Number(event.target.value),
-                        )
-                      }
-                    />
-                  </label>
-                  <label>
-                    间歇(秒)
-                    <input
-                      aria-label="间歇(秒)"
-                      type="number"
-                      min={0}
-                      max={1800}
-                      placeholder="如 120"
-                      value={item.restSec ?? ''}
-                      onChange={(event) =>
-                        updateField('restSec', event.target.value === '' ? null : Number(event.target.value))
-                      }
-                    />
-                  </label>
-                  <label>
-                    节奏 Tempo
-                    <input
-                      aria-label="节奏 Tempo"
-                      className="tempo-input"
-                      maxLength={16}
-                      placeholder="3-1-1-0"
-                      value={item.tempo ?? ''}
-                      onChange={(event) => updateField('tempo', event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    提示备注
-                    <input
-                      aria-label="提示备注"
-                      className="cue-input"
-                      maxLength={120}
-                      placeholder="要点/注意事项"
-                      value={item.cue ?? ''}
-                      onChange={(event) => updateField('cue', event.target.value)}
-                    />
-                  </label>
-                </div>
-              </article>
-            );
-          })}
-
-          <button
-            className="alt"
-            onClick={() =>
-              editItems([...items, { name: me.moves[0], sets: 3, qty: 10, unit: '次', loadUnit: '自重' }])
-            }
-          >
-            添加动作
-          </button>
-          <button onClick={() => toggleLibrary(true)}>从动作库选择</button>
-          <button
-            disabled={busy || !dirty}
-            onClick={() => submitAction('draft', { rev: state.draft?.rev || 0, items })}
-          >
-            保存草稿
-          </button>
-          <button
-            disabled={busy || dirty || !state.draft || state.plan?.rev === state.draft.rev}
-            onClick={() => submitAction('publish', { rev: state.draft!.rev })}
-          >
-            发布计划
-          </button>
-          <hr />
-
-          <h2>学员执行记录</h2>
-
-          {!state.plan ? (
-            <p>这一天还没有已发布的训练。</p>
-          ) : (
-            <>
-              {liveMetrics && liveMetrics.totalVolumeKg > 0 && (
-                <div className="session-metrics">
-                  <span>本场总容量（吨位）</span>
-                  <strong>{liveMetrics.totalVolumeKg} kg</strong>
-                </div>
-              )}
-
-              {state.plan.items.map((item, itemIndex) => {
-                const rxTags = formatPrescriptionTags(item);
-                const exMetric = liveMetrics?.exercises[itemIndex];
-                const hasPreview = lookup.has(item.name) || customByName.has(item.name);
-
-                return (
-                  <article key={item.id}>
-                    <div className="plan-item-head">
-                      <strong>{item.name}</strong> · {item.sets} 组 × {item.qty} {item.unit}
-                      {rxTags.length > 0 && <span className="rx-tags"> · {rxTags.join(' · ')}</span>}
-                      {hasPreview && (
-                        <button className="alt" onClick={() => setPreviewName(item.name)}>
-                          查看动作示范
-                        </button>
-                      )}
-                    </div>
-                    {state.feedback?.sets[itemIndex].map((done, setIndex) => {
-                      const log = state.feedback?.setLogs?.[itemIndex]?.[setIndex];
-                      return (
-                        <div key={setIndex}>
-                          第 {setIndex + 1} 组 · {done ? '已完成' : '未完成'}
-                          {done && log?.weight != null && ` · ${log.weight} ${log.unit}`}
-                          {done && log?.reps != null && ` · ${log.reps} ${item.unit}`}
-                          {done && log?.rpe != null && ` · RPE ${log.rpe}`}
-                        </div>
-                      );
-                    })}
-
-                    {exMetric && (exMetric.volumeKg > 0 || exMetric.bestE1rmKg != null) && (
-                      <small className="ex-metric">
-                        本动作容量 {exMetric.volumeKg} kg
-                        {exMetric.bestE1rmKg != null ? ` · 预估 1RM ${exMetric.bestE1rmKg} kg` : ''}
-                      </small>
-                    )}
-                  </article>
-                );
-              })}
-
-              {state.feedback ? (
-                <output>
-                  已提交 · RPE {state.feedback.rpe}
-                  {state.feedback.metrics && state.feedback.metrics.totalVolumeKg > 0
-                    ? ` · 总容量 ${state.feedback.metrics.totalVolumeKg} kg`
-                    : ''}
-                  {state.feedback.painFlags && state.feedback.painFlags.areas.length > 0 && (
-                    <div className="feedback-pain-tag">
-                      疼痛/不适标记：{state.feedback.painFlags.areas.join('、')}（
-                      {state.feedback.painFlags.level}/10）
-                      {state.feedback.painFlags.note ? ` · ${state.feedback.painFlags.note}` : ''}
-                    </div>
-                  )}
-                  <p>{state.feedback.note}</p>
-                  <small>反馈编号 {state.feedback.id}</small>
-                </output>
-              ) : (
-                <p>等待学员反馈</p>
-              )}
-            </>
-          )}
-
-          <button
-            className="alt"
-            onClick={() =>
-              loadDay()
-                .then(() => {
-                  changed();
-                  setStatusMsg('记录已刷新');
-                })
-                .catch((error: Error) => setStatusMsg(error.message))
-            }
-            disabled={dirty}
-          >
-            刷新记录
-          </button>
-        </>
-      )}
-    </section>
   );
 }
 

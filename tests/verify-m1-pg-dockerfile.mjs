@@ -27,6 +27,7 @@ export default async function verify(api, base) {
     'shared/',
     'web-coach/index.html',
     'web-coach/style.css',
+    'web-coach/theme.css',
     'web-coach/dist/app.js',
   ]) {
     assert.ok(runtime.includes('/app/' + file), file);
@@ -39,7 +40,7 @@ export default async function verify(api, base) {
       assert.match(dependency, /^(?:\.\/[^/]+\.mjs|\.\.\/shared\/[^/]+\.ts)$/);
     }
   }
-  for (const path of ['/', '/style.css', '/app.js']) {
+  for (const path of ['/', '/theme.css', '/style.css', '/app.js']) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200);
     assert.ok((await response.text()).length > 100);

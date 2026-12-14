@@ -1,0 +1,412 @@
+import assert from 'node:assert/strict';
+import { chromium, expect } from '@playwright/test';
+import { item, password } from './support.mjs';
+
+const gymName = '启航训练馆';
+const athlete = '陈晨';
+const idle = '林远';
+const coachName = 'm2-coach-a';
+const squat = '杠铃高杠深蹲';
+
+// Use a Tuesday with both workouts in the same week, month, quarter and year.
+const reference = new Date();
+reference.setUTCDate(reference.getUTCDate() - ((reference.getUTCDay() + 5) % 7));
+if (reference.getUTCDate() === 1) reference.setUTCDate(-6);
+
+function trainingDate(offset) {
+  const date = new Date(reference);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+const today = trainingDate(0);
+const previous = trainingDate(-1);
+const target = trainingDate(1);
+
+async function launchBrowser() {
+  const channels = new Set([process.env.STUDIO_BROWSER_CHANNEL, 'chrome', 'msedge'].filter(Boolean));
+  const failures = [];
+  for (const channel of [...channels, undefined]) {
+    try {
+      return await chromium.launch({ channel, headless: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  throw new AggregateError(failures, '未能启动 Chrome、Edge 或 Playwright Chromium');
+}
+
+function button(scope, name) {
+  return scope.getByRole('button', { name, exact: true });
+}
+
+async function login(page, identifier) {
+  await page.getByLabel('账号或手机号').fill(identifier);
+  await page.getByLabel('教练密码').fill(password);
+  await button(page, '登录工作台').click();
+  await expect(button(page, '退出登录')).toBeVisible();
+}
+
+async function logout(page) {
+  await button(page, '退出登录').click();
+  await expect(button(page, '登录工作台')).toBeVisible();
+}
+
+async function createGym(page) {
+  await login(page, 'verify-root');
+  await expect(page.getByRole('heading', { name: '平台管理' })).toBeVisible();
+  await page.getByLabel('场馆名称').fill(gymName);
+  await page.getByLabel('场馆标识 slug').fill('m2-gym');
+  await page.getByLabel('馆长姓名').fill('启航馆长');
+  await page.getByLabel('馆长账号').fill('m2-admin');
+  await page.getByLabel('馆长密码').fill(password);
+  await button(page, '创建场馆').click();
+  const gym = page.getByRole('article').filter({ hasText: gymName });
+  await button(gym, '停用场馆').click();
+  await expect(button(gym, '进入场馆')).toBeDisabled();
+  await button(gym, '启用场馆').click();
+  await expect(gym).toContainText('运营中');
+  await button(gym, '进入场馆').click();
+  await expect(page.locator('header .brand')).toContainText(gymName);
+  await expect(button(page, '平台管理')).toBeVisible();
+  await expect(button(page, '场馆管理')).toBeVisible();
+  await logout(page);
+}
+
+async function manageGym(page) {
+  await login(page, 'm2-admin');
+  await button(page, '场馆管理').click();
+  const dialog = page.getByRole('dialog', { name: '场馆管理' });
+  await dialog.getByLabel('场馆口号').fill('一起进步');
+  await dialog.getByLabel('默认周目标').fill('4');
+  await button(dialog, '保存场馆设置').click();
+  await expect(page.locator('header .brand')).toContainText('一起进步');
+
+  for (const suffix of ['A', 'B', 'C']) {
+    const name = '教练' + suffix;
+    await dialog.getByLabel('教职姓名').fill(name);
+    await dialog.getByLabel('登录账号').fill('m2-coach-' + suffix.toLowerCase());
+    await dialog.getByLabel('初始密码').fill(password);
+    await button(dialog, '创建账号').click();
+    await expect(dialog.getByRole('article').filter({ hasText: name })).toContainText('在职');
+  }
+  const temp = dialog.getByRole('article').filter({ hasText: '教练C' });
+  await button(temp, '停用').click();
+  await expect(temp).toContainText('已停用');
+  await temp.getByLabel('教练C的新密码').fill('Synthetic!newC');
+  await button(temp, '重置密码').click();
+  await expect(temp.getByLabel('教练C的新密码')).toHaveValue('');
+  await expect(dialog.getByText('已保存', { exact: true })).toBeVisible();
+  await button(dialog, '生成公开入馆码').click();
+  await expect(dialog.locator('.code-box strong')).toHaveText(/^\d{6}$/);
+  await button(dialog, '关闭').click();
+
+  await page.getByText('新建学员档案', { exact: true }).click();
+  const sidebar = page.locator('.coach-sidebar');
+  await sidebar.getByRole('combobox', { name: '负责教练' }).selectOption({ label: '教练A · ' + coachName });
+  for (const name of [idle, athlete]) {
+    await sidebar.getByLabel('新学员姓名').fill(name);
+    await button(sidebar, '建立档案').click();
+    await expect(sidebar.locator('.roster option:checked')).toHaveText(name);
+    await expect(sidebar.getByText('每周 4 次')).toBeVisible();
+  }
+  await button(page, '场馆管理').click();
+  const row = dialog.getByRole('article').filter({ hasText: athlete });
+  await expect(row).toContainText('当前教练 · 教练A');
+  for (const suffix of ['B', 'A']) {
+    await row.getByLabel(athlete + '的负责教练').selectOption({
+      label: '教练' + suffix + ' · m2-coach-' + suffix.toLowerCase(),
+    });
+    await button(row, '重新分配').click();
+    await expect(row).toContainText('当前教练 · 教练' + suffix);
+  }
+  await button(dialog, '关闭').click();
+  await logout(page);
+}
+
+async function bindAndTrain(page, api) {
+  await login(page, coachName);
+  const sidebar = page.locator('.coach-sidebar');
+  const select = sidebar.getByLabel('当前学员');
+  await select.selectOption({ label: idle });
+  const idleId = Number(await select.inputValue());
+  await select.selectOption({ label: athlete });
+  const student = Number(await select.inputValue());
+  await sidebar.getByText('管理学员档案', { exact: true }).click();
+  await sidebar.getByLabel('每周训练目标').fill('2');
+  await button(sidebar, '保存档案').click();
+  await expect(sidebar.getByText('每周 2 次')).toBeVisible();
+  await button(sidebar, '生成 6 位绑定码').click();
+  const code = sidebar.locator('.code-box strong');
+  await expect(code).toHaveText(/^\d{6}$/);
+  const mp = await api.mp('m2-e2e-athlete');
+  const bound = await mp('mp/auth/bind', { code: await code.innerText() });
+  assert.equal(bound.activeMembership.studentId, student);
+  assert.equal(bound.activeMembership.weeklyGoal, 2);
+
+  const coach = await api.login(coachName);
+  await coach.publish(idleId, trainingDate(-10));
+  await coach('coach/profile', { student, profile: { injuryTags: ['右肩'] } });
+  const items = [
+    { ...item, name: squat, loadUnit: 'kg', load: 70 },
+    { ...item, name: '俯卧撑' },
+    { ...item, name: '平板支撑', unit: '秒', qty: 30 },
+    { ...item, name: '哑铃卧推', loadUnit: 'kg', load: 20 },
+  ];
+  for (const [day, weight] of [
+    [previous, 70],
+    [today, 80],
+  ]) {
+    const plan = await coach.publish(student, day, items);
+    const feedback = await mp('mp/feedback', {
+      day,
+      plan,
+      note: '完成训练',
+      rpe: day === previous ? 9 : 8,
+      setLogs: [
+        [{ done: true, weight, reps: 6, unit: 'kg' }],
+        [{ done: true, reps: 12 }],
+        [{ done: true, reps: 35 }],
+        [{ done: true, reps: 6, weight: 20, unit: 'kg' }],
+      ],
+      painFlags: day === today ? { areas: ['左膝'], level: 4, note: '训练后' } : null,
+    });
+    if (day === today) {
+      assert.deepEqual(
+        feedback.newPrs.map(({ kind, delta }) => [kind, delta]),
+        [
+          ['e1rm', 12],
+          ['max_weight', 10],
+        ],
+      );
+    }
+  }
+  await mp('mp/readiness', { day: today, sleep: 1, fatigue: 2, soreness: 2, mood: 3 });
+  const csv = `姓名,日期,项目,成绩,单位\n${athlete},${previous},跳高,150,cm\n${athlete},${today},跳高,156,cm`;
+  assert.equal((await coach('coach/assessments/confirm', { csv })).inserted, 2);
+  await page.reload();
+  await select.selectOption({ label: athlete });
+  await expect(sidebar.getByText('已绑小程序')).toBeVisible();
+  return { student, coach };
+}
+
+async function verifyTheme(page, name, theme, background, card) {
+  await button(page, name).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await expect(page.locator('body')).toHaveCSS('background-color', background);
+  await expect(page.locator('.kpi-card').first()).toHaveCSS('background-color', card);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const root = document.documentElement;
+        return [root.dataset.theme, getComputedStyle(document.body).backgroundColor];
+      }),
+    )
+    .toEqual([theme, background]);
+}
+
+async function verifyOverview(page) {
+  const overview = page.getByRole('region', { name: '今日总览看板' });
+  const alerts = overview.getByRole('region', { name: '断练与状态预警' });
+  const wall = overview.getByRole('region', { name: '近期破 PR 学员喜报墙' });
+  await expect(overview.locator('.kpi-card')).toHaveCount(4);
+  await expect(overview.getByRole('img', { name: '本周闭环率 50%' })).toBeVisible();
+  await expect(overview.locator('.kpi-progress')).toHaveText('1 / 0');
+  await expect(overview.locator('.kpi-risk')).toHaveText('4');
+  await expect(overview.locator('.kpi-pr')).toHaveText('8');
+  await expect(wall).toContainText('预估 1RM · 96 kg');
+  await expect(wall).toContainText('+12 kg');
+  await expect(wall).toContainText('最大重量 · 80 kg');
+  const idleChip = button(alerts, idle + ' · 尚未打卡');
+  await expect(idleChip).toBeVisible();
+  for (const days of [14, 30, 7]) {
+    const response = page.waitForResponse((res) =>
+      res.url().endsWith(`/api/coach/overview?day=${today}&churnDays=${days}`),
+    );
+    await button(alerts, days + '天').click();
+    assert.equal((await response).status(), 200);
+    if (days === 7) {
+      await expect(idleChip).toBeVisible();
+    } else {
+      await expect(alerts).toContainText('暂无断练满 ' + days + ' 天的学员');
+      await expect(idleChip).toHaveCount(0);
+      await expect(overview.locator('.kpi-risk')).toHaveText('3');
+    }
+  }
+  await idleChip.click();
+  await expect(page.locator('.workspace-head h2')).toHaveText(idle);
+  await button(page, '表现趋势').click();
+  await expect(page.locator('.chart-empty')).toHaveCount(4);
+  const day = page.getByLabel('训练日期', { exact: true });
+  for (const [title, value, expectedDay] of [
+    ['高 RPE', 'RPE 9', previous],
+    ['疼痛 ≥4/10', '左膝 4/10', today],
+    ['今日低状态', '恢复 2/5', today],
+  ]) {
+    const strip = alerts.locator('.alert-strip').filter({ hasText: title });
+    await strip.getByRole('button').filter({ hasText: value }).click();
+    await expect(page.locator('.workspace-head h2')).toHaveText(athlete);
+    await expect(day).toHaveValue(expectedDay);
+  }
+  await wall.getByRole('button').filter({ hasText: '+12 kg' }).click();
+  await expect(day).toHaveValue(today);
+  await button(overview, '展开今日明细').click();
+  const table = overview.getByRole('table', { name: '今日训练明细' });
+  const row = table.getByRole('row').filter({ hasText: athlete });
+  for (const value of ['已完成', '2 / 5', '600 kg', '左膝 4/10', '右肩']) {
+    await expect(row).toContainText(value);
+  }
+  await button(overview, '收起今日明细').click();
+}
+
+async function verifyAnalytics(page, student) {
+  const panel = page.getByRole('region', { name: '学员表现趋势' });
+  for (const [period, range] of [
+    ['周', 'week'],
+    ['月', 'month'],
+    ['季', 'quarter'],
+    ['年', 'year'],
+    ['周', 'week'],
+  ]) {
+    const response = page.waitForResponse((res) =>
+      res.url().endsWith(`/api/coach/student/analytics?student=${student}&range=${range}&day=${today}`),
+    );
+    if (await panel.isVisible()) await button(panel, period).click();
+    else await button(page, '表现趋势').click();
+    assert.equal((await response).status(), 200);
+    await expect(button(panel, period)).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel.locator('.health-card')).toHaveCount(4);
+    await expect(panel.locator('svg[role="slider"]')).toHaveCount(4);
+    await expect(panel.getByRole('img', { name: '课次 100%，组数 100%' })).toBeVisible();
+    await expect(panel.locator('.highlights')).toContainText('预估 1RM 提升 12 kg');
+    await expect(panel).toContainText('连续达标 1 周');
+    await expect(panel).toContainText('完成 8 / 8 组');
+    const records = panel.locator('.record-list');
+    for (const text of ['预估 1RM · 96 kg', '最大重量 · 80 kg', '最多次数 · 12 次', '最长时间 · 35 秒']) {
+      await expect(records).toContainText(text);
+    }
+    await expect(panel.locator('.pain-history')).toContainText('左膝 · 4/10');
+    await expect(panel.getByRole('table')).toContainText('+6 cm');
+  }
+
+  const volume = panel.getByRole('slider', { name: '场次总吨位' });
+  await volume.hover({ position: { x: 12, y: 20 } });
+  await expect(volume).toHaveAttribute('aria-valuetext', previous + ' · 540 kg');
+  await volume.press('End');
+  await expect(volume).toHaveAttribute('aria-valuetext', today + ' · 600 kg');
+  const strength = panel.getByRole('slider', { name: 'Epley 预估 1RM' });
+  await strength.click({ position: { x: 12, y: 20 } });
+  await expect(strength).toHaveAttribute('aria-valuetext', previous + ' · 84 kg');
+  await strength.press('ArrowRight');
+  await expect(strength).toHaveAttribute('aria-valuetext', today + ' · 96 kg');
+  const exercise = panel.getByRole('combobox', { name: '负重动作' });
+  await exercise.selectOption('哑铃卧推');
+  await expect(strength).toHaveAttribute('aria-valuetext', today + ' · 24 kg');
+  await exercise.selectOption(squat);
+  await expect(strength).toHaveAttribute('aria-valuetext', today + ' · 96 kg');
+  const axes = panel.locator('.chart-axis span');
+  await expect(axes).toHaveCount(8);
+  assert.ok(
+    await axes.evaluateAll((labels) =>
+      labels.every(
+        (label) => label.clientHeight <= Math.ceil(parseFloat(getComputedStyle(label).lineHeight)),
+      ),
+    ),
+  );
+  await expect(panel.getByRole('slider', { name: '晨起恢复分' })).toHaveAttribute(
+    'aria-valuetext',
+    today + ' · 2 分',
+  );
+  await button(page, '历次测评').click();
+  const measurement = page.locator('.assessment-history tr').filter({ hasText: today });
+  await button(measurement, '修正').click();
+  await measurement.getByLabel('修改成绩 ' + today).fill('157');
+  await button(measurement, '保存成绩').click();
+  await expect(panel.getByRole('table')).toContainText('+7 cm');
+}
+
+async function verifyProgramming(page, coach, student) {
+  await button(page, '日计划编排').click();
+  await page.getByLabel('训练日期', { exact: true }).fill(target);
+  await page.getByLabel('复制历史日课表').fill(today);
+  await button(page, '复制该日课表').click();
+  await expect(page.getByText('已复制到草稿')).toBeVisible();
+  const rows = page.locator('.plan-editor-item');
+  const first = rows.first();
+  const move = first.getByLabel('动作', { exact: true });
+  await expect(rows).toHaveCount(4);
+  await expect(move).toHaveValue(squat);
+  await button(page, '团队工作台').click();
+  const desk = page.getByRole('dialog', { name: '团队工作台' });
+  await button(desk, '模板与分发').click();
+  await desk.getByLabel('模板名称').fill('基础力量');
+  await button(desk, '保存为模板').click();
+  await expect(desk.getByText('模板已保存')).toBeVisible();
+  await button(desk, '关闭').click();
+  await button(page, '清空未发布草稿').click();
+  await expect(page.getByText('已清空未发布草稿')).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await page.getByLabel('导入本馆训练模板').selectOption({ label: '基础力量' });
+  await button(page, '导入模板').click();
+  await expect(page.getByText('模板已导入草稿')).toBeVisible();
+  await expect(rows).toHaveCount(4);
+  await button(first, '下移').click();
+  await expect(move).toHaveValue('俯卧撑');
+  await button(rows.nth(1), '上移').click();
+  await expect(move).toHaveValue(squat);
+
+  const unit = first.getByLabel('负荷类型');
+  const load = first.getByLabel('负荷', { exact: true });
+  await unit.selectOption('%1RM');
+  await load.fill('80');
+  await expect(first).toContainText('最新 1RM 96 kg → 建议 77.5 kg');
+  await button(first, '套用为 kg').click();
+  await expect(unit).toHaveValue('kg');
+  await expect(load).toHaveValue('77.5');
+  await button(page, '表现趋势').click();
+  await button(page, '日计划编排').click();
+  await expect(load).toHaveValue('77.5');
+  await button(page, '保存草稿').click();
+  await expect(page.getByText('已保存草稿', { exact: true })).toBeVisible();
+  const state = await coach(`day?student=${student}&day=${target}`);
+  assert.equal(state.draft.items[0].load, 77.5);
+  assert.equal(state.draft.items[0].loadUnit, 'kg');
+  await button(page, '清空未发布草稿').click();
+  await expect(rows).toHaveCount(0);
+  assert.equal((await coach(`day?student=${student}&day=${target}`)).draft, null);
+}
+
+export default async function verify(api, base) {
+  const browser = await launchBrowser();
+  const errors = [];
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+      timezoneId: 'Asia/Shanghai',
+    });
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(new Date(today + 'T12:00:00+08:00'));
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('response', (response) => {
+      if (response.status() >= 400) errors.push(response.status() + ' ' + response.url());
+    });
+    await page.goto(base);
+    await createGym(page);
+    await manageGym(page);
+    const { student, coach } = await bindAndTrain(page, api);
+    await verifyTheme(page, '深色', 'dark', 'rgb(0, 0, 0)', 'rgb(28, 28, 30)');
+    await verifyOverview(page);
+    await verifyAnalytics(page, student);
+    await verifyTheme(page, '浅色', 'light', 'rgb(242, 242, 247)', 'rgb(255, 255, 255)');
+    await verifyProgramming(page, coach, student);
+    await button(page, '解绑小程序').click();
+    await expect(page.getByText('待扫码认领', { exact: true })).toBeVisible();
+    await logout(page);
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    if (errors.length) console.error('浏览器异常', errors);
+    throw error;
+  } finally {
+    await browser.close();
+  }
+}

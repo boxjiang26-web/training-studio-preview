@@ -34,15 +34,15 @@ const appJs = path.join(rootDir, 'web-coach', 'dist', 'app.js');
 function needsFrontendBuild() {
   if (!fs.existsSync(appJs)) return true;
   const appMtime = fs.statSync(appJs).mtimeMs;
-  for (const folder of ['web-coach', 'shared', 'server']) {
-    const directory = path.join(rootDir, folder);
-    for (const name of fs.readdirSync(directory)) {
-      if (!/\.(tsx?|json)$/.test(name)) continue;
-      const stat = fs.statSync(path.join(directory, name));
-      if (stat.isFile() && stat.mtimeMs > appMtime) return true;
-    }
+  function hasNewerSource(directory) {
+    return fs.readdirSync(directory, { withFileTypes: true }).some((entry) => {
+      const source = path.join(directory, entry.name);
+      if (entry.isDirectory()) return entry.name !== 'dist' && hasNewerSource(source);
+      return entry.isFile() && /\.(tsx?|css|html|json)$/.test(entry.name)
+        && fs.statSync(source).mtimeMs > appMtime;
+    });
   }
-  return false;
+  return ['web-coach', 'shared', 'server'].some((folder) => hasNewerSource(path.join(rootDir, folder)));
 }
 
 if (needsFrontendBuild()) {

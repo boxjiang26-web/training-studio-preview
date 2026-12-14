@@ -9,12 +9,14 @@ const suites = [
   'analytics-pr',
   'migration',
   'pg-dockerfile',
+  'm2-coach-ui',
 ];
-const dir = fs.mkdtempSync(path.resolve('.tmp-verify-m1-'));
+const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {
   await withServer(dir, async (api, base) => {
     for (const name of suites) {
-      const { default: verify } = await import('./verify-m1-' + name + '.mjs');
+      const suite = name.startsWith('m2-') ? name : 'm1-' + name;
+      const { default: verify } = await import('./verify-' + suite + '.mjs');
       await verify(api, base, dir);
       console.log('PASS', name);
     }
