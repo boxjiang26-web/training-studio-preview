@@ -24,5 +24,23 @@
   border-radius: 18rpx;
 }
 
-.track { margin-top: 14rpx; }
-.footer { padding: 20rpx 0 40rpx; }
+.celebration {
+  animation: celebrate .48s ease-out both;
+  border: 3rpx solid var(--accent-orange);
+}
+
+.record {
+  text-align: right;
+  font-weight: 600;
+}
+
+@keyframes celebrate {
+  from {
+    opacity: 0;
+    transform: translateY(30rpx) scale(.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}

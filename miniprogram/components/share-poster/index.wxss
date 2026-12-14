@@ -1,0 +1,45 @@
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  margin-top: 20rpx;
+}
+
+.actions button {
+  flex: 1;
+  margin: 0;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-radius: 24rpx;
+  font-size: 28rpx;
+  line-height: 88rpx;
+  padding: 0;
+}
+
+.actions .chosen {
+  color: var(--accent-strength);
+  box-shadow: inset 0 0 0 3rpx var(--accent-strength);
+}
+
+.actions .share {
+  color: white;
+  background: var(--accent-strength);
+}
+
+.actions button[disabled] {
+  opacity: .55;
+}
+
+.poster {
+  display: block;
+  margin-top: 24rpx;
+  width: 100%;
+  height: 1048rpx;
+  border-radius: 24rpx;
+}
+
+.hint {
+  margin-top: 18rpx;
+  font-size: 24rpx;
+  color: var(--text-secondary);
+}

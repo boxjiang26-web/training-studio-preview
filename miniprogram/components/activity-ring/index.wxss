@@ -1,0 +1,5 @@
+.rings {
+  display: block;
+  width: 248rpx;
+  height: 248rpx;
+}

@@ -1,5 +1,5 @@
 import { getIsoWeekBounds } from './strength-calc';
-import type { CalendarDay, SessionPr } from './types';
+import type { CalendarDay } from './types';
 
 export const PAIN_AREAS = [
   '颈部', '左肩', '右肩', '肘/腕', '上背/胸椎', '下背/腰部',
@@ -7,12 +7,6 @@ export const PAIN_AREAS = [
 ];
 export const GENDER_OPTIONS = ['', '男', '女', '其他'];
 export const TRAINING_LEVELS = ['', '新手', '进阶', '高阶', '竞技'];
-export const PR_NAMES: Record<SessionPr['kind'], string> = {
-  e1rm: '预估 1RM',
-  max_weight: '最大重量',
-  max_reps: '最多次数',
-  max_duration: '最长时间',
-};
 
 export function formatLocalDate(date: Date = new Date()): string {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()]

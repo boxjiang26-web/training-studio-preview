@@ -2,13 +2,13 @@ import { getCalendar, getDay, getMe, getReadiness, saveReadiness, submitFeedback
 import type { Me, Readiness, ReadinessRow } from '../../utils/api';
 import { buildWeekDays, errorText, formatLocalDate, notify, PAIN_AREAS, shiftDay } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
-import type { StudioApp } from '../../utils/navigation';
+import type { StudioApp, WorkoutCompletion } from '../../utils/navigation';
 import { clearDraft, loadDraft, saveDraft } from '../../utils/storage';
 import type { WorkoutDraft } from '../../utils/storage';
 import {
   computeSessionMetrics, createInitialSetLogs, formatPrescriptionTags, getIsoWeekBounds, LB_TO_KG,
 } from '../../utils/strength-calc';
-import type { PainFlags, PublishedPlan, SetLogEntry } from '../../utils/types';
+import type { PainFlags, PublishedPlan, SessionMetrics, SetLogEntry } from '../../utils/types';
 
 type Rating = Exclude<keyof Readiness, 'note'>;
 type Position = { exercise: number; set: number };
@@ -42,6 +42,27 @@ function summary(plan: PublishedPlan, workout: WorkoutDraft) {
     completed: entries.filter(entry => entry.done).length,
     planned: entries.length,
   };
+}
+
+function topExercises(
+  plan: PublishedPlan, workout: WorkoutDraft, metrics: SessionMetrics,
+): WorkoutCompletion['topExercises'] {
+  const performed = new Map<string, WorkoutCompletion['topExercises'][number]>();
+  plan.items.forEach(({ name }, index) => {
+    const completedSets = workout.setLogs[index].filter(set => set.done).length;
+    if (!completedSets) return;
+    const previous = performed.get(name);
+    const { volumeKg, bestE1rmKg } = metrics.exercises[index];
+    performed.set(name, {
+      name,
+      completedSets: (previous?.completedSets ?? 0) + completedSets,
+      volumeKg: Number(((previous?.volumeKg ?? 0) + volumeKg).toFixed(1)),
+      bestE1rmKg: Math.max(previous?.bestE1rmKg ?? 0, bestE1rmKg ?? 0) || null,
+    });
+  });
+  return [...performed.values()]
+    .sort((a, b) => b.volumeKg - a.volumeKg || b.completedSets - a.completedSets)
+    .slice(0, 4);
 }
 
 Page({
@@ -309,8 +330,8 @@ Page({
   },
 
   async submit() {
-    const { me, day, workout, completed, submitted, busy } = this.data;
-    if (!me || submitted || busy) return;
+    const { me, day, workout, completed, planned, plan, submitted, busy } = this.data;
+    if (!me || !plan || submitted || busy) return;
     this.setData({ busy: true });
     try {
       const { studentId } = me.activeMembership;
@@ -318,7 +339,16 @@ Page({
       this.skip();
       this.setData({ submitted: true });
       clearDraft(me.activeMembership, day);
-      getApp<StudioApp>().completion = { ...result, day, sets: completed, studentId };
+      getApp<StudioApp>().completion = {
+        ...result,
+        day,
+        studentId,
+        studentName: me.activeMembership.name,
+        rpe: workout.rpe,
+        completedSets: completed,
+        plannedSets: planned,
+        topExercises: topExercises(plan, workout, result.metrics),
+      };
       wx.navigateTo({ url: '/pages/workout-complete/index' });
     } catch (error) {
       notify(errorText(error));

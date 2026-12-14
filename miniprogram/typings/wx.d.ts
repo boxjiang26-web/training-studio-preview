@@ -18,6 +18,93 @@ declare namespace WechatMiniprogram {
   interface ErrorResult {
     errMsg: string;
   }
+  interface Touch {
+    touches: Array<{ x: number; y: number; identifier: number }>;
+    changedTouches: Array<{ x: number; y: number; identifier: number }>;
+  }
+  type Theme = 'light' | 'dark';
+  type ThemeListener = (event: { theme: Theme }) => void;
+  interface CanvasGradient {
+    addColorStop(offset: number, color: string): void;
+  }
+  interface CanvasImage {
+    src: string;
+    width: number;
+    height: number;
+    onload: () => void;
+    onerror: (error: unknown) => void;
+  }
+  interface Canvas2DContext {
+    fillStyle: string | CanvasGradient;
+    strokeStyle: string | CanvasGradient;
+    lineWidth: number;
+    lineCap: 'round' | 'butt' | 'square';
+    globalAlpha: number;
+    font: string;
+    textAlign: 'left' | 'center' | 'right';
+    textBaseline: 'top' | 'middle' | 'bottom' | 'alphabetic';
+    save(): void;
+    restore(): void;
+    scale(x: number, y: number): void;
+    translate(x: number, y: number): void;
+    clearRect(x: number, y: number, width: number, height: number): void;
+    fillRect(x: number, y: number, width: number, height: number): void;
+    beginPath(): void;
+    closePath(): void;
+    moveTo(x: number, y: number): void;
+    lineTo(x: number, y: number): void;
+    quadraticCurveTo(cx: number, cy: number, x: number, y: number): void;
+    bezierCurveTo(x1: number, y1: number, x2: number, y2: number, x: number, y: number): void;
+    arc(x: number, y: number, radius: number, start: number, end: number, anticlockwise?: boolean): void;
+    fill(): void;
+    stroke(): void;
+    clip(): void;
+    fillText(text: string, x: number, y: number): void;
+    measureText(text: string): { width: number };
+    drawImage(image: CanvasImage, x: number, y: number, width: number, height: number): void;
+    createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
+  }
+  interface Canvas {
+    width: number;
+    height: number;
+    getContext(type: '2d'): Canvas2DContext;
+    createImage(): CanvasImage;
+  }
+  interface CanvasNode {
+    node: Canvas;
+    width: number;
+    height: number;
+  }
+  interface NodesRef {
+    fields(options: { node: true; size: true }, callback: (result: CanvasNode | null) => void): SelectorQuery;
+  }
+  interface SelectorQuery {
+    select(selector: string): NodesRef;
+    exec(): void;
+  }
+  interface Callbacks<T = void> {
+    success?(result: T): void;
+    fail?(error: ErrorResult): void;
+  }
+  interface Settings {
+    authSetting: Partial<Record<string, boolean>>;
+  }
+  type PropertyType<T> = T extends string ? StringConstructor
+    : T extends number ? NumberConstructor
+    : T extends boolean ? BooleanConstructor
+    : T extends unknown[] ? ArrayConstructor : ObjectConstructor;
+  type Properties<P> = {
+    [K in keyof P]: PropertyType<NonNullable<P[K]>> | {
+      type: PropertyType<NonNullable<P[K]>> | null;
+      value: P[K];
+    };
+  };
+  interface ComponentInstance<P, D> {
+    data: D & P;
+    properties: P;
+    setData(patch: Partial<D>, callback?: () => void): void;
+    createSelectorQuery(): SelectorQuery;
+  }
   interface RequestOptions<T> {
     url: string;
     method: 'GET' | 'POST';
@@ -27,6 +114,24 @@ declare namespace WechatMiniprogram {
     fail(error: ErrorResult): void;
   }
   interface Wx {
+    createSelectorQuery(): SelectorQuery;
+    getAppBaseInfo?(): { theme?: Theme };
+    getWindowInfo?(): { pixelRatio: number; windowWidth: number; windowHeight: number };
+    onThemeChange?(listener: ThemeListener): void;
+    offThemeChange?(listener: ThemeListener): void;
+    canvasToTempFilePath(options: Callbacks<{ tempFilePath: string }> & {
+      canvas: Canvas;
+      fileType: 'png' | 'jpg';
+      width: number;
+      height: number;
+      destWidth: number;
+      destHeight: number;
+    }, component?: object): void;
+    saveImageToPhotosAlbum(options: Callbacks & { filePath: string }): void;
+    showShareImageMenu?(options: Callbacks & { path: string }): void;
+    previewImage(options: Callbacks & { urls: string[]; current?: string }): void;
+    getSetting(options: Callbacks<Settings>): void;
+    openSetting(options: Callbacks<Settings>): void;
     request<T>(options: RequestOptions<T>): void;
     login(options: { success(result: { code: string }): void; fail(error: ErrorResult): void }): void;
     getStorageSync<T>(key: string): T | '';
@@ -51,8 +156,15 @@ declare function App<T extends object>(options: T & ThisType<T>): void;
 declare function Page<D extends object, M extends object>(
   options: { data: D } & M & ThisType<WechatMiniprogram.PageInstance<D> & M>
 ): void;
-declare function Component<D extends object, M extends object>(
-  options: { data: D; methods: M & ThisType<WechatMiniprogram.PageInstance<D> & M> }
+declare function Component<P extends object, D extends object, M extends object>(
+  options: {
+    properties: WechatMiniprogram.Properties<P>;
+    data: D;
+    methods: M;
+    observers?: Record<string, (...values: never[]) => void>;
+    lifetimes?: Partial<Record<'created' | 'attached' | 'ready' | 'moved' | 'detached', () => void>>;
+    pageLifetimes?: { resize?(): void };
+  } & ThisType<WechatMiniprogram.ComponentInstance<P, D> & M>
 ): void;
 declare function getApp<T>(): T;
 declare function getCurrentPages(): WechatMiniprogram.PageInstance<object>[];

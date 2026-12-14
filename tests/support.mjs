@@ -3,6 +3,20 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
+import { registerHooks } from 'node:module';
+
+// WeChat resolves extensionless local TypeScript imports at compile time.
+export function registerMiniProgramImports() {
+  const root = new URL('../miniprogram/', import.meta.url);
+  return registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL?.startsWith(root.href) && specifier.startsWith('.') && !path.extname(specifier)) {
+        return nextResolve(specifier + '.ts', context);
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
 
 export const password = 'Synthetic!only14';
 export const item = { name: '徒手深蹲', sets: 1, qty: 8, unit: '次' };

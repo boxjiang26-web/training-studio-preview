@@ -1,5 +1,6 @@
 import { getAnalytics } from '../../utils/api';
-import { errorText, formatLocalDate, PR_NAMES } from '../../utils/format';
+import { PR_NAMES } from '../../utils/canvas-charts';
+import { errorText, formatLocalDate } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
 import type { AnalyticsResponse, TrendPoint } from '../../utils/types';
 
@@ -12,23 +13,20 @@ function average(points: TrendPoint[]): string {
 }
 
 function summarize(data: AnalyticsResponse) {
-  const max = Math.max(1, ...data.volumeSeries.map(point => point.value));
-  const sessions = data.volumeSeries.map(({ day, value }, index) => ({
-    day,
-    volume: value,
-    percent: Math.round(100 * value / max),
-    rpe: data.rpeSeries[index].value,
-  })).reverse();
+  const exercises = [...new Set(data.e1rmSeries.map(point => point.exercise))];
   const records = [...data.personalRecords].sort((a, b) => b.day.localeCompare(a.day));
   return {
     ring: data.weeklyRing,
     streak: data.streakWeeks,
     highlights: data.highlights,
-    volume: Number(sessions.reduce((sum, row) => sum + row.volume, 0).toFixed(1)),
+    volume: Number(data.volumeSeries.reduce((sum, row) => sum + row.value, 0).toFixed(1)),
     averageRpe: average(data.rpeSeries),
-    sessions,
+    volumeSeries: data.volumeSeries,
+    rpeSeries: data.rpeSeries,
+    readinessSeries: data.readinessSeries,
     records,
-    estimates: Object.entries(data.latestE1rms).map(([name, value]) => ({ name, value })),
+    exercises,
+    e1rmSeries: data.e1rmSeries,
     averageReadiness: average(data.readinessSeries),
     checkIns: data.readinessSeries.length,
     pain: data.painHistory.reverse().map(row => ({ ...row, names: row.areas.join('、') })),
@@ -44,7 +42,8 @@ Page({
     names: PR_NAMES,
     summary: null as ReturnType<typeof summarize> | null,
     error: '',
-    expanded: false,
+    exerciseIndex: 0,
+    strength: [] as TrendPoint[],
   },
   requestId: 0,
 
@@ -60,16 +59,23 @@ Page({
     void this.load(event.currentTarget.dataset.range);
   },
 
-  toggleSessions() {
-    this.setData({ expanded: !this.data.expanded });
+  selectExercise(event: WechatMiniprogram.Input) {
+    const summary = this.data.summary;
+    const exerciseIndex = Number(event.detail.value);
+    if (!summary) return;
+    const strength = summary.e1rmSeries.filter(point => point.exercise === summary.exercises[exerciseIndex]);
+    this.setData({ exerciseIndex, strength });
   },
 
   async load(range: Range) {
     const id = ++this.requestId;
-    this.setData({ range, error: '', summary: null, expanded: false });
+    this.setData({ range, error: '', summary: null, exerciseIndex: 0, strength: [] });
     try {
       const data = await getAnalytics(range, formatLocalDate());
-      if (id === this.requestId) this.setData({ summary: summarize(data) });
+      if (id !== this.requestId) return;
+      const summary = summarize(data);
+      const strength = summary.e1rmSeries.filter(point => point.exercise === summary.exercises[0]);
+      this.setData({ summary, strength });
     } catch (error) {
       if (id === this.requestId) this.setData({ error: errorText(error) });
     }

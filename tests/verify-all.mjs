@@ -11,6 +11,7 @@ const suites = [
   'pg-dockerfile',
   'm2-coach-ui',
   'm3-miniprogram',
+  'm4-canvas-poster',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

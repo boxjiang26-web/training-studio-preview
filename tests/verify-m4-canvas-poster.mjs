@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { registerMiniProgramImports } from './support.mjs';
+import {
+  computeChartGeometry, drawActivityRings, drawBarChart, drawLineChart, drawWorkoutPoster,
+  getThemePalette, hitTestChartIndex, PR_PER_PAGE, resolveSystemTheme,
+} from '../miniprogram/utils/canvas-charts.ts';
+
+const root = fileURLToPath(new URL('../miniprogram/', import.meta.url));
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const components = ['activity-ring', 'trend-chart', 'share-poster'];
+const pages = JSON.parse(read('app.json')).pages;
+const series = values => values.map((value, i) => ({ day: '2026-12-' + (10 + i), value }));
+
+function recordingContext() {
+  const calls = [];
+  const labels = [];
+  const colors = [];
+  const ctx = {};
+  function record(method, args) {
+    for (const arg of args) {
+      if (typeof arg === 'number') assert.ok(Number.isFinite(arg), method + ' ' + arg);
+      if (typeof arg === 'string') assert.doesNotMatch(arg, /NaN|Infinity|undefined/);
+      assert.notEqual(arg, undefined);
+    }
+    calls.push({ method, args });
+    if (method === 'fillText') labels.push(args[0]);
+  }
+  for (const method of [
+    'save', 'restore', 'beginPath', 'moveTo', 'lineTo', 'arc', 'closePath', 'stroke', 'fill',
+    'bezierCurveTo', 'quadraticCurveTo', 'scale', 'translate', 'fillRect', 'clearRect', 'drawImage',
+    'clip', 'fillText',
+  ]) {
+    ctx[method] = (...args) => record(method, args);
+  }
+  ctx.createLinearGradient = (...args) => {
+    record('createLinearGradient', args);
+    return { addColorStop: (...stop) => record('addColorStop', stop) };
+  };
+  ctx.measureText = text => ({ width: Array.from(text).length * 12 });
+  for (const key of ['fillStyle', 'strokeStyle', 'lineWidth', 'globalAlpha', 'font']) {
+    Object.defineProperty(ctx, key, {
+      set(value) {
+        record(key, [value]);
+        if (key.endsWith('Style')) colors.push(value);
+      },
+    });
+  }
+  return { ctx, calls, labels, colors };
+}
+
+const workout = {
+  gymBrand: { name: '青峰训练馆', slogan: '一起变强', logoUrl: '' },
+  studentName: '小青',
+  day: '2026-12-15',
+  completedSets: 9,
+  plannedSets: 10,
+  metrics: { totalVolumeKg: 4567.5 },
+  weeklyRing: {
+    sessionPct: 100, setPct: 75, weeklyGoal: 3, completedSessions: 3, completedSets: 30, plannedSets: 40,
+  },
+  rpe: 7,
+  streakWeeks: 12,
+  topExercises: [{ name: '硬拉', completedSets: 4, volumeKg: 1210, bestE1rmKg: 141.2 }],
+  newPrs: [
+    { exercise: '深蹲', kind: 'max_weight', value: 95, unit: 'kg', delta: 5 },
+    { exercise: '引体向上', kind: 'max_reps', value: 11, unit: '次', delta: null },
+  ],
+};
+
+function testDrawing(theme) {
+  const palette = getThemePalette(theme);
+  const expected = theme === 'light'
+    ? ['#F2F2F7', '#FFFFFF', '#1C1C1E', '#6E6E73', '#34C759', '#FF3B30', '#FF9500', '#007AFF', '#AF52DE']
+    : ['#000000', '#1C1C1E', '#F5F5F7', '#98989D', '#30D158', '#FF453A', '#FF9F0A', '#0A84FF', '#BF5AF2'];
+  assert.deepEqual(Object.values(palette), expected);
+  for (const pct of [0, 60, 100, 160]) {
+    const { ctx, labels, calls, colors } = recordingContext();
+    drawActivityRings(ctx, 180, 180, { theme, sessionPct: pct, setPct: pct });
+    assert.deepEqual(labels, [Math.min(pct, 100) + '%']);
+    assert.ok(colors.includes(palette.ring) && colors.includes(palette.strength));
+    assert.equal(calls.filter(call => call.method === 'arc').length, pct === 0 ? 2 : pct < 100 ? 4 : 6);
+    for (const { args } of calls.filter(call => call.method === 'arc')) {
+      assert.ok(args[4] - args[3] <= 2 * Math.PI);
+    }
+  }
+  for (const values of [
+    [], [8], [0, 0], [7, 7, 7], [2, 8, 3, 10], [NaN, Infinity, -Infinity], [Number.MAX_VALUE],
+  ]) {
+    const points = series(values);
+    for (const draw of [drawLineChart, drawBarChart]) {
+      const { ctx, calls, colors } = recordingContext();
+      const geometry = draw(ctx, 320, 150, { theme, points, accent: 'volume', activeIndex: 0 });
+      const { top, bottom, left, right } = geometry;
+      assert.ok(Number.isFinite(geometry.min) && Number.isFinite(geometry.max));
+      assert.equal(geometry.points.length, points.length);
+      for (const { x, y } of geometry.points) {
+        assert.ok(x >= left && x <= right && y >= top && y <= bottom);
+      }
+      assert.equal(hitTestChartIndex(left, geometry), points.length ? 0 : -1);
+      assert.equal(hitTestChartIndex(right, geometry), points.length - 1);
+      if (!points.length) continue;
+      assert.ok(colors.includes(palette.volume));
+      if (draw === drawBarChart) {
+        assert.ok(calls.some(call => call.method === 'quadraticCurveTo'));
+      } else if (points.length > 1) {
+        assert.equal(calls.filter(call => call.method === 'addColorStop').length, 2);
+        const curves = calls.filter(call => call.method === 'bezierCurveTo');
+        assert.equal(curves.length, points.length - 1);
+        curves.forEach(({ args }, index) => {
+          assert.equal(args[1], geometry.points[index].y);
+          assert.equal(args[3], geometry.points[index + 1].y);
+        });
+      }
+    }
+  }
+  const geometry = computeChartGeometry(series([1, 3, 5]), 320, 150, { domainMin: 1, domainMax: 5 });
+  assert.equal(geometry.points[0].y, geometry.bottom);
+  assert.equal(geometry.points[2].y, geometry.top);
+  for (const [x, index] of [
+    [-50, 0], [geometry.left, 0], [geometry.points[1].x, 1], [geometry.right, 2], [999, 2],
+  ]) assert.equal(hitTestChartIndex(x, geometry), index);
+
+  for (const newPrs of [[], workout.newPrs]) {
+    const { ctx, labels, colors, calls } = recordingContext();
+    const logo = newPrs.length ? { width: 128, height: 128 } : undefined;
+    drawWorkoutPoster(ctx, 750, 1240, { ...workout, theme, newPrs, logo });
+    assert.ok(colors.includes(palette.background) && colors.includes(palette.card));
+    assert.equal(calls.some(call => call.method === 'drawImage'), Boolean(logo));
+    for (const text of ['练记 · 青峰训练馆', '一起变强', '小青', workout.day, '4567.5', '连续 12 周达标',
+      '9 / 10', '7', '硬拉', '1210', '141.2']) assert.ok(labels.includes(text), text);
+    for (const text of ['PR  ·  刷新个人纪录', '深蹲', '最大重量', '95 kg', '+5', '引体向上', '首次']) {
+      assert.equal(labels.includes(text), Boolean(newPrs.length), text);
+    }
+  }
+  const { ctx, labels } = recordingContext();
+  const newPrs = [...Array(PR_PER_PAGE).fill(workout.newPrs[0]), workout.newPrs[1]];
+  drawWorkoutPoster(ctx, 750, 1240, { ...workout, theme, newPrs, page: 1 });
+  assert.ok(labels.includes('引体向上') && !labels.includes('深蹲'));
+}
+
+function auditTemplates() {
+  assert.equal(pages.length, 6);
+  const paths = components.map(name => 'components/' + name + '/index');
+  for (const file of paths) {
+    for (const ext of ['ts', 'wxml', 'wxss', 'json']) assert.ok(read(file + '.' + ext).trim());
+    assert.equal(JSON.parse(read(file + '.json')).component, true);
+    assert.match(read(file + '.wxml'), /<canvas[^>]+type="2d"/);
+  }
+  for (const [page, extra] of [['progress', 'trend-chart'], ['workout-complete', 'share-poster']]) {
+    const file = 'pages/' + page + '/index';
+    const { usingComponents } = JSON.parse(read(file + '.json'));
+    for (const name of ['activity-ring', extra]) {
+      assert.equal(usingComponents[name], '/components/' + name + '/index');
+      assert.ok(read(file + '.wxml').includes('<' + name));
+    }
+  }
+
+  const candidates = [
+    process.env.WECHAT_COMPILER_DIR,
+    'D:/software/Weixin/微信web开发者工具',
+    ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)
+      .map(dir => path.join(dir, 'Tencent', '微信web开发者工具')),
+  ].filter(Boolean).flatMap(dir => [dir, path.join(dir, 'resources/app.asar.unpacked/node_modules/wcc-exec')]);
+  const dirs = candidates.concat((process.env.PATH || '').split(path.delimiter));
+  const files = [...pages, ...paths].map(file => './' + file);
+  for (const [exe, ext] of [['wcc.exe', 'wxml'], ['wcsc.exe', 'wxss']]) {
+    const dir = dirs.find(dir => fs.existsSync(path.join(dir, exe)));
+    if (!dir && !process.env.WECHAT_COMPILER_DIR) {
+      console.log('SKIP', exe, '未安装，可通过 WECHAT_COMPILER_DIR 指定');
+      continue;
+    }
+    assert.ok(dir, exe);
+    const args = files.map(file => file + '.' + ext);
+    if (ext === 'wxss') args.unshift('./app.wxss');
+    const result = spawnSync(path.resolve(dir, exe), args, {
+      cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, exe + ' ' + result.stderr);
+    assert.ok(result.stdout.length, exe + ' empty output');
+    console.log(exe, '6 pages + 3 components, exit', result.status);
+  }
+}
+
+async function testComponents() {
+  const hooks = registerMiniProgramImports();
+  const listeners = new Set();
+  const definitions = [];
+  const actions = [];
+  const { ctx, colors } = recordingContext();
+  const node = { getContext: () => ctx };
+  globalThis.Component = options => definitions.push(options);
+  globalThis.wx = {
+    getAppBaseInfo: () => ({ theme: 'dark' }),
+    getWindowInfo: () => ({ pixelRatio: 3 }),
+    onThemeChange: handler => listeners.add(handler),
+    offThemeChange: handler => listeners.delete(handler),
+    canvasToTempFilePath(options) {
+      assert.equal(options.canvas, node);
+      assert.equal(options.fileType, 'png');
+      assert.deepEqual([options.destWidth, options.destHeight], [750, 1240]);
+      options.success({ tempFilePath: 'temp.png' });
+    },
+    saveImageToPhotosAlbum({ filePath, fail, success }) {
+      assert.equal(filePath, 'temp.png');
+      actions.push('save');
+      if (actions.includes('open')) success();
+      else fail({ errMsg: 'auth deny' });
+    },
+    showToast: () => actions.push('toast'),
+    getSetting: ({ success }) => success({ authSetting: { 'scope.writePhotosAlbum': false } }),
+    showModal: ({ success }) => success({ confirm: true }),
+    openSetting({ success }) {
+      actions.push('open');
+      success({ authSetting: { 'scope.writePhotosAlbum': true } });
+    },
+    previewImage: ({ urls }) => actions.push(urls[0]),
+    showShareImageMenu: ({ path }) => actions.push('share ' + path),
+  };
+  function mount(definition, props) {
+    const host = {
+      ...definition.methods,
+      data: { ...definition.data, ...props },
+      setData(patch) {
+        Object.assign(this.data, patch);
+      },
+      createSelectorQuery() {
+        return {
+          select: () => ({
+            fields: (_, callback) => ({ exec: () => callback({ node, width: 320, height: 150 }) }),
+          }),
+        };
+      },
+    };
+    definition.lifetimes.ready.call(host);
+    return host;
+  }
+  try {
+    for (const name of components) await import('../miniprogram/components/' + name + '/index.ts');
+    const [rings, trends, poster] = definitions;
+    const ring = mount(rings, { sessionPct: 90, setPct: 60 });
+    const chart = mount(trends, { points: series([1, 4, 3]), accent: 'volume', kind: 'bar', unit: 'kg' });
+    assert.deepEqual([node.width, node.height], [960, 450]);
+    assert.equal(chart.data.activeReadout, '3 kg');
+    chart.scrub({ touches: [{ x: 0 }] });
+    assert.equal(chart.data.activeDay, '2026-12-10');
+    chart.scrub({ touches: [{ x: 140 }] });
+    assert.equal(chart.data.activeReadout, '4 kg');
+    assert.equal(listeners.size, 2);
+    colors.length = 0;
+    for (const listener of listeners) listener({ theme: 'light' });
+    assert.ok(colors.includes('#34C759') && colors.includes('#FF3B30'));
+    assert.equal(chart.data.activeReadout, '4 kg');
+    chart.endScrub();
+    assert.equal(chart.data.activeReadout, '3 kg');
+    chart.data.points = [];
+    Object.values(trends.observers)[0].call(chart);
+    assert.equal(chart.data.activeDay, '');
+    rings.lifetimes.detached.call(ring);
+    trends.lifetimes.detached.call(chart);
+    assert.equal(listeners.size, 0);
+
+    const card = mount(poster, { payload: workout });
+    const event = dataset => ({ currentTarget: { dataset } });
+    assert.equal(card.data.theme, 'dark');
+    assert.deepEqual([node.width, node.height], [750, 1240]);
+    card.selectTheme(event({ theme: 'light' }));
+    assert.equal(card.data.theme, 'light');
+    card.exportPoster(event({ action: 'save' }));
+    card.exportPoster(event({ action: 'share' }));
+    delete wx.showShareImageMenu;
+    card.exportPoster(event({ action: 'share' }));
+    assert.deepEqual(actions, ['save', 'open', 'save', 'toast', 'share temp.png', 'temp.png']);
+    poster.lifetimes.detached.call(card);
+  } finally {
+    hooks.deregister();
+    delete globalThis.wx;
+    delete globalThis.Component;
+  }
+}
+
+export default async function verify() {
+  assert.equal(resolveSystemTheme(), 'light');
+  for (const theme of ['light', 'dark']) testDrawing(theme);
+  auditTemplates();
+  await testComponents();
+}
+
+if (import.meta.main) await verify();

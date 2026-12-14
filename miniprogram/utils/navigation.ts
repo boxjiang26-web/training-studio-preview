@@ -1,10 +1,20 @@
 import { getSession } from './storage';
 import type { Completion } from './api';
-import type { StudentMembership } from './types';
+import type { ExerciseMetrics, StudentMembership } from './types';
+
+export interface WorkoutCompletion extends Completion {
+  studentId: number;
+  studentName: string;
+  day: string;
+  rpe: number;
+  completedSets: number;
+  plannedSets: number;
+  topExercises: Array<ExerciseMetrics & { name: string; completedSets: number }>;
+}
 
 export interface StudioApp {
   jumpDay: string;
-  completion: (Completion & { day: string; sets: number; studentId: number }) | null;
+  completion: WorkoutCompletion | null;
   scanCode: string;
 }
 

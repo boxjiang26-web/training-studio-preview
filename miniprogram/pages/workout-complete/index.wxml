@@ -2,34 +2,41 @@
   <view class="center hero">
     <view class="seal">✓</view>
     <view class="title">训练完成！</view>
-    <view class="muted">{{result.day}} · 已记录 {{result.sets}} 组</view>
+    <view class="muted">{{result.day}} · {{result.completedSets}} / {{result.plannedSets}} 组 · RPE {{result.rpe}}</view>
     <view class="metric red space">{{result.metrics.totalVolumeKg}} <text class="heading">kg</text></view>
-    <view class="muted">本次训练容量</view>
+    <view class="muted">本场总吨位</view>
   </view>
-  <view wx:if="{{result.newPrs.length}}" class="card">
-    <view class="heading orange">个人新纪录</view>
+  <view wx:if="{{result.newPrs.length}}" class="card celebration">
+    <view class="heading orange">刷新 {{result.newPrs.length}} 项个人纪录！</view>
     <view class="row space" wx:for="{{result.newPrs}}">
       <text class="badge">PR</text>
       <view class="grow">
         <view>{{item.exercise}}</view>
         <view class="muted">{{names[item.kind]}}</view>
       </view>
-      <view>{{item.value}} {{item.unit}}</view>
+      <view class="record">
+        <view>{{item.value}} {{item.unit}}</view>
+        <view class="orange">{{item.delta === null ? '首次达成' : '+' + item.delta + ' ' + item.unit}}</view>
+      </view>
     </view>
   </view>
   <view class="card">
     <view class="spread">
-      <text class="heading">本周进度</text>
-      <text class="pill green">连续达标 {{result.streakWeeks}} 周</text>
+      <text class="heading">本周训练闭环</text>
+      <text class="pill green">连续 {{result.streakWeeks}} 周达标</text>
     </view>
-    <view class="space">课次 · {{result.weeklyRing.completedSessions}} / {{result.weeklyRing.weeklyGoal}}</view>
-    <view class="track"><view class="fill green" style="width:{{result.weeklyRing.sessionPct}}%"></view></view>
-    <view class="space">组数 · {{result.weeklyRing.completedSets}} / {{result.weeklyRing.plannedSets}}</view>
-    <view class="track"><view class="fill blue" style="width:{{result.weeklyRing.setPct}}%"></view></view>
+    <view class="row space">
+      <activity-ring session-pct="{{result.weeklyRing.sessionPct}}" set-pct="{{result.weeklyRing.setPct}}" />
+      <view class="grow center">
+        <view class="green">课次 · {{result.weeklyRing.completedSessions}} / {{result.weeklyRing.weeklyGoal}}</view>
+        <view class="blue space">组数 · {{result.weeklyRing.completedSets}} / {{result.weeklyRing.plannedSets}}</view>
+      </view>
+    </view>
   </view>
-  <view class="center footer">
-    <view class="heading">{{result.gymBrand.name}}</view>
-    <view class="muted">{{result.gymBrand.slogan}}</view>
+  <view class="card">
+    <view class="heading">场馆战报长图</view>
+    <view class="muted">切换配色即可生成战报，保存到相册或转发给好友。</view>
+    <share-poster payload="{{result}}" />
   </view>
   <button class="primary full" bindtap="progress">查看训练成果</button>
   <button class="link full" bindtap="showToday">返回今日</button>

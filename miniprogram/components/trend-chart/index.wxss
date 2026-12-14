@@ -1,0 +1,34 @@
+.readout {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: var(--text-secondary);
+  font-size: 24rpx;
+  margin-top: 12rpx;
+}
+
+.value {
+  font-size: 40rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.plot {
+  position: relative;
+  margin: 8rpx 0 20rpx;
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  height: 276rpx;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  line-height: 276rpx;
+  font-size: 26rpx;
+  color: var(--text-secondary);
+}

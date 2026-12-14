@@ -178,17 +178,3 @@ textarea { height: 164rpx; }
   padding: 0;
   border-radius: 44rpx;
 }
-
-.track {
-  height: 14rpx;
-  border-radius: 20rpx;
-  overflow: hidden;
-  background: var(--bg-elevated);
-}
-
-.fill {
-  height: 100%;
-  max-width: 100%;
-  background: currentColor;
-  border-radius: 20rpx;
-}

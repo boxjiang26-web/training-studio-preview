@@ -1,3 +1,7 @@
 {
-  "navigationBarTitleText": "成果"
+  "navigationBarTitleText": "成果",
+  "usingComponents": {
+    "activity-ring": "/components/activity-ring/index",
+    "trend-chart": "/components/trend-chart/index"
+  }
 }

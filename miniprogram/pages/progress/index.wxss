@@ -12,5 +12,20 @@
   box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, .08);
 }
 
-.track { margin-top: 16rpx; }
-.totals { padding-bottom: 22rpx; }
+.details {
+  padding-left: 20rpx;
+  font-weight: 600;
+}
+
+.exercise {
+  padding: 20rpx 24rpx;
+  border-radius: 28rpx;
+  background: var(--bg-elevated);
+  font-size: 28rpx;
+}
+
+.timeline {
+  margin-left: 8rpx;
+  padding: 0 0 24rpx 24rpx;
+  border-left: 4rpx solid var(--accent-recovery);
+}

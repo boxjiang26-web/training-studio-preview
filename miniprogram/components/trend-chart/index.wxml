@@ -1,0 +1,9 @@
+<view class="readout" wx:if="{{points.length}}">
+  <text class="value" style="color: var(--accent-{{accent}})">{{activeReadout}}</text>
+  <text>{{activeDay}}</text>
+</view>
+<view class="plot">
+  <canvas class="chart" type="2d" bindtouchstart="scrub" bindtouchmove="scrub"
+    bindtouchend="endScrub" bindtouchcancel="endScrub" />
+  <view wx:if="{{!points.length}}" class="empty">本期暂无记录</view>
+</view>

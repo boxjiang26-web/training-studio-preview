@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { registerHooks } from 'node:module';
 import path from 'node:path';
-import { item } from './support.mjs';
+import { item, registerMiniProgramImports } from './support.mjs';
 import * as shared from '../shared/strength-calc.ts';
 import * as local from '../miniprogram/utils/strength-calc.ts';
 import { GENDER_OPTIONS, PAIN_AREAS, TRAINING_LEVELS } from '../server/profile-pain.mjs';
@@ -255,7 +254,11 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   assert.equal(adapter.navigation.at(-1), '/pages/workout-complete/index');
   complete.onLoad();
   const result = await mp.submitFeedback(student, day, saved);
-  assert.deepEqual(app.completion, { ...result, day, sets: 1, studentId: student });
+  assert.deepEqual(app.completion, {
+    ...result, day, studentId: student, studentName: '小程', rpe: 8,
+    completedSets: 1, plannedSets: 2,
+    topExercises: [{ name: exercise.name, completedSets: 1, volumeKg: 437.5, bestE1rmKg: 77.1 }],
+  });
   assert.deepEqual(complete.data.result, app.completion);
   assert.deepEqual(await mp.submitFeedback(student, day, saved), result);
   assert.deepEqual(result.newPrs.map(pr => pr.kind).sort(), ['e1rm', 'max_weight']);
@@ -300,6 +303,34 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   library.search({ detail: { value: exercise.name } });
   assert.equal(library.data.count, 1);
 
+  const nextDay = format.shiftDay(day, 1);
+  const names = [...new Set(exercises.catalog.map(entry => entry.name))].slice(0, 6);
+  assert.equal(names.length, 6);
+  const items = [...names, names[0]].map((name, index) => ({
+    ...item, name, qty: 1, load: (index + 1) * 10, loadUnit: 'kg',
+  }));
+  await a.publish(student, nextDay, items);
+  await today.load(nextDay);
+  for (const index of [0, 1, 2, 3, 4, 6]) today.toggleSet(event({ exercise: index, set: 0 }));
+  today.selectRpe(event({ value: 7 }));
+  await today.submit();
+  assert.equal(app.completion.day, nextDay);
+  assert.equal(app.completion.completedSets, 6);
+  assert.equal(app.completion.plannedSets, 7);
+  assert.deepEqual(app.completion.topExercises.map(entry => entry.name), [names[0], names[4], names[3], names[2]]);
+  assert.deepEqual(app.completion.topExercises[0], {
+    name: names[0], completedSets: 2, volumeKg: 80, bestE1rmKg: 70,
+  });
+  const analytics = await mp.getAnalytics('week', nextDay);
+  progress.data.summary = {
+    exercises: names, e1rmSeries: analytics.e1rmSeries,
+  };
+  progress.selectExercise({ detail: { value: '3' } });
+  assert.deepEqual(progress.data.strength, [{ exercise: names[3], day: nextDay, value: 40 }]);
+  complete.onLoad();
+  complete.onUnload();
+  assert.equal(app.completion, null);
+
   const stale = storage.getSession();
   await mp.logout();
   assert.equal(storage.getSession(), null);
@@ -315,15 +346,7 @@ export default async function verify(api, base) {
   const adapter = wxAdapter(base);
   const pageMap = [];
   const app = { scanCode: '', jumpDay: '', completion: null };
-  // WeChat resolves extensionless local TypeScript imports at compile time.
-  const hooks = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (context.parentURL?.startsWith(root.href) && specifier.startsWith('.') && !path.extname(specifier)) {
-        return nextResolve(specifier + '.ts', context);
-      }
-      return nextResolve(specifier, context);
-    },
-  });
+  const hooks = registerMiniProgramImports();
   globalThis.wx = adapter.wx;
   globalThis.getApp = () => app;
   globalThis.Page = options => {
