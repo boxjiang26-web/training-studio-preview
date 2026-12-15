@@ -32,6 +32,8 @@ const STATIC_FILES = {
   '/app.js': { file: 'dist/app.js', contentType: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', contentType: 'text/css; charset=utf-8' },
   '/theme.css': { file: 'theme.css', contentType: 'text/css; charset=utf-8' },
+  '/icon.png': { file: 'icon.png', contentType: 'image/png' },
+  '/favicon.ico': { file: 'icon.png', contentType: 'image/png' },
 };
 
 const catalog = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'catalog.json'), 'utf8'));
