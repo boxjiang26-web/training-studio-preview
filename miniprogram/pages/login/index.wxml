@@ -5,7 +5,7 @@
       <view class="stroke middle"></view>
       <view class="stroke last"></view>
     </view>
-    <view class="title">练记</view>
+    <view class="title">Bodywork</view>
     <view class="muted">记录每一组，看见每一周的进步。</view>
   </view>
   <view wx:if="{{error}}" class="card red">{{error}}</view>

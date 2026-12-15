@@ -11,7 +11,7 @@
   "themeLocation": "theme.json",
   "style": "v2",
   "window": {
-    "navigationBarTitleText": "练记",
+    "navigationBarTitleText": "Bodywork",
     "navigationBarBackgroundColor": "@navBgColor",
     "navigationBarTextStyle": "@navTxtStyle",
     "backgroundColor": "@bgColor",

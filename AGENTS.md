@@ -1,10 +1,10 @@
-# 练记 · 训练工作台 V2 — 多 Agent 协作与工程规范（AGENTS.md）
+# Bodywork · 训练工作台 V2 — 多 Agent 协作与工程规范（AGENTS.md）
 
 本文件适用于在本工作区协作的所有本地 Agent（包括 **Antigravity**、**Codex** 等）。开始任何修改前，请先阅读本文件、`docs/architecture.md`、`docs/roadmap.md` 和对应任务单 `docs/tasks/*.md`。
 
 ## 1. 项目定位（V2）
 
-- 项目名称：`training-studio`（练记 · 训练工作台），面向真实训练场馆的 **多场馆 SaaS + 独立双端（Web 教练端 + 微信原生小程序学员端）** 体育训练表现与习惯闭环平台。
+- 项目名称：`training-studio`（Bodywork · 训练工作台），面向真实训练场馆的 **多场馆 SaaS + 独立双端（Web 教练端 + 微信原生小程序学员端）** 体育训练表现与习惯闭环平台。
 - 运行环境：Node.js 24，Monorepo 单仓库结构（`shared/`、`server/`、`web-coach/`、`miniprogram/`、`tests/`），后端双数据库适配（本地 SQLite `server/server.mjs` + 云端 PostgreSQL `server/server-postgres.mjs`），Web 教练端 React 19 + TypeScript（`esbuild` 打包），学员端微信原生小程序（TypeScript + Canvas 2D）。
 - 已明确裁撤项（严禁重新引入）：全部 AI 排课/副驾驶/训练记忆/DeepSeek 模型依赖、双向站内私信聊天系统、旧 Web 学员端与免登录 `trial` 试验模式。
 - 个人偏好：所有新产生的文件、缓存、测试目录与工作副本优先放在 D 盘。

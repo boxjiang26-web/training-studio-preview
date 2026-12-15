@@ -267,7 +267,7 @@ function App() {
           <AdminPanel />
         ) : !me ? (
           <section className="login" aria-label="教练登录">
-            <h1>练记 · 教练登录</h1>
+            <h1>Bodywork · 教练登录</h1>
             <p>学员请使用微信小程序登录。</p>
             <form
               onSubmit={(event) => {

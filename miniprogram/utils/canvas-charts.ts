@@ -295,7 +295,7 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
     ctx.drawImage(logo, 36, 31, 98, 98);
     ctx.restore();
   } else {
-    label(ctx, Array.from(gymBrand.name)[0] || '练', 85, 80, 48, '#FFFFFF', 'center', 700);
+    label(ctx, Array.from(gymBrand.name)[0] || 'B', 85, 80, 48, '#FFFFFF', 'center', 700);
   }
   label(ctx, gymBrand.name, 158, 60, 36, text, 'left', 700, 546);
   label(ctx, gymBrand.slogan || '训练战报', 158, 108, 24, secondary, 'left', 500, 546);
@@ -357,6 +357,6 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
     label(ctx, String(item.volumeKg), 515, y, size, colors.volume, 'right');
     label(ctx, String(item.bestE1rmKg ?? '—'), 688, y, size, strength, 'right');
   });
-  label(ctx, '练记 · ' + gymBrand.name, 375, 1200, 24, secondary, 'center', 600, 670);
+  label(ctx, 'Bodywork · ' + gymBrand.name, 375, 1200, 24, secondary, 'center', 600, 670);
   ctx.restore();
 }

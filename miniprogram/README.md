@@ -1,4 +1,4 @@
-# 练记学员端
+# Bodywork 学员端
 
 在微信开发者工具中导入仓库下的 `miniprogram/` 目录，保留游客 AppID、TypeScript 编译插件和本地不校验域名设置。小程序目录无需安装 npm 依赖。
 

@@ -72,10 +72,10 @@ export function Brand({ gym }: { gym?: Pick<Gym, 'name' | 'slogan' | 'logoUrl'> 
       {gym?.logoUrl && failed !== gym.logoUrl ? (
         <img alt="" referrerPolicy="no-referrer" src={gym.logoUrl} onError={() => setFailed(gym.logoUrl)} />
       ) : (
-        <b>{gym?.name.slice(0, 1) || '练'}</b>
+        <b>{gym?.name.slice(0, 1) || 'B'}</b>
       )}
       <div>
-        <strong>{gym?.name || '练记'}</strong>
+        <strong>{gym?.name || 'Bodywork'}</strong>
         <small>{gym?.slogan || '训练工作台'}</small>
       </div>
     </div>

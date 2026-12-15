@@ -200,7 +200,7 @@ function exportPdf(
     ctx.fillRect(0, 0, 1240, 1754);
     ctx.fillStyle = '#194c38';
     ctx.font = 'bold 42px Microsoft YaHei, sans-serif';
-    ctx.fillText('练记 · 个人训练报告', 65, 90);
+    ctx.fillText('Bodywork · 个人训练报告', 65, 90);
     ctx.font = '25px Microsoft YaHei, sans-serif';
     ctx.fillText(`${report.student.name}   ${report.start} 至 ${report.end}`, 65, 145);
     y = 225;
