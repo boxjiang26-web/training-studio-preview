@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 
 
 export const SESSION_COOKIE_NAME = 'studio_session';
 const WEEK_MS = 7 * 86400000;
+const BIND_CODE_GRACE_MS = 5 * 60 * 1000;
 const SESSION_MS = 30 * 86400000;
 
 export function check(condition, message, status = 400) {
@@ -235,14 +236,28 @@ function checkStaff(session) {
     (session.gymRole || session.isSuperadmin), '需要本馆教职权限', 403);
 }
 
-async function invalidateCodes(tx, gymId, studentId) {
+async function invalidateCodes(tx, gymId, studentId, graceMs = 0) {
+  if (graceMs > 0) {
+    const now = Date.now();
+    const graceUntil = now + graceMs;
+    await tx.run(
+      'DELETE FROM bind_codes WHERE gym_id = ? AND student_id = ? AND used_at IS NULL AND expires_at <= ?',
+      gymId, studentId, now
+    );
+    await tx.run(
+      `UPDATE bind_codes SET expires_at = CASE WHEN expires_at > ? THEN ? ELSE expires_at END
+       WHERE gym_id = ? AND student_id = ? AND used_at IS NULL AND expires_at > ?`,
+      graceUntil, graceUntil, gymId, studentId, now
+    );
+    return;
+  }
   await tx.run(
     'DELETE FROM bind_codes WHERE gym_id = ? AND student_id = ? AND used_at IS NULL',
     gymId, studentId
   );
 }
 
-async function lockStudent(tx, session, studentId) {
+async function lockStudent(tx, session, studentId, graceMs = 0) {
   checkStaff(session);
   check(Number.isSafeInteger(studentId), '学员编号无效');
   const student = await tx.one(
@@ -251,7 +266,7 @@ async function lockStudent(tx, session, studentId) {
   );
   check(student && (session.isSuperadmin || session.gymRole === 'gym_admin' ||
     student.coach_user_id === session.user.id), '无法访问该学员', 403);
-  await invalidateCodes(tx, session.activeGymId, studentId);
+  await invalidateCodes(tx, session.activeGymId, studentId, graceMs);
   return student;
 }
 
@@ -273,7 +288,7 @@ async function issueCode(tx, session, student, coachId) {
 
 // These helpers run inside the caller's write transaction.
 export async function issueStudentBindCode(tx, session, studentId) {
-  const student = await lockStudent(tx, session, studentId);
+  const student = await lockStudent(tx, session, studentId, BIND_CODE_GRACE_MS);
   check(student.user_id == null, '学员已绑定', 409);
   return issueCode(tx, session, studentId, student.coach_user_id);
 }
@@ -319,6 +334,7 @@ async function bind(tx, session, body) {
        AND expires_at > ? RETURNING code`, now, userId, code, gymId, row.student_id, now
     );
     check(used, '绑定码失效', 409);
+    await invalidateCodes(tx, gymId, row.student_id, 0);
   } else {
     await requireActiveCoach(tx, gymId, row.coach_user_id);
     const name = typeof body.displayName === 'string' ? body.displayName.trim() : '';

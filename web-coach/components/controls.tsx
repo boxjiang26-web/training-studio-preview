@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { BindCode, Gym, GymStaff } from '../../shared/types';
+import type { ActiveBindCode, BindCode, Gym, GymStaff } from '../../shared/types';
 import { api } from '../api';
 
 interface SegmentProps<T extends string | number> {
@@ -98,17 +98,47 @@ export function StaffOptions({ staff }: { staff: GymStaff[] }) {
   );
 }
 
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const input = document.createElement('textarea');
+  input.value = text;
+  input.style.position = 'fixed';
+  input.style.opacity = '0';
+  document.body.appendChild(input);
+  input.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(input);
+  if (!ok) throw new Error('请手动复制上方数字');
+}
+
 export function CodeButton({
   student,
   coachUserId,
   label,
+  initialCode,
 }: {
   student?: number;
   coachUserId?: number;
   label: string;
+  initialCode?: ActiveBindCode | null;
 }) {
-  const [issued, setIssued] = useState<BindCode>();
+  const [issued, setIssued] = useState<ActiveBindCode | undefined>(initialCode || undefined);
   const { busy, run, notice } = useAction();
+
+  useEffect(() => {
+    if (initialCode) {
+      setIssued((prev) =>
+        prev && prev.expiresAt >= initialCode.expiresAt ? prev : initialCode,
+      );
+    }
+  }, [initialCode?.code, initialCode?.expiresAt]);
+
+  const active = issued && issued.expiresAt > Date.now() ? issued : undefined;
+  const buttonLabel = student && active ? '重新生成 6 位绑定码' : label;
+
   return (
     <div className="code-box">
       <button
@@ -116,31 +146,29 @@ export function CodeButton({
         disabled={busy}
         onClick={() =>
           run(async () => {
-            setIssued(
-              await api<BindCode>(
-                student ? 'coach/student/bind-code' : 'coach/gym-join-code',
-                student ? { student } : { coachUserId },
-              ),
+            const next = await api<BindCode>(
+              student ? 'coach/student/bind-code' : 'coach/gym-join-code',
+              student ? { student } : { coachUserId },
             );
+            setIssued({ code: next.code, expiresAt: next.expiresAt });
           })
         }
       >
-        {label}
+        {buttonLabel}
       </button>
-      {issued && (
+      {active && (
         <output>
-          <strong>{issued.code}</strong>
+          <strong>{active.code}</strong>
           <small>
-            {student ? '7 天内一次有效' : '7 天内可多人使用'} · 至{' '}
-            {new Date(issued.expiresAt).toLocaleString('zh-CN')}
+            {student ? '7 天内一次有效（刷新不消失，重发旧码留 5 分钟宽限）' : '7 天内可多人使用'} · 至{' '}
+            {new Date(active.expiresAt).toLocaleString('zh-CN')}
           </small>
           <button
             type="button"
             className="alt"
             onClick={() =>
               run(async () => {
-                if (!navigator.clipboard) throw new Error('请手动复制上方数字');
-                await navigator.clipboard.writeText(issued.code);
+                await copyText(active.code);
               }, '已复制')
             }
           >

@@ -368,6 +368,7 @@ function App() {
                         key={selectedStudentId + '-' + selectedStudent.coachUserId}
                         label="生成 6 位绑定码"
                         student={selectedStudentId}
+                        initialCode={selectedStudent.activeBindCode}
                       />
                     )}
                   </>

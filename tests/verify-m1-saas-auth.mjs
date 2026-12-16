@@ -36,11 +36,21 @@ export default async function verify(api, base) {
   const { id: student } = await a('students', { name: '待绑定' });
   const mp = await api.mp('auth-mp');
   await mp('mp/me', undefined, 403);
-  const { code } = await a('coach/student/bind-code', { student });
-  assert.match(code, /^\d{6}$/);
-  const bound = await mp('mp/auth/bind', { code });
+  const { code: firstCode } = await a('coach/student/bind-code', { student });
+  assert.match(firstCode, /^\d{6}$/);
+  const meWithCode = await a('me');
+  assert.equal(meWithCode.students.find((s) => s.id === student)?.activeBindCode?.code, firstCode);
+  // Re-issuing a bind code keeps a 5-minute grace window on the previous code so students can still verify it.
+  const { code: secondCode } = await a('coach/student/bind-code', { student });
+  assert.match(secondCode, /^\d{6}$/);
+  assert.notEqual(secondCode, firstCode);
+  const bound = await mp('mp/auth/bind', { code: firstCode });
   assert.equal(bound.activeMembership.weeklyGoal, 4);
-  await mp('mp/auth/bind', { code }, 400);
+  // Once bound, neither the used code nor the remaining unused code can be reused.
+  await mp('mp/auth/bind', { code: firstCode }, 400);
+  await mp('mp/auth/bind', { code: secondCode }, 400);
+  const meAfterBind = await a('me');
+  assert.equal(meAfterBind.students.find((s) => s.id === student)?.activeBindCode, null);
   await mp('mp/auth/switch-gym', { gymId: b.gymId }, 403);
   const join = await b('coach/gym-join-code', {});
   const other = await mp('mp/auth/bind', { code: join.code });

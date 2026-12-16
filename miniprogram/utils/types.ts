@@ -95,6 +95,11 @@ export interface GymStaff extends User {
   disabled: boolean;
 }
 
+export interface ActiveBindCode {
+  code: string;
+  expiresAt: number;
+}
+
 export interface Student {
   id: number;
   gymId: number;
@@ -105,6 +110,7 @@ export interface Student {
   bound: boolean;
   archived: boolean;
   profile?: StudentProfile | null;
+  activeBindCode?: ActiveBindCode | null;
 }
 
 export interface BindCode {

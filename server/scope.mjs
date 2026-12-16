@@ -19,10 +19,19 @@ export function studentScope(session, includeArchived = false) {
 
 export function visibleStudents(db, session, includeArchived = false) {
   const { where, params } = studentScope(session, includeArchived);
+  const now = Date.now();
   return db.all(
-    `SELECT s.*, u.display_name AS coach_name
+    `SELECT s.*, u.display_name AS coach_name,
+       (SELECT b.code FROM bind_codes b
+        WHERE b.gym_id = s.gym_id AND b.student_id = s.id AND b.used_at IS NULL AND b.expires_at > ?
+        ORDER BY b.expires_at DESC LIMIT 1) AS active_bind_code,
+       (SELECT b.expires_at FROM bind_codes b
+        WHERE b.gym_id = s.gym_id AND b.student_id = s.id AND b.used_at IS NULL AND b.expires_at > ?
+        ORDER BY b.expires_at DESC LIMIT 1) AS active_bind_expires_at
      FROM students s JOIN users u ON u.id = s.coach_user_id
      WHERE ${where} ORDER BY s.id DESC`,
+    now,
+    now,
     ...params,
   );
 }
@@ -46,5 +55,9 @@ export function studentInfo(row) {
     weeklyGoal: row.weekly_goal,
     profile: decodeJson(row.profile),
     archived: Boolean(row.archived),
+    activeBindCode:
+      row.user_id == null && row.active_bind_code && row.active_bind_expires_at != null
+        ? { code: row.active_bind_code, expiresAt: Number(row.active_bind_expires_at) }
+        : null,
   };
 }
