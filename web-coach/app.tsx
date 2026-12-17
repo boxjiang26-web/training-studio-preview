@@ -421,7 +421,7 @@ function App() {
                   <summary>管理学员档案</summary>
                   {selectedStudent && (
                     <form
-                      key={selectedStudentId}
+                      key={selectedStudentId + ':' + selectedStudent.profileRev}
                       onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
@@ -430,6 +430,7 @@ function App() {
                             student: selectedStudentId,
                             name: data.get('name'),
                             weeklyGoal: Number(data.get('weeklyGoal')),
+                            profileRev: selectedStudent.profileRev,
                           });
                           await refreshProfile();
                         });
@@ -511,6 +512,7 @@ function App() {
                     studentId={selectedStudentId}
                     studentName={selectedStudentName}
                     profile={selectedStudent?.profile}
+                    profileRev={selectedStudent?.profileRev}
                     onSaved={async () => {
                       await refreshProfile(selectedStudentId);
                       setCalendarVersion((v) => v + 1);
@@ -525,9 +527,11 @@ function App() {
                     day={day}
                   />
                   <AssessmentPanel
+                    key={selectedStudentId}
                     api={api}
                     sid={selectedStudentId}
-                    students={me.students}
+                    studentName={selectedStudentName}
+                    day={day}
                     version={assessmentVersion}
                     onChanged={() => setAssessmentVersion((v) => v + 1)}
                   />
@@ -554,6 +558,7 @@ function App() {
 
                 {!selectedStudentId && libraryOpen && (
                   <Library
+                    scope={me.activeGym.id + ':' + me.user.id}
                     onClose={() => setLibraryOpen(false)}
                     customExercises={me.customExercises}
                     api={api}

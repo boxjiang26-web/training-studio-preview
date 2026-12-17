@@ -16,15 +16,16 @@ export function calculateEpley1RM(weightKg: number, reps: number): number | null
   return round1(weightKg * (1 + reps / 30));
 }
 
-export function createInitialSetLogs(items: ExerciseItem[], existing?: SetLogEntry[][] | null, fallbackSets?: boolean[][] | null): SetLogEntry[][] {
+export function createInitialSetLogs(
+  items: ExerciseItem[],
+  existing?: SetLogEntry[][] | null,
+  fallbackSets?: boolean[][] | null,
+): SetLogEntry[][] {
   return items.map((item, itemIndex) => {
     const existingRow = existing?.[itemIndex];
     const fallbackRow = fallbackSets?.[itemIndex];
     const defaultUnit: SetLogUnit = item.loadUnit === 'lb' ? 'lb' : 'kg';
-    const defaultWeight =
-      item.load != null && (item.loadUnit === 'kg' || item.loadUnit === 'lb' || !item.loadUnit)
-        ? item.load
-        : null;
+    const weighted = item.loadUnit !== '自重' && item.loadUnit !== '%1RM';
 
     return Array.from({ length: item.sets }, (_, setIndex) => {
       const saved = existingRow?.[setIndex];
@@ -37,11 +38,23 @@ export function createInitialSetLogs(items: ExerciseItem[], existing?: SetLogEnt
           rpe: saved.rpe ?? null,
         };
       }
+      // Older feedback stored only check marks. Never count plan targets as actuals.
+      if (fallbackRow) {
+        return {
+          done: Boolean(fallbackRow[setIndex]),
+          weight: null,
+          unit: defaultUnit,
+          reps: null,
+          rpe: null,
+        };
+      }
+      const target = item.setTargets?.[setIndex];
+      const load = target?.load === undefined ? item.load : target.load;
       return {
-        done: Boolean(fallbackRow?.[setIndex]),
-        weight: defaultWeight,
+        done: false,
+        weight: weighted ? load ?? null : null,
         unit: defaultUnit,
-        reps: item.qty,
+        reps: target?.qty ?? item.qty,
         rpe: null,
       };
     });
@@ -86,12 +99,22 @@ export function computeSessionMetrics(items: ExerciseItem[], setLogs: SetLogEntr
 
 export function formatPrescriptionTags(item: ExerciseItem): string[] {
   const tags: string[] = [];
-  if (item.load != null && item.loadUnit && item.loadUnit !== '自重') {
+  const methods = {
+    normal: '普通组',
+    superset: '超级组',
+    compound: '复合组',
+    progression: '递进组',
+    drop: '递减组',
+  };
+  if (item.method && item.method !== 'normal') tags.push(methods[item.method]);
+  if (item.setTargets?.length) {
+    tags.push('逐组目标');
+  } else if (item.load != null && item.loadUnit && item.loadUnit !== '自重') {
     tags.push(item.loadUnit === '%1RM' ? `${item.load}% 1RM` : `${item.load} ${item.loadUnit}`);
   } else if (item.loadUnit === '自重') {
     tags.push('自重');
   }
-  if (item.targetRpe != null) tags.push(`目标 RPE ${item.targetRpe}`);
+  if (!item.setTargets && item.targetRpe != null) tags.push(`目标 RPE ${item.targetRpe}`);
   if (item.restSec != null) tags.push(`间歇 ${item.restSec} 秒`);
   if (item.tempo) tags.push(`节奏 ${item.tempo}`);
   return tags;

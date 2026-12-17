@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { check } from './auth.mjs';
 import { decodeJson } from './profile-pain.mjs';
 
@@ -44,6 +45,14 @@ export async function requireStudent(db, session, id, includeArchived = false) {
   return student;
 }
 
+export function profileRevision(student) {
+  const profile = decodeJson(student.profile);
+  // PostgreSQL JSONB does not retain key order.
+  const fields = Object.entries(profile ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const content = JSON.stringify([student.id, student.weekly_goal, fields]);
+  return createHash('sha256').update(content).digest('hex');
+}
+
 export function studentInfo(row) {
   return {
     id: row.id,
@@ -54,6 +63,7 @@ export function studentInfo(row) {
     bound: row.user_id != null,
     weeklyGoal: row.weekly_goal,
     profile: decodeJson(row.profile),
+    profileRev: profileRevision(row),
     archived: Boolean(row.archived),
     activeBindCode:
       row.user_id == null && row.active_bind_code && row.active_bind_expires_at != null

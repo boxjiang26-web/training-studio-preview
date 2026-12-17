@@ -19,6 +19,7 @@ interface PersonalReportResponse {
     total: number;
     done: number;
     rpe: number | null;
+    completed: boolean;
     volumeKg?: number | null;
   }>;
   scores: AssessmentRow[];
@@ -26,7 +27,8 @@ interface PersonalReportResponse {
 }
 
 function buildLines(report: PersonalReportResponse): Array<[string, string]> {
-  const submitted = report.sessions.filter((session) => session.rpe != null);
+  const submitted = report.sessions.filter((session) => session.completed);
+  const ratings = submitted.filter((session) => session.rpe != null);
   const total = report.sessions.reduce((sum, session) => sum + session.total, 0);
   const done = report.sessions.reduce((sum, session) => sum + session.done, 0);
 
@@ -36,9 +38,9 @@ function buildLines(report: PersonalReportResponse): Array<[string, string]> {
     ['训练概况', `${report.sessions.length} 场计划 · ${submitted.length} 场反馈 · 完成 ${done}/${total} 组`],
     [
       '平均 RPE',
-      submitted.length
-        ? (submitted.reduce((sum, session) => sum + (session.rpe || 0), 0) / submitted.length).toFixed(1)
-        : '暂无反馈',
+      ratings.length
+        ? (ratings.reduce((sum, session) => sum + session.rpe, 0) / ratings.length).toFixed(1)
+        : '暂无评分',
     ],
   ];
 
@@ -49,9 +51,10 @@ function buildLines(report: PersonalReportResponse): Array<[string, string]> {
   result.push(['训练完成与 RPE', '完成组数 / 计划组数']);
   for (const session of report.sessions) {
     const volText = session.volumeKg != null ? ` · 容量 ${session.volumeKg} kg` : '';
+    const rating = session.rpe == null ? (session.completed ? '未填 RPE' : '待反馈') : 'RPE ' + session.rpe;
     result.push([
       session.day,
-      `${session.done} / ${session.total} 组 · ${session.rpe == null ? '待反馈' : 'RPE ' + session.rpe}${volText}`,
+      `${session.done} / ${session.total} 组 · ${rating}${volText}`,
     ]);
   }
   if (!report.sessions.length) {

@@ -1,0 +1,99 @@
+import { isDeepStrictEqual } from 'node:util';
+import { check } from './auth.mjs';
+import { decodeJson } from './profile-pain.mjs';
+import { normalizeSetLogs } from './strength.mjs';
+import { createInitialSetLogs } from '../shared/strength-calc.ts';
+
+// All callers resolve the current plan through the authorized student and day.
+export async function readWorkout(db, plan) {
+  const row = await db.one('SELECT * FROM workout_progress WHERE plan=?', plan.id);
+  if (!row) return null;
+  return {
+    plan: row.plan,
+    rev: row.rev,
+    source: row.source,
+    setLogs: decodeJson(row.set_logs),
+  };
+}
+
+export function checkWorkoutRevision(current, rev) {
+  check(rev === (current?.rev ?? 0), '另一端已更新训练记录，请刷新后继续', 409);
+}
+
+export async function saveWorkout(db, plan, body, source) {
+  check(plan && body.plan === plan.id, '计划已更新，请刷新', 409);
+  const submitted = await db.one('SELECT id FROM feedback WHERE plan=?', plan.id);
+  check(!submitted, '本次训练已提交，请刷新', 409);
+  const setLogs = normalizeSetLogs(body.setLogs, decodeJson(plan.items));
+  // Subjective ratings stay on the device until the student submits feedback.
+  for (const row of setLogs) {
+    for (const entry of row) delete entry.rpe;
+  }
+  const current = await readWorkout(db, plan);
+  if (current && isDeepStrictEqual(setLogs, current.setLogs)) return current;
+  checkWorkoutRevision(current, body.rev);
+  const rev = body.rev + 1;
+  const saved = await db.one(
+    `INSERT INTO workout_progress(plan, rev, set_logs, source) VALUES(?,?,?,?)
+     ON CONFLICT(plan) DO UPDATE SET rev=excluded.rev, set_logs=excluded.set_logs, source=excluded.source
+     WHERE workout_progress.rev=? RETURNING rev`,
+    plan.id,
+    rev,
+    JSON.stringify(setLogs),
+    source,
+    body.rev,
+  );
+  check(saved, '进度已变化，请刷新', 409);
+  return { plan: plan.id, rev, setLogs, source };
+}
+
+function initialRows(items) {
+  return normalizeSetLogs(createInitialSetLogs(items), items);
+}
+
+// A new publication must never attach a completed set to another exercise,
+// including when the same name appears twice in a session.
+export function rebaseWorkout(plan, progress, nextItems) {
+  const previous = decodeJson(plan.items);
+  const defaults = initialRows(previous);
+  const rows = initialRows(nextItems);
+  const started = progress.setLogs.map((row, index) => !isDeepStrictEqual(row, defaults[index]));
+  if (!started.some(Boolean)) return null;
+  check(nextItems.length === previous.length, '训练中只能原位替换未开始的动作', 409);
+  previous.forEach((item, index) => {
+    const next = nextItems[index];
+    if (started[index]) {
+      const original = item.id ? item : { ...item, id: next.id };
+      check(isDeepStrictEqual(original, next), '已记录的动作不能替换或更改，请保留原处方', 409);
+      rows[index] = progress.setLogs[index];
+    } else {
+      check(!previous.some((old, i) => old.id && old.id === next.id && i !== index), '训练中不能调整动作顺序', 409);
+    }
+  });
+  return rows;
+}
+
+export async function publishDay(db, student, day, draft, plan) {
+  const items = decodeJson(draft.items);
+  if (plan?.rev === draft.rev) return;
+  const current = plan && await readWorkout(db, plan);
+  const rows = current && rebaseWorkout(plan, current, items);
+  await db.insertPlanIfAbsent(student.id, day, draft.rev, JSON.stringify(items));
+  if (current) {
+    if (rows) {
+      const next = await db.one(
+        'SELECT id FROM plans WHERE owner=? AND day=? AND rev=?',
+        student.id,
+        day,
+        draft.rev,
+      );
+      await db.run(
+        'INSERT INTO workout_progress(plan, rev, set_logs, source) VALUES(?,1,?,?)',
+        next.id,
+        JSON.stringify(rows),
+        current.source,
+      );
+    }
+    await db.run('DELETE FROM workout_progress WHERE plan=?', plan.id);
+  }
+}

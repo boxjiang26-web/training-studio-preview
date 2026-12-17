@@ -53,7 +53,7 @@ function sessionBests(items, logs, sets) {
   }
   items.forEach((item, i) => {
     const row = logs?.[i] ?? (sets?.[i] ?? []).map((done) => ({ done }));
-    for (const entry of row) {
+    for (const [index, entry] of row.entries()) {
       if (!entry.done) continue;
       if (entry.weight > 0) {
         if (item.unit !== '次' || !(entry.reps > 0)) continue;
@@ -61,7 +61,8 @@ function sessionBests(items, logs, sets) {
         update(item.name, 'e1rm', calculateEpley1RM(kg, entry.reps));
         update(item.name, 'max_weight', Number(kg.toFixed(2)));
       } else {
-        update(item.name, item.unit === '秒' ? 'max_duration' : 'max_reps', entry.reps ?? item.qty);
+        const reps = entry.reps ?? item.setTargets?.[index]?.qty ?? item.qty;
+        update(item.name, item.unit === '秒' ? 'max_duration' : 'max_reps', reps);
       }
     }
   });
@@ -136,7 +137,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     const { day, rpe } = row;
     const items = decodeJson(row.items);
     if (day >= weekStart) plannedSets += items.reduce((sum, item) => sum + item.sets, 0);
-    if (day > referenceDay || rpe == null) continue;
+    if (day > referenceDay || row.sets == null) continue;
     const week = getIsoWeekBounds(day).weekStart;
     weeks.set(week, (weeks.get(week) ?? 0) + 1);
     if (day >= weekStart) completedSets += decodeJson(row.sets).flat().filter(Boolean).length;
@@ -155,7 +156,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     }
     volume += totalVolumeKg;
     volumeSeries.push({ day, value: totalVolumeKg });
-    rpeSeries.push({ day, value: rpe });
+    if (rpe != null) rpeSeries.push({ day, value: rpe });
     const pain = decodeJson(row.pain_flags);
     if (pain) painHistory.push({ day, ...pain });
   }

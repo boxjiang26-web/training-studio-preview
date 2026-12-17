@@ -23,34 +23,43 @@
 
     <view class="card">
       <view class="heading blue">每周训练目标 · {{goal}} 次</view>
+      <view class="muted" wx:if="{{!saveError}}">{{saveStatus || '目标与档案自动保存'}}</view>
+      <view wx:else class="space">
+        <view class="orange">{{saveError}}</view>
+        <view class="row">
+          <button wx:if="{{conflict}}" disabled="{{busy}}" data-choice="merge" bindtap="recover">保留我的修改</button>
+          <button wx:else disabled="{{busy}}" bindtap="flush">重试</button>
+          <button class="link" disabled="{{busy}}" data-choice="reset" bindtap="recover">读取云端</button>
+        </view>
+      </view>
       <view class="spread goals space">
         <button wx:for="{{goals}}" wx:key="*this" class="{{goal === item ? 'selected' : ''}}"
-          data-goal="{{item}}" bindtap="chooseGoal">{{item}}</button>
+          disabled="{{busy}}" data-goal="{{item}}" bindtap="chooseGoal">{{item}}</button>
       </view>
       <view class="heading space">本馆个人档案</view>
       <view class="spread space">
         <text>性别</text>
-        <picker range="{{genders}}" value="{{genderIndex}}" data-key="gender" bindchange="edit">
+        <picker disabled="{{busy}}" range="{{genders}}" value="{{genderIndex}}" data-key="gender" bindchange="edit">
           <view class="field">{{form.gender || '未填写'}} ›</view>
         </picker>
       </view>
       <view wx:for="{{fields}}" wx:key="key" class="spread space">
         <text>{{item.label}}</text>
         <input class="measure" type="{{item.type}}" value="{{form[item.key]}}" data-key="{{item.key}}"
-          placeholder="未填写" bindinput="edit" />
+          placeholder="未填写" disabled="{{busy}}" bindinput="edit" />
       </view>
       <view class="spread space">
         <text>训练水平</text>
-        <picker range="{{levels}}" value="{{levelIndex}}" data-key="trainingLevel" bindchange="edit">
+        <picker disabled="{{busy}}" range="{{levels}}" value="{{levelIndex}}" data-key="trainingLevel" bindchange="edit">
           <view class="field">{{form.trainingLevel || '未填写'}} ›</view>
         </picker>
       </view>
       <view class="caption">核心目标</view>
-      <input value="{{form.primaryGoal}}" data-key="primaryGoal" maxlength="200" bindinput="edit" placeholder="例如提高下肢力量" />
+      <input value="{{form.primaryGoal}}" data-key="primaryGoal" maxlength="200" disabled="{{busy}}" bindinput="edit" placeholder="例如提高下肢力量" />
       <view class="caption">伤病与禁忌部位</view>
-      <input value="{{form.injuryTags}}" data-key="injuryTags" maxlength="300" bindinput="edit" placeholder="多个部位用顿号分隔" />
-      <textarea class="space" value="{{form.injuryNotes}}" data-key="injuryNotes" maxlength="500" bindinput="edit" placeholder="伤病与禁忌说明" />
-      <button class="primary full space" disabled="{{busy}}" bindtap="save">保存目标和档案</button>
+      <input value="{{form.injuryTags}}" data-key="injuryTags" maxlength="300" disabled="{{busy}}" bindinput="edit" placeholder="多个部位用顿号分隔" />
+      <textarea class="space" value="{{form.injuryNotes}}" data-key="injuryNotes" maxlength="500" disabled="{{busy}}" bindinput="edit" placeholder="伤病与禁忌说明" />
+      <view class="muted space {{saveError ? 'orange' : ''}}">{{saveError || saveStatus}}</view>
     </view>
 
     <view class="card">

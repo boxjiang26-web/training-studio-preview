@@ -49,31 +49,115 @@ button.date {
 
 .legend .done { margin-left: 20rpx; }
 
-button.check {
-  flex-direction: column;
-  width: 110rpx;
-  min-height: 188rpx;
-  padding: 0;
+.stats {
+  margin: 12rpx 0 26rpx;
+  text-align: center;
+  align-items: baseline;
+}
+
+.stats .grow + .grow {
+  border-left: 1rpx solid var(--border-subtle);
+}
+
+.volume {
+  font-weight: 700;
   font-size: 42rpx;
+  color: var(--accent-volume);
+}
+
+.track, .fill {
+  height: 12rpx;
+  border-radius: 12rpx;
+}
+
+.track {
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.fill {
+  background: var(--accent-ring);
+  transition: width .25s ease;
+}
+
+.action {
+  min-height: 100rpx;
+  border-radius: 28rpx;
+  font-size: 34rpx;
+}
+
+button.action:not([size="mini"]) {
+  margin-top: 26rpx;
+}
+
+.subhead {
+  min-height: 88rpx;
+}
+
+.move-name {
+  text-align: left;
+}
+
+.strip {
+  margin: 24rpx 0;
+  white-space: nowrap;
+}
+
+button.set-chip {
+  display: inline-flex;
+  vertical-align: middle;
+  border-radius: 44rpx;
+}
+
+.set-chip + .set-chip:not([size="mini"]) {
+  margin-left: 12rpx;
 }
 
 .checked {
-  background: var(--accent-ring);
-  color: #102A16;
+  background: #DDF7E7;
+  color: #146336;
 }
 
-.small { font-size: 24rpx; }
-.stepper + .stepper { margin-top: 12rpx; }
+.current {
+  box-shadow: inset 0 0 0 4rpx var(--accent-strength);
+  color: var(--accent-strength);
+}
+
+@media (prefers-color-scheme: dark) {
+  .checked {
+    background: #163B27;
+    color: #75E89F;
+  }
+
+  .current {
+    color: #78B9FF;
+  }
+}
+
+.target {
+  border-radius: 22rpx;
+  background: var(--bg-elevated);
+  padding: 18rpx 24rpx;
+  margin-bottom: 22rpx;
+}
+
+.stepper + .stepper {
+  margin-top: 14rpx;
+}
 
 .stepper button, .stepper text {
-  width: 96rpx;
+  width: 108rpx;
+  min-height: 98rpx;
+  line-height: 98rpx;
   padding: 0;
 }
 
 .stepper input {
+  background: transparent;
   padding: 0;
   text-align: center;
-  font-size: 34rpx;
+  font-size: 46rpx;
+  font-weight: 650;
 }
 
 .timer {

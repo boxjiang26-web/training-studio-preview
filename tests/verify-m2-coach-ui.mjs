@@ -182,8 +182,17 @@ async function bindAndTrain(page, api) {
     }
   }
   await mp('mp/readiness', { day: today, sleep: 1, fatigue: 2, soreness: 2, mood: 3 });
-  const csv = `姓名,日期,项目,成绩,单位\n${athlete},${previous},跳高,150,cm\n${athlete},${today},跳高,156,cm`;
-  assert.equal((await coach('coach/assessments/confirm', { csv })).inserted, 2);
+  for (const [day, score] of [[previous, 150], [today, 156]]) {
+    await button(page, '录入测评').click();
+    const form = page.getByRole('form', { name: '录入测评' });
+    await form.getByLabel('测评日期').fill(day);
+    await form.getByLabel('测评项目').fill('跳高');
+    await form.getByLabel('成绩').fill(String(score));
+    await form.getByLabel('单位（选填）').fill('cm');
+    await button(form, '保存测评').click();
+    await expect(form).toHaveCount(0);
+    await expect(page.locator('.assessment-history')).toContainText(String(score));
+  }
   await page.reload();
   await select.selectOption({ label: athlete });
   await expect(sidebar.getByText('已绑小程序')).toBeVisible();
@@ -333,9 +342,9 @@ async function verifyProgramming(page, coach, student) {
   await expect(page.getByText('已复制到草稿')).toBeVisible();
   const rows = page.locator('.plan-editor-item');
   const first = rows.first();
-  const move = first.getByLabel('动作', { exact: true });
+  const move = first.locator('.rx-name');
   await expect(rows).toHaveCount(4);
-  await expect(move).toHaveValue(squat);
+  await expect(move).toHaveText(squat);
   await button(page, '团队工作台').click();
   const desk = page.getByRole('dialog', { name: '团队工作台' });
   await button(desk, '模板与分发').click();
@@ -343,6 +352,7 @@ async function verifyProgramming(page, coach, student) {
   await button(desk, '保存为模板').click();
   await expect(desk.getByText('模板已保存')).toBeVisible();
   await button(desk, '关闭').click();
+  page.once('dialog', (dialog) => dialog.accept());
   await button(page, '清空未发布草稿').click();
   await expect(page.getByText('已清空未发布草稿')).toBeVisible();
   await expect(rows).toHaveCount(0);
@@ -351,9 +361,9 @@ async function verifyProgramming(page, coach, student) {
   await expect(page.getByText('模板已导入草稿')).toBeVisible();
   await expect(rows).toHaveCount(4);
   await button(first, '下移').click();
-  await expect(move).toHaveValue('俯卧撑');
+  await expect(move).toHaveText('俯卧撑');
   await button(rows.nth(1), '上移').click();
-  await expect(move).toHaveValue(squat);
+  await expect(move).toHaveText(squat);
 
   const unit = first.getByLabel('负荷类型');
   const load = first.getByLabel('负荷', { exact: true });
@@ -366,14 +376,88 @@ async function verifyProgramming(page, coach, student) {
   await button(page, '表现趋势').click();
   await button(page, '日计划编排').click();
   await expect(load).toHaveValue('77.5');
-  await button(page, '保存草稿').click();
-  await expect(page.getByText('已保存草稿', { exact: true })).toBeVisible();
+  await expect(page.getByText('草稿已自动保存', { exact: true })).toBeVisible();
   const state = await coach(`day?student=${student}&day=${target}`);
   assert.equal(state.draft.items[0].load, 77.5);
   assert.equal(state.draft.items[0].loadUnit, 'kg');
+  page.once('dialog', (dialog) => dialog.accept());
   await button(page, '清空未发布草稿').click();
   await expect(rows).toHaveCount(0);
   assert.equal((await coach(`day?student=${student}&day=${target}`)).draft, null);
+}
+
+async function verifySharedTraining(page, coach, student) {
+  const rows = page.locator('.plan-editor-item');
+  const first = rows.first();
+  const search = page.getByPlaceholder('动作、器械或肌群');
+  await button(page, '添加动作').click();
+  await search.fill('哑铃卧推');
+  await button(page, '收藏哑铃卧推').click();
+  await button(page, '选择哑铃卧推').click();
+  await search.fill('俯卧撑');
+  await button(page, '选择俯卧撑').click();
+  await button(page, '加入计划（2）').click();
+  await expect(rows).toHaveCount(2);
+  await expect(first.getByLabel('负荷类型')).toHaveValue('kg');
+  await expect(rows.last().getByLabel('负荷类型')).toHaveValue('自重');
+  await expect(rows.last().getByLabel('负荷', { exact: true })).toHaveCount(0);
+  await first.getByLabel('组数', { exact: true }).selectOption('2');
+  await button(first, '逐组设置').click();
+  await first.getByLabel('第 1 组负荷').fill('20');
+  await first.getByLabel('第 2 组负荷').fill('25');
+  await first.getByLabel('第 1 组热身').check();
+  await first.getByLabel('训练方式').selectOption('superset');
+  await button(page, '发布计划').click();
+  await button(page, '教练代记').click();
+  const recorder = page.locator('.workout-recorder');
+  const weight = recorder.getByLabel('哑铃卧推 第1组实际重量');
+  await expect(weight).toHaveValue('20');
+  await recorder.getByLabel('哑铃卧推 第1组完成').check();
+  await expect(first).toContainText('已开始');
+  await expect(button(first, '换动作')).toHaveCount(0);
+  await recorder.getByLabel('哑铃卧推 第1组完成').uncheck();
+  await expect(recorder).toContainText('已同步');
+  await expect(button(first, '换动作')).toBeVisible();
+  await recorder.getByLabel('哑铃卧推 第1组完成').check();
+  await expect(first).toContainText('已开始');
+  await button(rows.last(), '换动作').click();
+  await search.fill('平板支撑');
+  await button(page, '替换为平板支撑').click();
+  await weight.fill('20.5');
+  page.once('dialog', (dialog) => dialog.accept());
+  await button(page, '更新发布').click();
+  await button(page, '教练代记').click();
+  await expect(recorder).toContainText('平板支撑');
+  await expect(recorder.getByLabel('哑铃卧推 第1组完成')).toBeChecked();
+  await expect(weight).toHaveValue('20.5');
+  await weight.fill('21');
+  await expect(recorder).toContainText('已同步');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  page.once('dialog', (dialog) => dialog.accept());
+  await button(recorder, '确认代为结课').click();
+  await expect(recorder).toContainText('教练代记 · 已结课');
+  await expect(recorder).toContainText('未报告全课 RPE');
+  const { feedback } = await coach(`day?student=${student}&day=${target}`);
+  assert.equal(feedback.setLogs[0][0].weight, 21);
+  assert.equal(feedback.rpe, null);
+
+  await button(page, '多周训练周期').click();
+  const desk = page.getByRole('dialog', { name: '多周训练周期' });
+  await desk.getByLabel('周期目标').fill('基础力量');
+  await button(desk, '建立周期').click();
+  const day = desk.locator('.cycle-day').first();
+  await button(day, '添加动作').click();
+  await button(page, '常用收藏').click();
+  await button(page, '选择哑铃卧推').click();
+  await button(page, '加入计划（1）').click();
+  const week = desk.getByLabel('编排周次');
+  await week.selectOption('1');
+  await expect(day.locator('.plan-editor-item')).toHaveCount(0);
+  await week.selectOption('0');
+  await expect(day.locator('.rx-name')).toHaveText('哑铃卧推');
+  await button(desk, '关闭').click();
 }
 
 export default async function verify(api, base) {
@@ -399,6 +483,7 @@ export default async function verify(api, base) {
     await verifyAnalytics(page, student);
     await verifyTheme(page, '浅色', 'light', 'rgb(242, 242, 247)', 'rgb(255, 255, 255)');
     await verifyProgramming(page, coach, student);
+    await verifySharedTraining(page, coach, student);
     await button(page, '解绑小程序').click();
     await expect(page.getByText('待扫码认领', { exact: true })).toBeVisible();
     await logout(page);

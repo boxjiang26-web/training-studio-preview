@@ -1,0 +1,318 @@
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { CustomExercise, DayState, ExerciseItem, SetLogEntry, WorkoutProgress } from '../../shared/types';
+import {
+  computeSessionMetrics,
+  createInitialSetLogs,
+  formatPrescriptionTags,
+  LB_TO_KG,
+} from '../../shared/strength-calc';
+import { api } from '../api';
+import { Library, lookup } from '../library';
+
+interface RecorderProps {
+  ref: React.Ref<{ flush: () => Promise<boolean> }>;
+  disabled: boolean;
+  state: DayState;
+  exercises: CustomExercise[];
+  sid: number;
+  day: string;
+  onRefresh: () => Promise<void>;
+}
+
+function prescribedSet(item: ExerciseItem, index: number): string {
+  const target = item.setTargets?.[index] ?? item;
+  const weight = target.load != null ? `${target.load}${item.loadUnit || 'kg'} × ` : '';
+  const rpe = target.targetRpe != null ? ` · RPE ${target.targetRpe}` : '';
+  return `${weight}${target.qty} ${item.unit}${rpe}`;
+}
+
+function executionRows(state: DayState): SetLogEntry[][] {
+  const { plan, feedback, workout } = state;
+  return createInitialSetLogs(plan?.items ?? [], feedback?.setLogs ?? workout?.setLogs, feedback?.sets);
+}
+
+export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onRefresh }: RecorderProps) {
+  const { plan, feedback } = state;
+  const [logs, setLogs] = useState<SetLogEntry[][]>(() => executionRows(state));
+  const [source, setSource] = useState(state.workout?.source);
+  const [preview, setPreview] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [rating, setRating] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const container = useRef<HTMLDivElement>(null);
+  const revision = useRef(state.workout?.rev ?? 0);
+  const pending = useRef<SetLogEntry[][] | null>(null);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const debounce = useRef<number>(0);
+  const mounted = useRef(true);
+  const refresh = useRef(onRefresh);
+  refresh.current = onRefresh;
+  const busy = disabled || submitting || reloading;
+  useImperativeHandle(ref, () => ({ flush }));
+
+  function receive(next: DayState) {
+    if (!mounted.current || plan?.id !== next.plan?.id) return;
+    if (!next.feedback && (pending.current || (next.workout?.rev ?? 0) <= revision.current)) return;
+    revision.current = next.workout?.rev ?? 0;
+    pending.current = null;
+    setLogs(executionRows(next));
+    setSource(next.workout?.source);
+    setError('');
+  }
+
+  useEffect(() => {
+    receive(state);
+  }, [state]);
+
+  function flush(): Promise<boolean> {
+    window.clearTimeout(debounce.current);
+    if (inFlight.current) return inFlight.current;
+    if (!pending.current) return Promise.resolve(true);
+    const save = async (): Promise<boolean> => {
+      try {
+        while (pending.current) {
+          const snapshot = pending.current;
+          const saved = await api<WorkoutProgress>('coach/workout', {
+            student: sid, day, plan: plan.id, rev: revision.current, setLogs: snapshot,
+          });
+          revision.current = saved.rev;
+          if (snapshot === pending.current) pending.current = null;
+          if (mounted.current) setSource(saved.source);
+        }
+        if (mounted.current) {
+          setError('');
+          void refresh.current().catch((err: Error) => setSyncError(err.message));
+        }
+        return true;
+      } catch (err) {
+        if (mounted.current) setError((err as Error).message);
+        else window.alert(day + ' 的训练记录未能同步，请返回该日期核对。' + (err as Error).message);
+        return false;
+      } finally {
+        inFlight.current = null;
+        if (mounted.current) setSaving(false);
+      }
+    };
+    inFlight.current = save();
+    return inFlight.current;
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    const leave = (event: BeforeUnloadEvent) => {
+      if (!pending.current) return;
+      void flush();
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', leave);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('beforeunload', leave);
+      void flush();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!plan || feedback || busy) return;
+    let active = true;
+    let polling = false;
+    async function sync() {
+      if (polling || document.hidden || !container.current?.getClientRects().length || pending.current) return;
+      polling = true;
+      try {
+        const next = await api<DayState>(`day?student=${sid}&day=${day}`);
+        if (!active || pending.current) return;
+        if (next.feedback || next.plan?.id !== plan.id || next.workout?.rev > revision.current) {
+          receive(next);
+          await refresh.current();
+        }
+        if (active) setSyncError('');
+      } catch (err) {
+        if (active) setSyncError((err as Error).message);
+      } finally {
+        polling = false;
+      }
+    }
+    const timer = window.setInterval(sync, expanded ? 4500 : 15000);
+    window.addEventListener('focus', sync);
+    if (expanded) void sync();
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sync);
+    };
+  }, [plan?.id, feedback?.id, expanded, busy]);
+
+  function edit(i: number, j: number, patch: Partial<SetLogEntry>) {
+    if (feedback || busy) return;
+    const updated = logs.map((row, index) => index !== i ? row :
+      row.map((set, position) => position === j ? { ...set, ...patch } : set));
+    pending.current = updated;
+    setLogs(updated);
+    setSaving(true);
+    window.clearTimeout(debounce.current);
+    debounce.current = window.setTimeout(flush, 350);
+  }
+
+  async function reload() {
+    if (pending.current && !window.confirm('放弃本机未同步的修改，读取最新训练记录？')) return;
+    setReloading(true);
+    try {
+      const next = await api<DayState>(`day?student=${sid}&day=${day}`);
+      pending.current = null;
+      revision.current = -1;
+      receive(next);
+      await refresh.current();
+      setSyncError('');
+      setError('');
+    } catch (err) {
+      setSyncError((err as Error).message);
+    } finally {
+      setReloading(false);
+    }
+  }
+
+  if (!plan) return <p>发布计划后，可在这里为学员记录训练。</p>;
+  const metrics = computeSessionMetrics(plan.items, logs);
+  const total = logs.flat().length;
+  const done = logs.flat().filter((set) => set.done).length;
+  const status = source === 'coach' ? '教练代记' : '学员记录';
+
+  async function finish() {
+    if (!window.confirm(`已完成 ${done}/${total} 组。确认代为结课？提交后双方均不能再修改本次训练。`)) return;
+    setSubmitting(true);
+    try {
+      if (!(await flush())) return;
+      await api('coach/feedback', {
+        student: sid,
+        day,
+        plan: plan.id,
+        rev: revision.current,
+        setLogs: logs,
+        rpe: rating ? Number(rating) : null,
+      });
+      await refresh.current();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="workout-recorder" ref={container}>
+      {preview && <Library initial={preview} customExercises={exercises} onClose={() => setPreview('')} />}
+      <div className="record-toolbar">
+        <h2>学员执行记录</h2>
+        <span className="record-count">{done} / {total} 组 · {metrics.totalVolumeKg} kg</span>
+        {!feedback && (
+          <button className={expanded ? 'alt' : ''} onClick={() => setExpanded(!expanded)}>
+            {expanded ? '收起记录' : '教练代记'}
+          </button>
+        )}
+      </div>
+      <progress value={done} max={total} aria-label="已完成组数" />
+      <div className="record-toolbar">
+        {feedback ? (
+          <strong>{feedback.source === 'coach' ? '教练代记' : '学员提交'} · 已结课</strong>
+        ) : (
+          <small role="status">
+            {saving ? '正在保存…' : error ? '记录未同步' : source ? status + ' · 已同步' : '等待开始'}
+          </small>
+        )}
+        <button className="alt" disabled={saving || busy} onClick={reload}>刷新记录</button>
+      </div>
+      {(error || syncError) && (
+        <div role="alert">
+          {error || syncError}
+          {pending.current && <button className="alt" disabled={saving || busy} onClick={() => void flush()}>重试保存</button>}
+        </div>
+      )}
+      {(expanded || feedback) && (
+        <>
+          {plan.items.map((item, i) => (
+            <article key={item.id || i}>
+              <div className="record-toolbar">
+                <strong>{i + 1}. {item.name}</strong>
+                <small>{formatPrescriptionTags(item).join(' · ')}</small>
+                {(lookup.has(item.name) || exercises.some((exercise) => exercise.name === item.name)) && (
+                  <button className="alt" onClick={() => setPreview(item.name)}>查看动作示范</button>
+                )}
+              </div>
+              {logs[i].map((entry, j) => {
+                const name = `${item.name} 第${j + 1}组`;
+                const warmup = item.setTargets?.[j]?.warmup;
+                return (
+                  <div key={j} className={`record-set${entry.done ? ' is-done' : ''}`}>
+                    <span className="record-ordinal">{warmup ? '热身' : j + 1}</span>
+                    <small>目标 {prescribedSet(item, j)}</small>
+                    {feedback ? (
+                      <span>
+                        {entry.done ? '已完成' : '未完成'}
+                        {entry.done && entry.weight != null && ` · ${entry.weight} ${entry.unit}`}
+                        {entry.done && entry.reps != null && ` · ${entry.reps} ${item.unit}`}
+                        {entry.done && entry.rpe != null && ` · RPE ${entry.rpe}`}
+                      </span>
+                    ) : (
+                      <div className="record-values">
+                        <input type="number" min="0" max="2000" step="0.01" disabled={busy}
+                          aria-label={name + '实际重量'} placeholder="自重" value={entry.weight ?? ''}
+                          onChange={(e) => edit(i, j, { weight: e.target.value === '' ? null : Number(e.target.value) })} />
+                        <button className="alt" disabled={busy} aria-label={name + '换算重量单位'}
+                          onClick={() => {
+                            const pounds = entry.unit === 'lb';
+                            const factor = pounds ? LB_TO_KG : 1 / LB_TO_KG;
+                            edit(i, j, {
+                              unit: pounds ? 'kg' : 'lb',
+                              weight: entry.weight == null ? null : Number((entry.weight * factor).toFixed(2)),
+                            });
+                          }}>{entry.unit}</button>
+                        <span>×</span>
+                        <input type="number" min="0" max="3600" step="1" disabled={busy}
+                          aria-label={name + '实际数量'} value={entry.reps ?? ''}
+                          onChange={(e) => edit(i, j, { reps: e.target.value === '' ? null : Number(e.target.value) })} />
+                        <span>{item.unit}</span>
+                        <input type="checkbox" checked={entry.done} disabled={busy} aria-label={name + '完成'}
+                          onChange={(e) => edit(i, j, { done: e.target.checked })} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {metrics.exercises[i].volumeKg > 0 && (
+                <small>
+                  容量 {metrics.exercises[i].volumeKg} kg
+                  {metrics.exercises[i].bestE1rmKg != null && ` · 预估 1RM ${metrics.exercises[i].bestE1rmKg} kg`}
+                </small>
+              )}
+            </article>
+          ))}
+          {feedback ? (
+            <output>
+              {feedback.rpe != null ? `全课 RPE ${feedback.rpe}` : '未报告全课 RPE'}
+              {feedback.note && <p>{feedback.note}</p>}
+              {feedback.painFlags && (
+                <p>不适 · {feedback.painFlags.areas.join('、')} {feedback.painFlags.level}/10 {feedback.painFlags.note}</p>
+              )}
+            </output>
+          ) : (
+            <div className="record-toolbar">
+              <label>学员报告的全课 RPE
+                <select value={rating} disabled={busy} onChange={(e) => setRating(e.target.value)}>
+                  <option value="">未报告</option>
+                  {Array.from({ length: 10 }, (_, i) => <option key={i}>{i + 1}</option>)}
+                </select>
+              </label>
+              <button disabled={!done || busy || !!error} onClick={finish}>确认代为结课</button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -70,16 +70,55 @@ export default async function verify(api) {
   const { version } = await coach('coach/cycle/preview-report', { student, cycle });
   await coach('coach/cycle/send-report', { student, cycle, version });
   assert.equal((await mp('mp/cycle-reports'))[0].report.note, '完成阶段');
-  const csv = '姓名,日期,项目,成绩,单位\n训练者,2026-12-16,跳高,155,cm';
-  assert.equal((await coach('coach/assessments/preview', { csv })).ready, 1);
-  assert.equal((await coach('coach/assessments/confirm', { csv })).inserted, 1);
-  assert.equal((await coach('coach/assessments/confirm', { csv })).inserted, 0);
-  const assessment = { ...base, metric: '跳高', unit: 'cm', score: 160 };
-  await coach('coach/assessments/update', assessment);
+  await coach('coach/assessments/preview', {}, 404);
+  await coach('coach/assessments/confirm', {}, 404);
+  const create = 'coach/assessments/create';
   const history = 'coach/assessments/history?student=' + student;
+  const assessment = { ...base, metric: '跳高', unit: 'cm', score: 155.5 };
+  await coach(create, undefined, 405);
+  for (const invalid of [
+    { day: '2026-02-29' },
+    { metric: ' ' },
+    { metric: 'a'.repeat(81) },
+    { unit: 'a'.repeat(25) },
+    { unit: 1 },
+    { score: null },
+    { score: '' },
+    { score: false },
+    { score: 1e12 + 1 },
+  ]) {
+    await coach(create, { ...assessment, ...invalid }, 400);
+  }
+  const added = await coach(create, { ...assessment, metric: ' 跳高 ', unit: ' cm ' });
+  assert.equal(added.created, true);
+  assert.equal((await coach(create, assessment)).created, false);
+  await coach(create, { ...assessment, score: 160 }, 409);
+  const original = [{ day, metric: '跳高', unit: 'cm', score: 155.5 }];
+  assert.deepEqual((await coach(history)).rows, original);
+  const analytics = 'mp/analytics?range=week&day=' + day;
+  assert.deepEqual((await mp(analytics)).assessments, original);
+
+  const correction = { ...assessment, expectedScore: assessment.score, score: 160 };
+  await coach('coach/assessments/update', correction);
+  await coach('coach/assessments/update', { ...correction, score: 162 }, 409);
+  await coach('coach/assessments/delete', correction, 409);
   assert.equal((await coach(history)).rows[0].score, 160);
-  await coach('coach/assessments/delete', assessment);
-  assert.equal((await coach(history)).rows.length, 0);
+  assert.equal((await mp(analytics)).assessments[0].score, 160);
+  await coach('coach/assessments/delete', { ...assessment, expectedScore: 160 });
+  assert.deepEqual((await mp(analytics)).assessments, []);
+
+  const unitless = { ...base, metric: '坐位体前屈', score: 0 };
+  const attempts = await Promise.all([
+    coach.requestStatus(create, unitless),
+    coach.requestStatus(create, { ...unitless, score: -1.5 }),
+  ]);
+  assert.deepEqual(attempts.toSorted(), [200, 409]);
+  const { rows } = await coach(history);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].unit, '');
+  assert.equal(rows[0].score, attempts[0] === 200 ? 0 : -1.5);
+  await coach('coach/assessments/delete', { ...unitless, expectedScore: rows[0].score });
+  assert.deepEqual((await coach(history)).rows, []);
   await coach('coach/profile', { student, profile: { weightKg: 65 } });
   await mp('mp/profile', { profile: { heightCm: 175 } });
   assert.equal((await coach('coach/profile?student=' + student)).profile.weightKg, 65);

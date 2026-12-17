@@ -56,6 +56,7 @@ export function ProfileSummaryBadge({ profile }: ProfileSummaryBadgeProps) {
 interface StudentProfilePanelProps {
   api: ApiClient;
   studentId: number;
+  profileRev?: string;
   studentName?: string;
   profile?: StudentProfile | null;
   onSaved: () => Promise<void> | void;
@@ -66,6 +67,7 @@ export function StudentProfilePanel({
   studentId,
   studentName,
   profile,
+  profileRev,
   onSaved,
 }: StudentProfilePanelProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -115,6 +117,7 @@ export function StudentProfilePanel({
     try {
       await api('coach/profile', {
         student: studentId,
+        profileRev,
         profile: {
           gender,
           birthYear: birthYear === '' ? null : Number(birthYear),

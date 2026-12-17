@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { cycleReport } from './cycle-reports.mjs';
 import { reviewWeeks } from './cycle-review.mjs';
-import { normalizeExerciseItem } from './strength.mjs';
+import { normalizePlanItems } from './strength.mjs';
 
 const BUILTIN_NAMES = new Set([
   '徒手深蹲',
@@ -53,23 +53,19 @@ function roundHalf(value) {
 }
 
 function scaleExerciseItem(item, percent, scaleTarget) {
-  if (scaleTarget === 'load') {
-    if (item.load != null && item.load > 0 && item.loadUnit && item.loadUnit !== '自重') {
-      const scaled = roundHalf((item.load * percent) / 100);
-      const maxVal = item.loadUnit === '%1RM' ? 200 : 2000;
-      const minVal = item.loadUnit === '%1RM' ? 1 : 0.5;
-      return {
-        ...item,
-        load: Math.max(minVal, Math.min(maxVal, scaled)),
-      };
+  function scale(target) {
+    if (scaleTarget === 'qty') {
+      const qty = Math.max(1, Math.min(3600, Math.round((target.qty * percent) / 100)));
+      return { ...target, qty };
     }
-    return { ...item };
+    if (!(target.load > 0) || !item.loadUnit || item.loadUnit === '自重') return target;
+    const scaled = roundHalf((target.load * percent) / 100);
+    const relative = item.loadUnit === '%1RM';
+    const load = Math.max(relative ? 1 : 0.5, Math.min(relative ? 200 : 2000, scaled));
+    return { ...target, load };
   }
-
-  return {
-    ...item,
-    qty: Math.max(1, Math.min(3600, Math.round((item.qty * percent) / 100))),
-  };
+  const result = scale(item);
+  return item.setTargets ? { ...result, setTargets: item.setTargets.map(scale) } : result;
 }
 
 function stripId(item) {
@@ -201,9 +197,7 @@ export async function cycles({ one, all, run }, action, body, person) {
 
   const customRows = await all('SELECT name FROM custom_exercises WHERE gym_id = ?', person.gym_id);
   const allowedNames = new Set([...BUILTIN_NAMES, ...customRows.map((item) => item.name)]);
-  const clean = days.map((dayItems) =>
-    dayItems.map((item) => stripId(normalizeExerciseItem(item, allowedNames))),
-  );
+  const clean = days.map((dayItems) => normalizePlanItems(dayItems, allowedNames).map(stripId));
 
   const published = action === 'publish' ? 1 : 0;
   if (published) {

@@ -19,14 +19,19 @@ const pidFile = path.join(dataDir, 'server.pid');
 async function isHealthy() {
   try {
     const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1200) });
+    if (res.ok && res.headers.get('x-bodywork-api') !== '2.1') {
+      console.error('此端口仍在运行旧服务。请先停止旧版 Bodywork，再重新启动工作台。');
+      process.exit(1);
+    }
     return res.ok;
-  } catch {
+  } catch (error) {
+    if (error.name !== 'TimeoutError' && error.cause?.code !== 'ECONNREFUSED') throw error;
     return false;
   }
 }
 
 if (await isHealthy()) {
-  console.log(`Training Studio is already running at http://127.0.0.1:${port}/`);
+  console.log(`Bodywork is already running at http://127.0.0.1:${port}/`);
   process.exit(0);
 }
 
@@ -76,7 +81,7 @@ fs.writeFileSync(pidFile, String(child.pid), 'utf8');
 const deadline = Date.now() + 15000;
 while (Date.now() < deadline) {
   if (await isHealthy()) {
-    console.log(`Training Studio started (PID ${child.pid}) -> http://127.0.0.1:${port}/`);
+    console.log(`Bodywork started (PID ${child.pid}) -> http://127.0.0.1:${port}/`);
     process.exit(0);
   }
   await new Promise((resolve) => setTimeout(resolve, 250));

@@ -82,10 +82,17 @@ CREATE TABLE IF NOT EXISTS plans(
   items ${json} NOT NULL,
   UNIQUE(owner, day, rev)
 );
+CREATE TABLE IF NOT EXISTS workout_progress(
+  plan INTEGER PRIMARY KEY NOT NULL REFERENCES plans(id),
+  rev INTEGER NOT NULL CHECK(rev > 0),
+  set_logs ${json} NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('student','coach'))
+);
 CREATE TABLE IF NOT EXISTS feedback(
   id TEXT PRIMARY KEY NOT NULL,
   plan INTEGER UNIQUE NOT NULL REFERENCES plans(id),
-  rpe INTEGER NOT NULL,
+  rpe INTEGER,
+  source TEXT NOT NULL DEFAULT 'student' CHECK(source IN ('student','coach')),
   note TEXT NOT NULL,
   sets ${json} NOT NULL,
   set_logs ${json},

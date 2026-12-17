@@ -1,5 +1,5 @@
 import {
-  bindCode, getCycleReports, getCycleWeeks, getMe, logout, saveProfile, switchGym,
+  activeStudent, RevisionConflict, bindCode, getCycleReports, getCycleWeeks, getMe, logout, saveProfile, switchGym,
 } from '../../utils/api';
 import type { CycleReport, CycleWeek, Me } from '../../utils/api';
 import { errorText, GENDER_OPTIONS, notify, TRAINING_LEVELS } from '../../utils/format';
@@ -41,14 +41,38 @@ Page({
     code: '',
     error: '',
     busy: false,
+    saveStatus: '',
+    saveError: '',
+    conflict: false,
   },
+  debounce: 0,
+  version: 0,
+  dirty: false,
+  writing: null as Promise<boolean> | null,
 
   onShow() {
-    if (requireMembership() && !this.data.busy) void this.refresh();
+    if (!requireMembership() || this.data.busy) return;
+    if (activeStudent(this.data.me) && this.dirty) {
+      if (!this.data.saveError) void this.flush();
+      return;
+    }
+    void this.refresh();
+  },
+
+  onHide() {
+    if (this.dirty && !this.data.saveError) void this.flush();
+  },
+
+  onUnload() {
+    clearTimeout(this.debounce);
   },
 
   async refresh() {
-    this.setData({ busy: true, error: '', me: null });
+    clearTimeout(this.debounce);
+    this.dirty = false;
+    this.setData({
+      busy: true, error: '', me: null, saveStatus: '', saveError: '', conflict: false,
+    });
     try {
       const [me, weeks, reports] = await Promise.all([getMe(), getCycleWeeks(), getCycleReports()]);
       this.setData({
@@ -76,6 +100,7 @@ Page({
     if (this.data.busy) return;
     this.setData({ busy: true });
     try {
+      if (!await this.flush()) return notify('请先处理未保存的档案');
       if (gym) await switchGym(gym);
       else await bindCode(this.data.code);
       getApp<StudioApp>().completion = null;
@@ -88,10 +113,13 @@ Page({
   },
 
   chooseGoal(event: WechatMiniprogram.Tap<{ goal: number }>) {
+    if (this.data.busy || !activeStudent(this.data.me)) return;
     this.setData({ goal: event.currentTarget.dataset.goal });
+    this.queueSave();
   },
 
   edit(event: WechatMiniprogram.Input<{ key: keyof ReturnType<typeof profileForm> }>) {
+    if (this.data.busy || !activeStudent(this.data.me)) return;
     const key = event.currentTarget.dataset.key;
     let value = event.detail.value;
     if (key === 'gender') {
@@ -103,24 +131,104 @@ Page({
       value = TRAINING_LEVELS[Number(value)];
     }
     this.setData({ form: { ...this.data.form, [key]: value } });
+    this.queueSave();
   },
 
-  async save() {
-    const { me, goal, form, busy } = this.data;
-    if (!me || busy) return;
+  queueSave() {
+    this.version++;
+    this.dirty = true;
+    clearTimeout(this.debounce);
+    if (this.data.conflict) return;
+    this.setData({ saveStatus: '等待自动保存…', saveError: '' });
+    this.debounce = setTimeout(() => void this.flush(), 650);
+  },
+
+  async flush(): Promise<boolean> {
+    clearTimeout(this.debounce);
+    if (this.writing) return this.writing;
+    this.writing = this.writeChanges();
+    try {
+      return await this.writing;
+    } finally {
+      this.writing = null;
+    }
+  },
+
+  async writeChanges(): Promise<boolean> {
+    while (this.dirty) {
+      const { me, goal, form, conflict } = this.data;
+      if (conflict || !activeStudent(me)) return false;
+      const version = this.version;
+      this.setData({ saveStatus: '正在保存…', saveError: '' });
+      try {
+        const result = await saveProfile(me.activeMembership.studentId, goal, {
+          ...form,
+          birthYear: form.birthYear ? Number(form.birthYear) : null,
+          heightCm: form.heightCm ? Number(form.heightCm) : null,
+          weightKg: form.weightKg ? Number(form.weightKg) : null,
+          injuryTags: form.injuryTags.split(/[,，、]+/).map(tag => tag.trim()).filter(Boolean),
+        }, me.profileRev);
+        if (!activeStudent(me) || !this.dirty) return false;
+        this.dirty = version !== this.version;
+        this.setData({
+          me: { ...me, profileRev: result.profileRev, profile: result.profile, weeklyGoal: result.weeklyGoal },
+          saveStatus: this.dirty ? '正在保存…' : '已自动保存',
+        });
+      } catch (error) {
+        if (!activeStudent(me) || !this.dirty) return false;
+        const conflict = error instanceof RevisionConflict;
+        if (!conflict && version !== this.version) continue;
+        this.setData({
+          conflict,
+          saveError: conflict ? '档案已在其他端更新，请选择要保留的内容。' : errorText(error),
+          saveStatus: '',
+        });
+        return false;
+      }
+    }
+    return true;
+  },
+
+  recover(event: WechatMiniprogram.Tap) {
+    if (this.data.busy) return;
+    const merge = event.currentTarget.dataset.choice === 'merge';
+    wx.showModal({
+      title: merge ? '保留本机修改？' : '重新读取档案？',
+      content: merge ? '本机改过的字段将覆盖云端对应字段，其他字段沿用云端。' : '将放弃未保存的修改。',
+      confirmText: '确认',
+      success: result => {
+        if (result.confirm) void this.restore(merge);
+      },
+    });
+  },
+
+  async restore(merge: boolean) {
+    const { me, form, goal, busy } = this.data;
+    if (busy || !activeStudent(me)) return;
+    clearTimeout(this.debounce);
     this.setData({ busy: true });
     try {
-      const result = await saveProfile(me.activeMembership.studentId, goal, {
-        ...form,
-        birthYear: form.birthYear ? Number(form.birthYear) : null,
-        heightCm: form.heightCm ? Number(form.heightCm) : null,
-        weightKg: form.weightKg ? Number(form.weightKg) : null,
-        injuryTags: form.injuryTags.split(/[,，、]+/).map(tag => tag.trim()).filter(Boolean),
+      const latest = await getMe();
+      if (!activeStudent(me)) return;
+      const next = profileForm(latest.profile);
+      if (merge) {
+        const original = profileForm(me.profile);
+        for (const key of Object.keys(form) as Array<keyof typeof form>) {
+          if (form[key] !== original[key]) next[key] = form[key];
+        }
+      }
+      this.dirty = merge;
+      this.setData({
+        me: latest,
+        form: next,
+        genderIndex: GENDER_OPTIONS.indexOf(next.gender),
+        levelIndex: TRAINING_LEVELS.indexOf(next.trainingLevel),
+        goal: merge && goal !== me.weeklyGoal ? goal : latest.weeklyGoal,
+        conflict: false, saveError: '', saveStatus: '',
       });
-      this.setData({ form: profileForm(result.profile), goal: result.weeklyGoal });
-      notify('本馆档案已保存');
+      if (merge) await this.flush();
     } catch (error) {
-      notify(errorText(error));
+      this.setData({ saveError: errorText(error) });
     } finally {
       this.setData({ busy: false });
     }
@@ -144,6 +252,7 @@ Page({
     if (this.data.busy) return;
     this.setData({ busy: true });
     try {
+      if (!await this.flush()) return notify('请先处理未保存的档案');
       await logout();
       const app = getApp<StudioApp>();
       app.completion = null;

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import catalog from '../server/catalog.json';
-import type { ApiClient, CustomExercise } from '../shared/types';
+import type { ApiClient, CustomExercise, LoadUnit } from '../shared/types';
 
 const CATEGORY_LABELS: Record<string, string> = {
   lower_strength: '下肢力量',
@@ -26,8 +26,36 @@ export interface LibraryExercise {
   custom?: boolean;
 }
 
+const quickExercises: LibraryExercise[] = [
+  { id: 'quick-squat', name: '徒手深蹲', category: 'lower_strength', muscles: ['股四头', '臀'], equipment: ['自重'] },
+  { id: 'quick-hip', name: '髋部拉伸', category: 'prep_recovery', muscles: ['臀', '内收肌'], equipment: ['自重'] },
+  { id: 'quick-pushup', name: '俯卧撑', category: 'upper_strength', muscles: ['胸', '三头'], equipment: ['自重'] },
+  { id: 'quick-plank', name: '平板支撑', category: 'core', muscles: ['腹'], equipment: ['自重'] },
+  { id: 'quick-row', name: '弹力带划船', category: 'upper_strength', muscles: ['背阔', '二头'], equipment: ['弹力带'] },
+];
+
+const builtins: LibraryExercise[] = [
+  ...quickExercises.filter((quick) => !catalog.some((row) => row.name === quick.name)),
+  ...catalog,
+];
+
+export function defaultLoadUnit(row: LibraryExercise): LoadUnit {
+  const weighted = /杠铃|哑铃|壶铃|地雷杠|EZ杠|龙门架|下拉机|推胸机|肩推机|屈伸机|史密斯|配重|杠片|药球|铅球|雪橇|固定器械|绳索|负重/i;
+  return row.equipment.some((equipment) => weighted.test(equipment)) ? 'kg' : '自重';
+}
+
+function readIds(key: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(ids)) return ids.filter((id) => typeof id === 'string');
+  } catch (error) {
+    console.warn('无法读取动作偏好', error);
+  }
+  return [];
+}
+
 export const lookup = new Map<string, LibraryExercise>(
-  catalog.map((row) => [row.name, row as LibraryExercise]),
+  builtins.map((row) => [row.name, row]),
 );
 
 function Player({ row }: { row: LibraryExercise }) {
@@ -83,7 +111,10 @@ function Player({ row }: { row: LibraryExercise }) {
 interface LibraryProps {
   initial?: string;
   onClose: () => void;
-  onAdd?: (exercise: LibraryExercise) => void;
+  onPick?: (exercises: LibraryExercise[]) => void;
+  replace?: boolean;
+  capacity?: number;
+  scope?: string;
   customExercises?: CustomExercise[];
   api?: ApiClient;
   coach?: boolean;
@@ -93,13 +124,24 @@ interface LibraryProps {
 export function Library({
   initial,
   onClose,
-  onAdd,
+  onPick,
+  replace = false,
+  capacity = 50,
+  scope,
   customExercises = [],
   api,
   coach = false,
   onCustomChanged,
 }: LibraryProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [muscle, setMuscle] = useState('');
+  const [equipment, setEquipment] = useState('');
+  const [tab, setTab] = useState('全部');
+  const [selected, setSelected] = useState<LibraryExercise[]>([]);
+  const favoriteKey = 'bodywork:favorites:' + scope;
+  const recentKey = 'bodywork:recent:' + scope;
+  const [favorites, setFavorites] = useState<string[]>(() => scope ? readIds(favoriteKey) : []);
+  const [recent] = useState<string[]>(() => scope ? readIds(recentKey) : []);
   const [term, setTerm] = useState('');
   const [group, setGroup] = useState('');
   const [videoOnly, setVideoOnly] = useState(false);
@@ -114,7 +156,7 @@ export function Library({
   const [statusMsg, setStatusMsg] = useState('');
 
   const allExercises = useMemo<LibraryExercise[]>(
-    () => [...customExercises, ...(catalog as LibraryExercise[])],
+    () => [...customExercises, ...builtins],
     [customExercises],
   );
 
@@ -130,9 +172,59 @@ export function Library({
     return () => el?.close();
   }, []);
 
+  function remember(key: string, ids: string[]) {
+    if (!scope) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(ids));
+    } catch (error) {
+      console.warn('无法保存动作偏好', error);
+      setStatusMsg('浏览器无法保存收藏或最近使用记录');
+    }
+  }
+
+  function toggleFavorite(id: string) {
+    const next = favorites.includes(id) ? favorites.filter((item) => item !== id) : [id, ...favorites];
+    setFavorites(next);
+    remember(favoriteKey, next);
+  }
+
+  function accept(rows: LibraryExercise[]) {
+    remember(recentKey, Array.from(new Set([...rows.map((row) => row.id), ...recent])).slice(0, 30));
+    onPick(rows);
+    onClose();
+  }
+
+  function pickButton(row: LibraryExercise) {
+    if (!onPick) return null;
+    const position = selected.findIndex((item) => item.id === row.id);
+    if (replace) {
+      return <button onClick={() => accept([row])} aria-label={'替换为' + row.name}>替换</button>;
+    }
+    return (
+      <button
+        aria-label={'选择' + row.name}
+        aria-pressed={position >= 0}
+        disabled={position < 0 && selected.length >= capacity}
+        className={position >= 0 ? '' : 'alt'}
+        onClick={() => setSelected(position < 0
+          ? [...selected, row]
+          : selected.filter((item) => item.id !== row.id))}
+      >
+        {position < 0 ? '选择' : '已选 ' + (position + 1)}
+      </button>
+    );
+  }
+
+  const tags = (key: 'muscles' | 'equipment') =>
+    Array.from(new Set(allExercises.flatMap((row) => row[key]))).sort((a, b) => a.localeCompare(b, 'zh'));
   const tokens = term.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const found = allExercises.filter(
     (row) =>
+      (tab !== '常用收藏' || favorites.includes(row.id)) &&
+      (tab !== '最近使用' || recent.includes(row.id)) &&
+      (tab !== '本馆自定义' || row.custom) &&
+      (!muscle || row.muscles.includes(muscle)) &&
+      (!equipment || row.equipment.includes(equipment)) &&
       (!group || row.category === group) &&
       (!videoOnly || Boolean(row.video)) &&
       tokens.every((token) =>
@@ -142,6 +234,9 @@ export function Library({
           .includes(token),
       ),
   );
+
+  if (tab === '最近使用') found.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
+  const currentPage = Math.max(0, Math.min(page, Math.ceil(found.length / 12) - 1));
 
   async function createCustomExercise(event: React.FormEvent) {
     event.preventDefault();
@@ -171,12 +266,13 @@ export function Library({
   }
 
   async function deleteCustomExercise(exercise: LibraryExercise) {
-    if (!api) return;
+    if (!api || !confirm('确定从本馆动作库删除「' + exercise.name + '」？')) return;
     setBusy(true);
     setStatusMsg('');
     try {
       await api('coach/exercises/delete', { id: exercise.id });
       await onCustomChanged?.();
+      setSelected((items) => items.filter((item) => item.id !== exercise.id));
       setDetail(undefined);
       setStatusMsg('已删除自定义动作：' + exercise.name);
     } catch (error) {
@@ -190,7 +286,7 @@ export function Library({
     <dialog ref={dialog} className="lib" onCancel={onClose} aria-label="动作资料库">
       <div className="libbar">
         <div>
-          <small>{detail?.custom ? '教练自定义动作' : 'ReadyNex · 公开动作目录'}</small>
+          <small>{detail?.custom ? '本馆自定义动作' : replace ? '替换动作' : '训练动作'}</small>
           <h2>{detail ? detail.name : '动作资料库'}</h2>
         </div>
         <button autoFocus onClick={onClose}>
@@ -213,7 +309,7 @@ export function Library({
               .filter(Boolean)
               .join(' ／ ')}
           </p>
-          {onAdd && <button onClick={() => onAdd(detail)}>加入当天计划</button>}
+          {pickButton(detail)}
           {coach && detail.custom && api && (
             <button disabled={busy} className="alt" onClick={() => deleteCustomExercise(detail)}>
               删除自定义动作
@@ -277,6 +373,21 @@ export function Library({
             </details>
           )}
 
+          <div className="library-tabs">
+            {(scope ? ['全部', '常用收藏', '最近使用', '本馆自定义'] : ['全部', '本馆自定义']).map((label) => (
+              <button
+                key={label}
+                className={tab === label ? '' : 'alt'}
+                aria-pressed={tab === label}
+                onClick={() => {
+                  setTab(label);
+                  setPage(0);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="libfilters">
             <label>
               搜索动作
@@ -307,6 +418,32 @@ export function Library({
                 ))}
               </select>
             </label>
+            <label>
+              目标肌群
+              <select
+                value={muscle}
+                onChange={(event) => {
+                  setMuscle(event.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">全部肌群</option>
+                {tags('muscles').map((name) => <option key={name}>{name}</option>)}
+              </select>
+            </label>
+            <label>
+              使用器械
+              <select
+                value={equipment}
+                onChange={(event) => {
+                  setEquipment(event.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">全部器械</option>
+                {tags('equipment').map((name) => <option key={name}>{name}</option>)}
+              </select>
+            </label>
             <label className="check">
               <input
                 type="checkbox"
@@ -320,50 +457,63 @@ export function Library({
             </label>
           </div>
 
-          <p>
-            {found.length} 个动作
-            {customExercises.length ? `（含 ${customExercises.length} 个自定义动作）` : ''}
-          </p>
-
-          <div className="filmgrid">
-            {found.slice(page * 12, page * 12 + 12).map((row) => (
-              <button key={row.id} className="film" onClick={() => setDetail(row)}>
-                <div className="cover">
-                  {row.poster && (
-                    <img
-                      loading="lazy"
-                      alt=""
-                      src={row.poster}
-                      onError={(event) => {
-                        event.currentTarget.hidden = true;
-                      }}
-                    />
-                  )}
-                  <span>{row.custom ? '★ 自定义' : row.video ? '▶ 演示' : '动作资料'}</span>
-                </div>
-                <div className="caption">
-                  <small>{CATEGORY_LABELS[row.category] || row.category}</small>
+          <small>符合条件的动作 {found.length} 个</small>
+          <div className="move-results">
+            {found.slice(currentPage * 12, currentPage * 12 + 12).map((row) => (
+              <div key={row.id} className="move-result">
+                {scope && (
+                  <button
+                    className="favorite"
+                    aria-label={'收藏' + row.name}
+                    aria-pressed={favorites.includes(row.id)}
+                    onClick={() => toggleFavorite(row.id)}
+                  >
+                    {favorites.includes(row.id) ? '★' : '☆'}
+                  </button>
+                )}
+                <button className="move-preview" onClick={() => setDetail(row)} aria-label={'预览' + row.name}>
                   <b>{row.name}</b>
-                  <small>{row.muscles.join(' · ') || row.equipment.join(' · ') || '—'}</small>
-                </div>
-              </button>
+                  <small>
+                    {[row.custom && '本馆', row.muscles.join('、'), row.equipment.join('、'), row.video && '▶ 演示']
+                      .filter(Boolean).join(' · ')}
+                  </small>
+                </button>
+                {pickButton(row)}
+              </div>
             ))}
           </div>
-
           {found.length === 0 ? (
-            <p>没有匹配动作，请更换关键词。</p>
-          ) : (
+            <p>暂无匹配动作，可切换分类或调整筛选条件。</p>
+          ) : found.length > 12 && (
             <nav>
-              <button disabled={!page} onClick={() => setPage(page - 1)}>
-                上一页
-              </button>{' '}
-              {page + 1} / {Math.ceil(found.length / 12)}{' '}
-              <button disabled={(page + 1) * 12 >= found.length} onClick={() => setPage(page + 1)}>
+              <button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</button>
+              {currentPage + 1} / {Math.ceil(found.length / 12)}
+              <button disabled={(currentPage + 1) * 12 >= found.length} onClick={() => setPage(currentPage + 1)}>
                 下一页
               </button>
             </nav>
           )}
         </>
+      )}
+      {onPick && !replace && (
+        <div className="pick-footer">
+          <div>
+            {selected.length === 0 && <small>按选择顺序加入，还可选 {capacity} 个动作</small>}
+            {selected.map((row, index) => (
+              <button
+                key={row.id}
+                className="alt"
+                aria-label={'取消选择' + row.name}
+                onClick={() => setSelected(selected.filter((item) => item.id !== row.id))}
+              >
+                {index + 1} · {row.name} ×
+              </button>
+            ))}
+          </div>
+          <button disabled={!selected.length || busy} onClick={() => accept(selected)}>
+            加入计划（{selected.length}）
+          </button>
+        </div>
       )}
     </dialog>
   );

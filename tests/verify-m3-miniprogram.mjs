@@ -68,6 +68,9 @@ function compareCalculations() {
   ];
   function run(calc) {
     const logs = calc.createInitialSetLogs(items, null, [[true, false], [true], [true], [true]]);
+    assert.equal(logs[0][0].done, true);
+    assert.equal(logs[0][0].reps, null);
+    assert.equal(calc.computeSessionMetrics(items, logs).totalVolumeKg, 0);
     return {
       epley: [0, 1, 5, 12, 13].map(n => calc.calculateEpley1RM(72.5, n)),
       logs,

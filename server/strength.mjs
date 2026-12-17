@@ -44,17 +44,33 @@ function cleanTagList(value, label) {
   return tags;
 }
 
-export function normalizeExerciseItem(raw, allowedNames) {
+function normalizeTarget(raw, unit) {
+  check(raw && Number.isInteger(raw.qty) && raw.qty >= 1 && raw.qty <= 3600, '每组次数或秒数须为 1–3600');
+  const load = parseOptionalNumber(raw.load);
+  const targetRpe = parseOptionalNumber(raw.targetRpe);
+  if (load !== null && unit !== '自重') {
+    if (unit === '%1RM') check(load >= 1 && load <= 200, '%1RM 负荷须在 1–200 之间');
+    else check(load >= 0 && load <= 2000, '负重须在 0–2000 之间');
+  }
+  check(
+    targetRpe === null || (targetRpe >= 1 && targetRpe <= 10 && Number.isInteger(targetRpe * 2)),
+    '目标 RPE 须为 1–10 且支持 0.5 步长',
+  );
+  return {
+    qty: raw.qty,
+    load: load === null || unit === '自重' ? null : roundTo(load, 2),
+    targetRpe,
+  };
+}
+
+function normalizeExerciseItem(raw, allowedNames) {
   check(raw && typeof raw === 'object', '请检查动作、组数和训练量');
   check(
     allowedNames.has(raw.name) &&
       Number.isInteger(raw.sets) &&
       raw.sets >= 1 &&
       raw.sets <= 30 &&
-      ['次', '秒'].includes(raw.unit) &&
-      Number.isInteger(raw.qty) &&
-      raw.qty >= 1 &&
-      raw.qty <= 3600,
+      ['次', '秒'].includes(raw.unit),
     '请检查动作、组数和训练量',
   );
 
@@ -67,27 +83,7 @@ export function normalizeExerciseItem(raw, allowedNames) {
   }
   check(LOAD_UNITS.includes(loadUnit), '负重单位无效');
 
-  let load = rawLoad;
-  if (loadUnit === '自重') {
-    load = null;
-  } else if (load !== null) {
-    if (loadUnit === '%1RM') {
-      check(load >= 1 && load <= 200, '%1RM 负荷须在 1–200 之间');
-    } else {
-      check(load >= 0 && load <= 2000, '负重须在 0–2000 之间');
-    }
-    load = roundTo(load, 2);
-  }
-
-  const targetRpe = parseOptionalNumber(raw.targetRpe);
-  check(
-    targetRpe === null ||
-      (!Number.isNaN(targetRpe) &&
-        targetRpe >= 1 &&
-        targetRpe <= 10 &&
-        Math.round(targetRpe * 2) === targetRpe * 2),
-    '目标 RPE 须为 1–10 且支持 0.5 步长',
-  );
+  const { load, targetRpe } = normalizeTarget(raw, loadUnit);
 
   const restSec = parseOptionalNumber(raw.restSec);
   check(
@@ -118,7 +114,49 @@ export function normalizeExerciseItem(raw, allowedNames) {
   if (tempo) item.tempo = tempo;
   if (cue) item.cue = cue;
 
+  if (raw.method != null && raw.method !== 'normal') {
+    check(['superset', 'compound', 'progression', 'drop'].includes(raw.method), '训练组类型无效');
+    item.method = raw.method;
+    if (raw.method === 'superset' || raw.method === 'compound') {
+      check(typeof raw.groupId === 'string' && raw.groupId.trim() && raw.groupId.length <= 100, '训练组合无效');
+      item.groupId = raw.groupId;
+    }
+  }
+  if (raw.setTargets != null) {
+    check(Array.isArray(raw.setTargets) && raw.setTargets.length === item.sets, '逐组目标数量须与组数一致');
+    item.setTargets = raw.setTargets.map((target) => {
+      const normalized = normalizeTarget(target, loadUnit);
+      if (target.load === undefined) normalized.load = load;
+      if (target.targetRpe === undefined) normalized.targetRpe = targetRpe;
+      check(target.warmup === undefined || typeof target.warmup === 'boolean', '热身组标记无效');
+      if (target.warmup) normalized.warmup = true;
+      return normalized;
+    });
+  }
   return item;
+}
+
+export function normalizePlanItems(rawItems, allowedNames, previous = []) {
+  const ids = new Set(previous.map((item) => item.id).filter(Boolean));
+  const items = rawItems.map((raw) => {
+    const item = normalizeExerciseItem(raw, allowedNames);
+    if (raw.id && ids.delete(raw.id)) item.id = raw.id;
+    return item;
+  });
+  const groups = new Set();
+  for (let index = 0; index < items.length; index++) {
+    const { groupId, method } = items[index];
+    if (!groupId) continue;
+    check(!groups.has(groupId), '同一组合的动作须相邻');
+    groups.add(groupId);
+    const start = index;
+    while (items[index + 1]?.groupId === groupId) {
+      index++;
+      check(items[index].method === method, '同一组合的训练方式须一致');
+    }
+    check(index > start, '超级组或复合组至少需要两个动作');
+  }
+  return items;
 }
 
 export function normalizeSetLogs(rawSetLogs, planItems) {

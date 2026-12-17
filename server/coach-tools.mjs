@@ -11,7 +11,7 @@ import {
   revokeUserSessions,
 } from './auth.mjs';
 import { normalizeStudentProfile, decodeJson as decode } from './profile-pain.mjs';
-import { requireStudent, visibleStudents } from './scope.mjs';
+import { profileRevision, requireStudent, visibleStudents } from './scope.mjs';
 import { checkDay, computeStudentAnalytics, computeCoachOverview } from './analytics.mjs';
 
 function cleanName(value) {
@@ -48,6 +48,14 @@ export async function saveProfile(db, student, body) {
     );
     profile = body.profile === null ? null : normalizeStudentProfile({ ...current, ...body.profile });
   }
+  const profileRev = profileRevision({ id: student.id, weekly_goal: goal, profile });
+  if (body.profileRev !== undefined) {
+    requireValue(
+      body.profileRev === profileRevision(student) || profileRev === profileRevision(student),
+      '档案已在另一端修改，请刷新后继续',
+      409,
+    );
+  }
   await db.run(
     'UPDATE students SET profile=?,weekly_goal=? WHERE gym_id=? AND id=?',
     profile ? JSON.stringify(profile) : null,
@@ -55,7 +63,7 @@ export async function saveProfile(db, student, body) {
     student.gym_id,
     student.id,
   );
-  return { id: student.id, profile, weeklyGoal: goal };
+  return { id: student.id, profile, weeklyGoal: goal, profileRev };
 }
 
 export async function coachTools(db, route, body, url, post, session) {
@@ -106,6 +114,11 @@ export async function coachTools(db, route, body, url, post, session) {
     const student = await requireStudent(db, session, body.student);
     const name = body.name === undefined ? student.name : cleanName(body.name);
     const goal = weeklyGoal(body.weeklyGoal === undefined ? student.weekly_goal : body.weeklyGoal);
+    requireValue(
+      body.profileRev === undefined || body.profileRev === profileRevision(student) || goal === student.weekly_goal,
+      '档案已在另一端修改，请刷新后继续',
+      409,
+    );
     await run(
       'UPDATE students SET name=?,weekly_goal=? WHERE gym_id=? AND id=?',
       name,
@@ -119,7 +132,7 @@ export async function coachTools(db, route, body, url, post, session) {
     const person = await requireStudent(db, session, input.student);
     return post
       ? saveProfile(db, person, body)
-      : { id: person.id, profile: decode(person.profile), weeklyGoal: person.weekly_goal };
+      : { id: person.id, profile: decode(person.profile), weeklyGoal: person.weekly_goal, profileRev: profileRevision(person) };
   }
   if (route.startsWith('/api/coach/assessments/')) return assessments(db, route, body, url, post, session);
   if (route.startsWith('/api/coach/cycle/')) {
@@ -181,6 +194,7 @@ export async function coachTools(db, route, body, url, post, session) {
         day: p.day,
         total: items.reduce((n, x) => n + x.sets, 0),
         done: p.sets ? decode(p.sets).flat().filter(Boolean).length : 0,
+        completed: p.sets != null,
         rpe: p.rpe,
         volumeKg,
       };
@@ -386,18 +400,19 @@ export async function coachTools(db, route, body, url, post, session) {
         .join('、'),
       planned: decode(r.items).reduce((s, x) => s + x.sets, 0),
       done: r.sets ? decode(r.sets).flat().filter(Boolean).length : 0,
+      completed: r.sets != null,
       rpe: r.rpe,
       note: r.note,
     }));
-    const submitted = rows.filter((r) => r.rpe != null);
+    const ratings = rows.filter((r) => r.rpe != null);
     return {
       first,
       last,
       rows,
       planned: rows.length,
-      submitted: submitted.length,
-      mean: submitted.length
-        ? Math.round((submitted.reduce((s, r) => s + r.rpe, 0) * 10) / submitted.length) / 10
+      submitted: rows.filter((r) => r.completed).length,
+      mean: ratings.length
+        ? Math.round((ratings.reduce((s, r) => s + r.rpe, 0) * 10) / ratings.length) / 10
         : null,
     };
   }

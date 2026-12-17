@@ -1,19 +1,20 @@
-import type { ApiClient, Student } from '../shared/types';
-import React, { useEffect, useRef, useState } from 'react';
+import type { ApiClient, AssessmentRow } from '../shared/types';
+import React, { useEffect, useState } from 'react';
+import { useAction } from './components/controls';
 
-const sample =
-  '\ufeff学员姓名,测评日期,测评项目,成绩,单位\r\n示例学员,2026-11-01,立定跳远,210,厘米\r\n示例学员,2026-11-15,立定跳远,218,厘米\r\n';
-type Result = { day: string; metric: string; score: number; unit: string };
+const scoreLimit = 1e12;
+
 function History({
   rows,
   onUpdate,
   onDelete,
 }: {
-  rows: Result[];
-  onUpdate: (r: Result, score: number) => Promise<void>;
-  onDelete: (r: Result) => Promise<void>;
+  rows: AssessmentRow[];
+  onUpdate: (row: AssessmentRow, score: number) => Promise<void>;
+  onDelete: (row: AssessmentRow) => Promise<void>;
 }) {
-  const groups = new Map<string, Result[]>();
+  const groups = new Map<string, AssessmentRow[]>();
+  const { busy, notice, run } = useAction();
   const [editing, setEditing] = useState<string>('');
   const [draftScore, setDraftScore] = useState<string>('');
   for (const r of rows) {
@@ -23,7 +24,8 @@ function History({
   }
   if (!rows.length) return <p>这名学员还没有测评成绩。</p>;
   return (
-    <div className="assessment-history">
+    <div className="assessment-history scrolltable">
+      {notice}
       {Array.from(groups, ([key, series]) => (
         <div key={key}>
           <h4>
@@ -53,6 +55,8 @@ function History({
                           <input
                             aria-label={'修改成绩 ' + r.day}
                             type="number"
+                            min={-scoreLimit}
+                            max={scoreLimit}
                             step="any"
                             value={draftScore}
                             onChange={(e) => setDraftScore(e.target.value)}
@@ -69,14 +73,22 @@ function History({
                           <>
                             <button
                               type="button"
-                              onClick={async () => {
-                                await onUpdate(r, Number(draftScore));
-                                setEditing('');
-                              }}
+                              disabled={busy || !draftScore || Math.abs(Number(draftScore)) > scoreLimit}
+                              onClick={() =>
+                                run(async () => {
+                                  await onUpdate(r, Number(draftScore));
+                                  setEditing('');
+                                })
+                              }
                             >
                               保存成绩
                             </button>
-                            <button type="button" className="alt" onClick={() => setEditing('')}>
+                            <button
+                              type="button"
+                              className="alt"
+                              disabled={busy}
+                              onClick={() => setEditing('')}
+                            >
                               取消
                             </button>
                           </>
@@ -85,6 +97,7 @@ function History({
                             <button
                               type="button"
                               className="alt"
+                              disabled={busy}
                               onClick={() => {
                                 setEditing(rowKey);
                                 setDraftScore(String(r.score));
@@ -92,7 +105,17 @@ function History({
                             >
                               修正
                             </button>
-                            <button type="button" className="alt" onClick={() => onDelete(r)}>
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={busy}
+                              onClick={() => {
+                                const value = [r.score, r.unit].filter(String).join(' ');
+                                if (window.confirm(`删除 ${r.day} 的${r.metric}成绩（${value}）？`)) {
+                                  run(() => onDelete(r));
+                                }
+                              }}
+                            >
                               删除
                             </button>
                           </>
@@ -109,289 +132,166 @@ function History({
     </div>
   );
 }
-interface CsvPreview {
-  rows: Array<{
-    row: number;
-    name: string;
-    student: number;
-    day: string;
-    date: string;
-    metric: string;
-    value: string;
-    unit: string;
-    status: string;
-  }>;
-  ready: number;
-  blocked: boolean;
-}
-function ImportCsv({
-  api,
-  students,
-  onClose,
-  onSaved,
-}: {
-  api: ApiClient;
-  students: Student[];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null),
-    upload = useRef(0);
-  const [csv, setCsv] = useState(''),
-    [matches, match] = useState<Record<number, number>>({}),
-    [preview, show] = useState<CsvPreview | null>(null);
-  const [message, msg] = useState(''),
-    [pending, wait] = useState(false),
-    [busy, save] = useState(false),
-    [finished, finish] = useState(false);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  useEffect(() => {
-    let current = true;
-    if (csv) {
-      wait(true);
-      api<CsvPreview>('coach/assessments/preview', { csv, matches })
-        .then((r) => {
-          if (current) show(r);
-        })
-        .catch((e) => {
-          if (current) {
-            show(null);
-            msg(e.message);
-          }
-        })
-        .finally(() => {
-          if (current) wait(false);
-        });
-    }
-    return () => {
-      current = false;
-    };
-  }, [csv, matches]);
-  async function read(file: File | undefined) {
-    const seq = ++upload.current;
-    setCsv('');
-    show(null);
-    match({});
-    msg('');
-    finish(false);
-    if (!file) return;
-    try {
-      if (file.size > 131072) throw Error('请选择不超过 128 KB 的 CSV');
-      const bytes = await file.arrayBuffer();
-      let text;
-      try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      } catch {
-        text = new TextDecoder('gb18030', { fatal: true }).decode(bytes);
-      }
-      if (!text.trim()) throw Error('文件为空');
-      if (seq === upload.current) {
-        wait(true);
-        setCsv(text);
-      }
-    } catch (e) {
-      if (seq === upload.current) {
-        msg(e.message);
-        wait(false);
-      }
-    }
-  }
-  async function confirm() {
-    save(true);
-    msg('');
-    try {
-      const r = await api<{ inserted: number; skipped: number }>('coach/assessments/confirm', {
-        csv,
-        matches,
-      });
-      finish(true);
-      msg('已导入 ' + r.inserted + ' 条，跳过 ' + r.skipped + ' 条');
-      onSaved();
-    } catch (e) {
-      msg(e.message);
-      match({ ...matches });
-    } finally {
-      save(false);
-    }
-  }
-  return (
-    <dialog className="desk import-assessment" ref={ref} aria-label="测评导入" onCancel={onClose}>
-      <div className="deskhead">
-        <h2>测评导入</h2>
-        <button className="alt" onClick={onClose}>
-          关闭
-        </button>
-      </div>
-      <p>每行一条成绩，填写学员姓名、日期、项目和数值。单位可选。</p>
-      <a href={'data:text/csv;charset=utf-8,' + encodeURIComponent(sample)} download="测评导入模板.csv">
-        下载 CSV 模板
-      </a>
-      <label>
-        上传 CSV
-        <input
-          type="file"
-          accept=".csv,text/csv"
-          disabled={busy}
-          onChange={(e) => read(e.target.files?.[0])}
-        />
-      </label>
-      {preview && !finished && (
-        <>
-          <h3>预览与匹配</h3>
-          <div className="scrolltable">
-            <table>
-              <thead>
-                <tr>
-                  {['序号', '原姓名', '归属学员', '日期', '项目', '成绩', '状态'].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {preview.rows.map((r) => (
-                  <tr key={r.row}>
-                    <td>{r.row}</td>
-                    <td>{r.name}</td>
-                    <td>
-                      <select
-                        aria-label={'第' + r.row + '行归属学员'}
-                        disabled={busy}
-                        value={matches[r.row] ?? r.student}
-                        onChange={(e) => {
-                          wait(true);
-                          msg('');
-                          match({ ...matches, [r.row]: Number(e.target.value) });
-                        }}
-                      >
-                        <option value="0">请选择学员</option>
-                        <option value="-1">忽略此行</option>
-                        {students.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} · #{s.id}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>{r.day || r.date}</td>
-                    <td>{r.metric}</td>
-                    <td>
-                      {r.value} {r.unit}
-                    </td>
-                    <td>{r.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p>
-            共 {preview.rows.length} 条，待导入 {preview.ready} 条。
-          </p>
-          <button onClick={confirm} disabled={pending || busy || preview.blocked || !preview.ready}>
-            确认导入
-          </button>
-        </>
-      )}
-      {pending && csv && <small>正在预览…</small>}
-      {message && <output role="status">{message}</output>}
-    </dialog>
-  );
-}
-export function AssessmentPanel({
-  api,
-  sid,
-  students,
-  version,
-  onChanged,
-}: {
+
+interface AssessmentPanelProps {
   api: ApiClient;
   sid: number;
-  students: Student[];
+  studentName: string;
+  day: string;
   version: number;
   onChanged: () => void;
-}) {
-  const [open, toggle] = useState(false),
-    [history, expand] = useState(false);
-  const [record, setRecord] = useState<{ sid: number; rows: Result[] } | null>(null),
-    [err, setErr] = useState('');
+}
+
+export function AssessmentPanel({ api, sid, studentName, day, version, onChanged }: AssessmentPanelProps) {
+  const [entryOpen, setEntryOpen] = useState<boolean>(false);
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+  const [rows, setRows] = useState<AssessmentRow[] | null>(null);
+  const [historyError, setHistoryError] = useState<string>('');
+  const [message, setMessage] = useState<string>('');
+  const [busy, setBusy] = useState<boolean>(false);
+  const loadHistory = entryOpen || historyOpen;
+
   useEffect(() => {
+    if (!loadHistory || !sid) {
+      return;
+    }
     let live = true;
-    setRecord(null);
-    setErr('');
-    if (history && sid)
-      api<{ rows: Result[] }>('coach/assessments/history?student=' + sid)
-        .then((d) => {
-          if (live) setRecord({ sid, rows: d.rows });
-        })
-        .catch((e) => {
-          if (live) setErr(e.message);
-        });
+    setRows(null);
+    setHistoryError('');
+    api<{ rows: AssessmentRow[] }>('coach/assessments/history?student=' + sid)
+      .then((result) => {
+        if (live) {
+          setRows(result.rows);
+        }
+      })
+      .catch((error: Error) => {
+        if (live) {
+          setHistoryError(error.message);
+        }
+      });
     return () => {
       live = false;
     };
-  }, [history, sid, version]);
+  }, [api, loadHistory, historyOpen, sid, version]);
+
+  async function saveAssessment(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage('');
+    try {
+      const { created } = await api<{ created: boolean }>('coach/assessments/create', {
+        student: sid,
+        day: data.get('day'),
+        metric: data.get('metric'),
+        unit: data.get('unit'),
+        score: Number(data.get('score')),
+      });
+      setEntryOpen(false);
+      setHistoryOpen(true);
+      setMessage(created ? '测评已保存' : '相同成绩已记录，无需重复录入');
+      onChanged();
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeAssessment(row: AssessmentRow, score?: number): Promise<void> {
+    const action = score === undefined ? 'delete' : 'update';
+    setMessage('');
+    await api('coach/assessments/' + action, {
+      student: sid,
+      day: row.day,
+      metric: row.metric,
+      unit: row.unit,
+      expectedScore: row.score,
+      score,
+    });
+    onChanged();
+  }
+
   return (
     <div className="assessment-pane">
       <h3>体能测评</h3>
-      <button className="alt" onClick={() => toggle(true)}>
-        导入测评 CSV
+      <button
+        type="button"
+        className="alt"
+        disabled={!sid || busy}
+        aria-expanded={entryOpen}
+        onClick={() => {
+          setMessage('');
+          setEntryOpen(!entryOpen);
+        }}
+      >
+        录入测评
       </button>
-      {!!sid && (
-        <button className="alt" aria-expanded={history} onClick={() => expand(!history)}>
-          历次测评
-        </button>
+      <button
+        type="button"
+        className="alt"
+        disabled={!sid}
+        aria-expanded={historyOpen}
+        onClick={() => setHistoryOpen(!historyOpen)}
+      >
+        历次测评
+      </button>
+      {entryOpen && (
+        <form className="tools" aria-label="录入测评" onSubmit={saveAssessment}>
+          <strong>{studentName}</strong>
+          <div className="editor-row">
+            <label>
+              测评日期
+              <input name="day" type="date" defaultValue={day} required disabled={busy} />
+            </label>
+            <label>
+              测评项目
+              <input
+                name="metric"
+                list="assessment-metrics"
+                placeholder="如立定跳远"
+                maxLength={80}
+                required
+                autoFocus
+                disabled={busy}
+              />
+              <datalist id="assessment-metrics">
+                {Array.from(new Set(rows?.map((row) => row.metric)), (metric) => (
+                  <option key={metric} value={metric} />
+                ))}
+              </datalist>
+            </label>
+            <label>
+              成绩
+              <input
+                name="score"
+                type="number"
+                step="any"
+                min={-scoreLimit}
+                max={scoreLimit}
+                required
+                disabled={busy}
+              />
+            </label>
+            <label>
+              单位（选填）
+              <input name="unit" size={7} maxLength={24} placeholder="如 cm" disabled={busy} />
+            </label>
+          </div>
+          <button type="submit" disabled={busy}>
+            保存测评
+          </button>
+        </form>
       )}
-      {history &&
-        !!sid &&
-        (err ? (
-          <aside>{err}</aside>
-        ) : record?.sid === sid ? (
-          <History
-            rows={record.rows}
-            onUpdate={async (r, score) => {
-              try {
-                setErr('');
-                await api('coach/assessments/update', {
-                  student: sid,
-                  day: r.day,
-                  metric: r.metric,
-                  unit: r.unit,
-                  score,
-                });
-                onChanged();
-              } catch (e) {
-                setErr((e as Error).message);
-              }
-            }}
-            onDelete={async (r) => {
-              try {
-                setErr('');
-                await api('coach/assessments/delete', {
-                  student: sid,
-                  day: r.day,
-                  metric: r.metric,
-                  unit: r.unit,
-                });
-                onChanged();
-              } catch (e) {
-                setErr((e as Error).message);
-              }
-            }}
-          />
+      {message && <output role="status">{message}</output>}
+      {historyOpen && (
+        historyError ? (
+          <aside>{historyError}</aside>
+        ) : rows ? (
+          <History rows={rows} onUpdate={changeAssessment} onDelete={(row) => changeAssessment(row)} />
         ) : (
           <p>正在读取…</p>
-        ))}
-      {open && (
-        <ImportCsv
-          api={api}
-          students={students}
-          onClose={() => toggle(false)}
-          onSaved={() => {
-            onChanged();
-            expand(true);
-          }}
-        />
+        )
       )}
     </div>
   );

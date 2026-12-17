@@ -17,6 +17,15 @@ export interface CustomExercise {
   custom: true;
 }
 
+export type TrainingMethod = 'normal' | 'superset' | 'compound' | 'progression' | 'drop';
+
+export interface SetTarget {
+  qty: number;
+  load?: number | null;
+  targetRpe?: number | null;
+  warmup?: boolean;
+}
+
 export interface ExerciseItem {
   id?: string;
   name: string;
@@ -29,6 +38,9 @@ export interface ExerciseItem {
   restSec?: number | null;
   tempo?: string;
   cue?: string;
+  method?: TrainingMethod;
+  groupId?: string;
+  setTargets?: SetTarget[];
 }
 
 export interface SetLogEntry {
@@ -110,6 +122,7 @@ export interface Student {
   bound: boolean;
   archived: boolean;
   profile?: StudentProfile | null;
+  profileRev?: string;
   activeBindCode?: ActiveBindCode | null;
 }
 
@@ -168,10 +181,18 @@ export interface PublishedPlan {
   items: ExerciseItem[];
 }
 
+export interface WorkoutProgress {
+  plan: number;
+  rev: number;
+  setLogs: SetLogEntry[][];
+  source: 'coach' | 'student';
+}
+
 export interface SessionFeedback {
   id: string;
   plan: number;
-  rpe: number;
+  rpe: number | null;
+  source?: 'coach' | 'student';
   note: string;
   sets: boolean[][];
   submittedAt?: string | null;
@@ -181,12 +202,14 @@ export interface SessionFeedback {
 }
 
 export interface DayState {
+  workout?: WorkoutProgress | null;
   draft: DraftSnapshot | null;
   plan: PublishedPlan | null;
   feedback: SessionFeedback | null;
 }
 
 export interface CalendarDay {
+  completed?: boolean;
   day: string;
   names: string[];
   published: boolean;
@@ -198,7 +221,7 @@ export interface CalendarDay {
 export interface CalendarHistoryItem {
   day: string;
   names: string[];
-  rpe: number;
+  rpe: number | null;
 }
 
 export interface CalendarResponse {

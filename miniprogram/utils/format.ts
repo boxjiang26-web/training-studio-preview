@@ -29,7 +29,7 @@ export function buildWeekDays(day: string, calendar: CalendarDay[] = []) {
       label,
       number: Number(date.slice(-2)),
       published: Boolean(entry?.published),
-      completed: entry?.rpe != null,
+      completed: entry?.completed ?? (entry?.rpe != null),
     };
   });
 }

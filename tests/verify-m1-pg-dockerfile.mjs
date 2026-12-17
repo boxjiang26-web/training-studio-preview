@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { schema } from '../server/schema.mjs';
-import { convertPlaceholders } from '../server/db-postgres.mjs';
+import { convertPlaceholders, postgresInitialization } from '../server/db-postgres.mjs';
 
 export default async function verify(api, base) {
   assert.equal(
@@ -14,9 +14,18 @@ export default async function verify(api, base) {
     pg.replaceAll('SERIAL', 'INTEGER').replaceAll('JSONB', 'TEXT').replaceAll('BIGINT', 'INTEGER'),
     sqlite,
   );
-  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 18);
+  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 19);
+  assert.match(pg, /workout_progress\([\s\S]+?set_logs JSONB NOT NULL/);
+  assert.match(pg, /rpe INTEGER,\s+source TEXT NOT NULL DEFAULT 'student'/);
   assert.doesNotMatch(pg, /PRAGMA|AUTOINCREMENT|INSERT OR/i);
   assert.match(pg, /students_active_user/);
+  const upgrade = postgresInitialization();
+  assert.match(upgrade, /BEGIN ISOLATION LEVEL REPEATABLE READ/);
+  assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v20 FROM PUBLIC/);
+  assert.match(upgrade, /CREATE TABLE bodywork_backup_v20[\s\S]+ALTER TABLE feedback[\s\S]+COMMIT/);
+  for (const [, table] of pg.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)) {
+    if (table !== 'workout_progress') assert.ok(upgrade.includes("'" + table + "'"), table);
+  }
   const docker = fs.readFileSync('Dockerfile', 'utf8').replaceAll('\r\n', '\n');
   const [build, runtime] = docker.split('\nFROM node:24-bookworm-slim\n');
   for (const dir of ['shared', 'server', 'web-coach']) assert.ok(build.includes('COPY ' + dir + '/'));
@@ -27,6 +36,7 @@ export default async function verify(api, base) {
     'shared/',
     'web-coach/index.html',
     'web-coach/style.css',
+    'web-coach/workout.css',
     'web-coach/theme.css',
     'web-coach/dist/app.js',
   ]) {
@@ -40,7 +50,8 @@ export default async function verify(api, base) {
       assert.match(dependency, /^(?:\.\/[^/]+\.mjs|\.\.\/shared\/[^/]+\.ts)$/);
     }
   }
-  for (const path of ['/', '/theme.css', '/style.css', '/app.js']) {
+  assert.equal((await fetch(base + '/healthz')).headers.get('x-bodywork-api'), '2.1');
+  for (const path of ['/', '/theme.css', '/style.css', '/workout.css', '/app.js']) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200);
     assert.ok((await response.text()).length > 100);

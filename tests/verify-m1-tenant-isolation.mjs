@@ -18,7 +18,12 @@ export default async function verify(api) {
   await mp('mp/day?student=' + other + '&day=' + day, undefined, 403);
   await a('coach/student/update', { student: other, name: '越权' }, 403);
   const { id: team } = await first('coach/teams', { name: '小组', members: [student] });
-  const csv = '姓名,日期,项目,成绩\n独立档案,2026-12-14,跳高,123';
+  const assessment = { student, day, metric: '跳高', unit: 'cm', score: 123 };
+  const history = 'coach/assessments/history?student=' + student;
+  await api('coach/assessments/create', assessment, 401);
+  await mp('coach/assessments/create', assessment, 403);
+  await first('coach/assessments/create', assessment);
+  assert.equal((await a(history)).rows[0].score, assessment.score);
   for (const c of [b, second]) {
     const query = '?student=' + student + '&day=' + day;
     for (const route of [
@@ -37,14 +42,19 @@ export default async function verify(api) {
     await c('coach/profile', { student, profile: null }, 403);
     await c('coach/teams', { name: '越权', members: [student] }, 403);
     await c('coach/teams/delete', { team }, 404);
-    assert.equal((await c('coach/assessments/preview', { csv })).blocked, true);
-    await c('coach/assessments/confirm', { csv, matches: { 1: student } }, 409);
-    await c('coach/assessments/update', { student, metric: '跳高', day, score: 456 }, 403);
+    await c('coach/assessments/create', assessment, 403);
+    await c('coach/assessments/update', { ...assessment, expectedScore: 123, score: 456 }, 403);
+    await c('coach/assessments/delete', { ...assessment, expectedScore: 123 }, 403);
     assert.equal((await c('coach/overview?day=' + day)).highRpeAlerts.length, 0);
   }
   await a('gym/students/reassign', { studentId: other, coachUserId: first.id }, 404);
   await a('gym/students/reassign', { studentId: student, coachUserId: b.id }, 403);
   await a('gym/students/reassign', { studentId: student, coachUserId: second.id });
+  await first(history, undefined, 403);
+  await first('coach/assessments/create', assessment, 403);
+  assert.equal((await second(history)).rows[0].score, assessment.score);
+  await second('coach/assessments/update', { ...assessment, expectedScore: 123, score: 125 });
+  assert.equal((await a(history)).rows[0].score, 125);
   assert.deepEqual((await first('coach/teams')).teams[0].members, []);
   assert.equal((await first('coach/report?team=' + team + '&day=' + day)).rows.length, 0);
   const route = 'day?student=' + student + '&day=' + day;

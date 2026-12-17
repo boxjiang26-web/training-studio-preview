@@ -16,6 +16,7 @@ interface TeamReport {
     planned: number;
     done: number;
     rpe: number | null;
+    completed: boolean;
     note: string | null;
   }>;
 }
@@ -514,7 +515,7 @@ export function CoachDesk({ api, students, student, day, onClose, onPublished }:
                             <td>
                               {r.done}/{r.planned}
                             </td>
-                            <td>{r.rpe ?? '待反馈'}</td>
+                            <td>{r.rpe ?? (r.completed ? '未填' : '待反馈')}</td>
                             <td>{r.note}</td>
                           </tr>
                         ))}

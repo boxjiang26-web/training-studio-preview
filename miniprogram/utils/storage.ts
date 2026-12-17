@@ -35,12 +35,25 @@ function draftKey(owner: Owner, day: string): string {
   return ['studio.workout', getApiBaseUrl(), account, owner.gymId, owner.studentId, day].join(':');
 }
 
-export function saveDraft(owner: Owner, day: string, draft: WorkoutDraft): void {
-  wx.setStorageSync(draftKey(owner, day), draft);
+export interface DraftState {
+  draft: WorkoutDraft;
+  rev: number;
+  dirty: boolean;
+}
+
+export function saveDraft(owner: Owner, day: string, draft: WorkoutDraft, rev = 0, dirty = true): void {
+  wx.setStorageSync(draftKey(owner, day), { draft, rev, dirty });
+}
+
+export function loadDraftState(owner: Owner, day: string): DraftState | null {
+  const stored = wx.getStorageSync<DraftState | WorkoutDraft>(draftKey(owner, day));
+  if (!stored) return null;
+  // Existing device-only drafts predate shared progress.
+  return 'draft' in stored ? stored : { draft: stored, rev: 0, dirty: true };
 }
 
 export function loadDraft(owner: Owner, day: string): WorkoutDraft | null {
-  return wx.getStorageSync<WorkoutDraft>(draftKey(owner, day)) || null;
+  return loadDraftState(owner, day)?.draft ?? null;
 }
 
 export function clearDraft(owner: Owner, day: string): void {

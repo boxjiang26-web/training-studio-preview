@@ -209,7 +209,7 @@ summary {
 .tile {
   margin: 0;
   padding: 10px 7px;
-  min-height: 142px;
+  min-height: 108px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -227,6 +227,18 @@ summary {
 .tile[aria-pressed='true'] {
   outline: 2px solid var(--action);
   outline-offset: -2px;
+}
+
+.tile[data-completed='true'] {
+  background: var(--success-bg);
+}
+
+.tile[data-completed='true'] small {
+  color: var(--success);
+}
+
+.tile[aria-current='date'] b {
+  color: var(--action);
 }
 
 .tile b {
@@ -292,7 +304,7 @@ summary {
 }
 
 .libbar small,
-.caption small {
+.move-preview small {
   color: var(--text-secondary);
 }
 
@@ -307,57 +319,75 @@ summary {
   width: min(300px, 75vw);
 }
 
-.filmgrid {
+.library-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+
+.move-results {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+  column-gap: 20px;
+  margin-top: 8px;
 }
 
-.lib .film {
-  display: block;
-  text-align: left;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  padding: 0;
+.move-result,
+.pick-footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-top: 1px solid var(--border-subtle);
+  padding-block: 6px;
+}
+
+.move-result > button {
+  font-size: 14px;
   margin: 0;
-  overflow: hidden;
+  padding: 7px;
+  flex-shrink: 0;
 }
 
-.film:hover,
-.film:focus-visible {
-  outline: 2px solid var(--action);
+.move-result .move-preview {
+  flex: 1;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.cover {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  background: var(--bg-elevated);
+.move-result .favorite {
+  font-size: 22px;
+  color: var(--text-secondary);
+  background: transparent;
 }
 
-.cover img {
-  height: 100%;
-  width: 100%;
-  object-fit: contain;
+.move-result .favorite[aria-pressed='true'] {
+  color: var(--warning);
 }
 
-.cover span {
-  position: absolute;
-  bottom: 5px;
-  left: 6px;
-  background: #222d;
-  color: white;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 11px;
+.pick-footer {
+  position: sticky;
+  bottom: -20px;
+  background: var(--bg-card);
+  justify-content: space-between;
+  padding-block: 10px;
 }
 
-.caption {
-  padding: 9px;
+.pick-footer > div {
+  max-height: 110px;
+  overflow: auto;
 }
 
-.caption b {
-  display: block;
+.pick-footer > button {
+  flex: none;
+}
+
+.pick-footer .alt,
+.library-tabs button {
+  font-size: 13px;
+  padding: 6px 9px;
+  margin: 2px;
 }
 
 .lib nav {
@@ -507,23 +537,6 @@ summary {
   margin-bottom: 4px;
 }
 
-.import-assessment input[type='file'] {
-  width: 100%;
-}
-
-.import-assessment label {
-  display: grid;
-}
-
-.import-assessment table td {
-  vertical-align: middle;
-}
-
-.import-assessment .scrolltable {
-  max-height: 52vh;
-  overflow: auto;
-}
-
 /* Profile & reports */
 .roster {
   display: flex;
@@ -557,20 +570,6 @@ summary {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 4px 8px;
-}
-
-.strength-fields {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--border-subtle);
-}
-
-.tempo-input {
-  width: 96px;
-}
-
-.cue-input {
-  width: min(240px, 78vw);
 }
 
 .rx-tags {
@@ -1107,12 +1106,20 @@ main.coach-container {
     padding-inline: 12px;
   }
 
-  .filmgrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .libfilters label:not(.check) {
+    flex: 1 1 40%;
   }
 
-  .caption b {
-    font-size: 14px;
+  .libfilters label:first-child {
+    flex-basis: 100%;
+  }
+
+  .libfilters input[type='search'] {
+    width: 100%;
+  }
+
+  .libbar h2 {
+    font-size: 20px;
   }
 }
 
@@ -1318,5 +1325,286 @@ dialog::backdrop {
   }
   .editor-row label {
     margin-right: 0;
+  }
+}
+
+/* Shared day and cycle prescription editor */
+.program-head,
+.publish-row,
+.rx-heading,
+.rx-options,
+.rx-convert,
+.cycle-day h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.program-head,
+.publish-row {
+  justify-content: space-between;
+  margin-block: 10px;
+}
+
+.program-head h2,
+.cycle-desk .cycle-day h3 {
+  margin: 0;
+}
+
+.program-head small,
+.rx-options small,
+.cycle-day h3 small {
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+
+.draft-status {
+  font-size: 13px;
+  color: var(--success);
+}
+
+.draft-error {
+  background: var(--danger-bg);
+  border-radius: 10px;
+  color: var(--danger);
+  font-size: 14px;
+  padding: 8px;
+}
+
+.program-day .tools,
+.cycle-desk .tools {
+  border-radius: 12px;
+  gap: 8px;
+}
+
+.tools label,
+.tools button,
+.rx-heading button,
+.rx-options button,
+.rx-grid label,
+.rx-target label {
+  margin: 0;
+}
+
+.cycle-desk {
+  width: min(1040px, 96vw);
+}
+
+.cycle-desk fieldset {
+  max-height: none;
+  overflow: visible;
+}
+
+.cycle-desk .week-program,
+.prescriptions fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.cycle-day {
+  padding-block: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cycle-day:has(.prescriptions:empty),
+.cycle-day:has(.add-move:only-child) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.cycle-day h3 {
+  font-size: 16px;
+  gap: 12px;
+}
+
+.prescriptions {
+  container-type: inline-size;
+}
+
+.cycle-day:has(.add-move:only-child) .prescriptions {
+  flex-basis: 110px;
+}
+
+.plan-editor-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  margin-block: 10px;
+  padding: 12px;
+  background: var(--bg-card);
+}
+
+.plan-editor-item[data-grouped='true'] {
+  border-left: 3px solid var(--accent-recovery);
+  border-radius: 0;
+  margin-block: 0;
+}
+
+.plan-editor-item[data-start='true'] {
+  border-radius: 14px 14px 0 0;
+  margin-top: 10px;
+}
+
+.plan-editor-item[data-end='true'] {
+  border-radius: 0 0 14px 14px;
+  margin-bottom: 10px;
+}
+
+.group-title {
+  color: var(--action);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.rx-order {
+  background: var(--tint);
+  color: var(--action);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.rx-name {
+  flex: 1 1 120px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.rx-heading button,
+.rx-heading select,
+.rx-options button,
+.rx-options summary,
+.add-move {
+  font-size: 13px;
+  padding: 5px 9px;
+}
+
+.rx-heading .rx-remove {
+  background: transparent;
+  color: var(--danger);
+}
+
+.rx-grid,
+.rx-target {
+  display: grid;
+  align-items: end;
+  gap: 8px;
+}
+
+.prescriptions .rx-grid {
+  grid-template-columns: 0.85fr 0.85fr 1.15fr repeat(4, 1fr);
+  margin-block: 10px;
+}
+
+.rx-grid label,
+.rx-target label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rx-grid input[type='number'],
+.rx-grid select,
+.rx-target input[type='number'] {
+  width: 100%;
+  font-size: 14px;
+  padding: 6px;
+  color: var(--text-primary);
+}
+
+.rx-options {
+  align-items: flex-start;
+  color: var(--action);
+}
+
+.rx-options small {
+  align-self: center;
+}
+
+.rx-options details {
+  max-width: 100%;
+}
+
+.rx-options label {
+  color: var(--text-primary);
+}
+
+.prescriptions .rx-targets {
+  background: var(--bg-elevated);
+  padding: 8px;
+  margin-top: 10px;
+  border-radius: 10px;
+}
+
+.rx-target {
+  grid-template-columns: 24px repeat(3, minmax(0, 1fr)) auto;
+  margin: 4px 0;
+}
+
+.rx-target b {
+  align-self: center;
+  font-size: 13px;
+  color: var(--action);
+  text-align: center;
+}
+
+.rx-target input[type='number'] {
+  background: var(--bg-card);
+}
+
+.rx-target .check {
+  padding: 5px 0;
+  color: var(--text-primary);
+}
+
+.rx-target:not(:first-child) label:not(.check) {
+  font-size: 0;
+  gap: 0;
+}
+
+.rx-convert {
+  color: var(--action);
+  font-size: 14px;
+  margin-top: 8px;
+}
+
+@container (max-width: 665px) {
+  .prescriptions .rx-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .rx-name {
+    flex-basis: calc(100% - 36px);
+  }
+}
+
+@container (max-width: 430px) {
+  .prescriptions .rx-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .rx-heading button,
+  .rx-heading select {
+    padding-inline: 6px;
+  }
+  .plan-editor-item {
+    padding: 9px;
+  }
+  .rx-target {
+    gap: 4px;
+    grid-template-columns: 16px repeat(3, minmax(0, 1fr)) auto;
+  }
+  .rx-target input[type='number'] {
+    padding-inline: 3px;
+    appearance: textfield;
+  }
+  .rx-target input::-webkit-inner-spin-button {
+    appearance: none;
   }
 }

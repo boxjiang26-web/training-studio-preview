@@ -1,0 +1,75 @@
+.workout-recorder {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.workout-recorder progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent-ring);
+}
+.record-toolbar, .record-set, .record-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.record-toolbar h2 {
+  margin: 0;
+}
+.record-toolbar > :last-child, .record-set > :last-child {
+  margin-left: auto;
+}
+.record-toolbar .alt, .record-values .alt {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.record-count {
+  font-weight: 600;
+  color: var(--action);
+}
+.record-set {
+  padding: 7px 10px;
+  margin: 5px 0;
+  background: var(--bg-elevated);
+  border-radius: 12px;
+}
+.record-set.is-done {
+  background: var(--success-bg);
+}
+.record-ordinal {
+  font-size: 13px;
+  font-weight: 650;
+  min-width: 28px;
+  text-align: center;
+}
+.record-values input[type='number'] {
+  padding: 6px;
+  width: 74px;
+  background: var(--bg-card);
+}
+.record-values input[type='checkbox'] {
+  cursor: pointer;
+  width: 25px;
+  height: 25px;
+  accent-color: var(--success);
+}
+.workout-recorder [role='alert'] {
+  padding: 8px;
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+@media (max-width: 580px) {
+  .record-values {
+    gap: 4px;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .record-values input[type='number'] {
+    width: 62px;
+  }
+  .record-values .alt {
+    margin: 0;
+  }
+}

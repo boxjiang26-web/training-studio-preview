@@ -1,7 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { schema, databaseOps } from './schema.mjs';
+
+function initializeSchema(db, dataDir) {
+  const columns = db.prepare('PRAGMA table_info(feedback)').all();
+  const upgrade = columns.length > 0 && !columns.some((field) => field.name === 'source');
+  if (upgrade) {
+    // VACUUM INTO includes committed WAL data and never overwrites a backup.
+    const backups = path.join(dataDir, 'backups');
+    fs.mkdirSync(backups, { recursive: true });
+    db.prepare('VACUUM INTO ?').run(path.join(backups, `studio-v2-${randomUUID()}.sqlite`));
+  }
+  db.exec('BEGIN IMMEDIATE');
+  if (upgrade) db.exec('ALTER TABLE feedback RENAME TO feedback_v20');
+  db.exec(schema(false));
+  if (upgrade) {
+    const fields = 'id, plan, rpe, note, sets, set_logs, pain_flags, submitted_at';
+    db.exec(`INSERT INTO feedback(${fields}) SELECT ${fields} FROM feedback_v20`);
+    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('升级反馈表时数据关联检查失败');
+    db.exec('DROP TABLE feedback_v20');
+  }
+  db.exec('COMMIT');
+}
 
 export function createSqliteAdapter(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -15,11 +37,10 @@ export function createSqliteAdapter(dataDir) {
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
       PRAGMA foreign_keys = ON;
-      BEGIN IMMEDIATE;
-      ${schema(false)}
-      COMMIT;
     `);
+    initializeSchema(db, dataDir);
   } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
     db.close();
     throw error;
   }

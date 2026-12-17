@@ -3,7 +3,7 @@ import { clearSession, getSession, saveSession } from './storage';
 import type { Session, WorkoutDraft } from './storage';
 import type {
   AnalyticsResponse, CalendarResponse, CustomExercise, CycleReportData, DayState,
-  Gym, SessionMetrics, SessionPr, StudentMembership, StudentProfile, User,
+  Gym, SessionMetrics, SessionPr, StudentMembership, StudentProfile, User, WorkoutProgress,
 } from './types';
 
 type Memberships = {
@@ -12,7 +12,7 @@ type Memberships = {
 };
 type GymChange = Memberships & { ok: true; activeGym: Gym };
 type GymBrand = Pick<Gym, 'name' | 'logoUrl' | 'slogan'>;
-type Profile = { profile: StudentProfile | null; weeklyGoal: number };
+type Profile = { profile: StudentProfile | null; weeklyGoal: number; profileRev: string };
 export type Me = Memberships & Profile & {
   user: User;
   gymBrand: GymBrand;
@@ -55,6 +55,15 @@ export interface Exercise {
 // Switching tabs is possible while the server is changing the session's active gym.
 let changingGym: Promise<GymChange> | null = null;
 
+export function activeStudent(me: Me | null): me is Me {
+  const session = getSession();
+  return Boolean(me && !changingGym && session?.user.id === me.user.id &&
+    session.activeMembership?.gymId === me.activeMembership.gymId &&
+    session.activeMembership.studentId === me.activeMembership.studentId);
+}
+
+export class RevisionConflict extends Error {}
+
 export async function request<T>(path: string, data?: object): Promise<T> {
   if (changingGym) await changingGym;
   const base = getApiBaseUrl();
@@ -82,7 +91,9 @@ export async function request<T>(path: string, data?: object): Promise<T> {
         }
         if (statusCode < 200 || statusCode >= 300 || !result || typeof result !== 'object') {
           const detail = (result as { error?: string } | null)?.error;
-          reject(new Error(detail || '服务返回异常，请重试'));
+          reject(statusCode === 409
+            ? new RevisionConflict(detail || '记录已更新，请核对最新版本')
+            : new Error(detail || '服务返回异常，请重试'));
           return;
         }
         resolve(result);
@@ -138,9 +149,9 @@ export async function getMe(): Promise<Me> {
 }
 
 export function saveProfile(
-  student: number, weeklyGoal: number, profile: Partial<StudentProfile> | null,
+  student: number, weeklyGoal: number, profile: Partial<StudentProfile> | null, profileRev?: string,
 ): Promise<Profile & { id: number }> {
-  return request('profile', { student, weeklyGoal, profile });
+  return request('profile', { student, weeklyGoal, profile, profileRev });
 }
 
 export function getCalendar(day: string): Promise<CalendarResponse> {
@@ -161,8 +172,19 @@ export function saveReadiness(
   return request('readiness', { ...input, student, day });
 }
 
-export function submitFeedback(student: number, day: string, draft: WorkoutDraft): Promise<Completion> {
-  return request('feedback', { ...draft, student, day });
+export function saveWorkout(
+  student: number, day: string, draft: WorkoutDraft, rev: number,
+): Promise<WorkoutProgress> {
+  const setLogs = draft.setLogs.map(row => row.map(({ done, weight, unit, reps }) => ({
+    done, weight, unit, reps,
+  })));
+  return request('workout', { student, day, plan: draft.plan, rev, setLogs });
+}
+
+export function submitFeedback(
+  student: number, day: string, draft: WorkoutDraft, rev = 0,
+): Promise<Completion> {
+  return request('feedback', { ...draft, student, day, rev });
 }
 
 export function getAnalytics(range: AnalyticsResponse['range'], day: string): Promise<AnalyticsResponse> {

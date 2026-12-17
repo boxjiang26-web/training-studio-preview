@@ -139,6 +139,7 @@ declare namespace WechatMiniprogram {
     removeStorageSync(key: string): void;
     reLaunch(options: { url: string }): void;
     navigateTo(options: { url: string }): void;
+    pageScrollTo?(options: { scrollTop: number; duration: number }): void;
     switchTab(options: { url: string }): void;
     vibrateShort(options: { type: 'medium' }): void;
     showToast(options: { title: string; icon: 'none' | 'success' }): void;
@@ -170,3 +171,5 @@ declare function getApp<T>(): T;
 declare function getCurrentPages(): WechatMiniprogram.PageInstance<object>[];
 declare function setInterval(callback: () => void, ms: number): number;
 declare function clearInterval(id: number): void;
+declare function setTimeout(callback: () => void, ms: number): number;
+declare function clearTimeout(id: number): void;

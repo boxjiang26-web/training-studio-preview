@@ -77,24 +77,26 @@ export function Calendar({
         {Array.from({ length: 7 }, (_, i) => {
           const key = shift(start, i),
             entry = data?.days.find((s) => s.day === key);
+          const completed = entry?.completed || entry?.rpe != null;
+          const status = completed ? '已反馈'
+            : entry?.dirty ? (entry.published ? '有新草稿' : '草稿') : '已发布';
           return (
             <button
               type="button"
               key={key}
               data-day={key}
+              data-completed={Boolean(completed)}
+              aria-current={today === key ? 'date' : undefined}
               aria-pressed={day === key}
               className={'tile ' + (entry ? 'scheduled' : '')}
               onClick={() => choose(key)}
             >
               <span>周{'一二三四五六日'[i]}</span>
               <b>{key.slice(5).replace('-', '/')}</b>
-              <span className="summary">{entry ? entry.names.join('、') : data ? '未安排' : '读取中…'}</span>
-              {entry && (
-                <small>
-                  {entry.dirty ? (entry.published ? '有新草稿' : '草稿') : '已发布'}
-                  {entry.rpe != null ? ' · 已反馈 RPE ' + entry.rpe : entry.published ? ' · 待反馈' : ''}
-                </small>
-              )}
+              <span className="summary">
+                {entry ? entry.names.length + ' 个动作' : data ? '未安排' : '读取中…'}
+              </span>
+              {entry && <small>{status}</small>}
             </button>
           );
         })}

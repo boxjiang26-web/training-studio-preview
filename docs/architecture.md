@@ -19,16 +19,22 @@
 | :--- | :--- | :--- |
 | **平台超管（`is_superadmin=1`）** | Web Cookie | 开通/停用场馆、配置场馆基础信息、初始化场馆首位馆长账号 |
 | **馆长（`gym_admin`）** | Web Cookie | 维护本馆名称/Logo/口号/默认周目标、创建/禁用/重置本馆教练账号、查看全馆学员并重新分配主责教练、全馆看板 |
-| **教练（`coach`）** | Web Cookie | 管理名下学员档案、生成/作废 7 天一次性 6 位绑定码、日草稿与发布、多周周期与统计复盘、测评导入、共享本馆模板与自定义动作 |
+| **教练（`coach`）** | Web Cookie | 管理名下学员档案、生成/作废 7 天一次性 6 位绑定码、日草稿与发布、多周周期与统计复盘、训练代记、手动测评、共享本馆模板与自定义动作 |
 | **学员（`mp_student`）** | 小程序 Bearer Token | 微信 `wx.login()` 静默登录、输入 6 位码或扫码认领档案/加入场馆、跨馆切换、仅读写本人当前场馆训练/反馈/状态/成果数据 |
 
 ## 3. 核心数据表（SQLite & PostgreSQL 双库同步）
 
 - **租户与身份**：`gyms`、`users`、`gym_staff`、`students`（含 `gym_id`, `coach_user_id`, `user_id`, `weekly_goal`, `profile`, `archived`）、`bind_codes`、`sessions`（含 `user_id`, `channel`, `active_gym_id`, `expires`）
-- **核心训练与日志**：`drafts`、`plans`、`feedback`（保留单向 `note` 与 `pain_flags`，新增 `submitted_at`）、`readiness`、`assessments`
+- **核心训练与日志**包括 `drafts`、`plans`、`workout_progress`、`feedback`、`readiness` 和 `assessments`。反馈保留单向日志与疼痛说明，记录提交时间和来源。
 - **场馆共享资产**：`training_teams`（按 `gym_id` + `coach_user_id`）、`training_templates`（按 `gym_id` 共享）、`custom_exercises`（按 `gym_id` 共享，`UNIQUE(gym_id, name)`）
 - **多周周期与统计报告**：`training_cycles`、`cycle_weeks`、`cycle_reviews`、`cycle_reports`
 - **已彻底移除**：`messages`、`ai_weeks`、`training_memory` 及全部 AI/DeepSeek 模拟沙盒模块
+
+### 现场训练同步
+
+- 日草稿与周期周草稿分别按版本自动保存，手动发布生成快照。动作的 `setTargets` 对应每组目标，`method` 与 `groupId` 决定轮换顺序。动作库收藏及最近使用以场馆、教练和当前浏览器为范围。
+- 双端按当前会话和学员归属读取同一计划。执行进度使用 `plan` 与 `rev` 校验并发修改，仅同步勾选、实重、单位、次数或时长。相同内容重试幂等，冲突返回 409。档案和周目标共享 `profileRev`。
+- 当已勾选或已修改默认实绩时，更新发布必须保留该动作的位置、标识和处方。换动作和迁移进度同事务完成。手动结课写入 `feedback` 并清除进度，来源由会话确定。未填写 RPE 的代记计入课次，但不参与 RPE 均值。历史仅有勾选的组不推算实际容量。
 
 ## 4. 表现可视化与统计引擎（`server/analytics.mjs`）
 
