@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from '../../utils/config';
 import { errorText, formatLocalDate, notify } from '../../utils/format';
-import { createInitialSetLogs } from '../../utils/strength-calc';
+import { createInitialSetLogs, startedExerciseRows } from '../../utils/strength-calc';
 import type { CoachIdentity, DayState, SetLogEntry, WorkoutProgress } from '../../utils/types';
 
 interface Learner {
@@ -66,8 +66,13 @@ Page({
     rows: [] as SetLogEntry[][],
     dirty: false,
     offset: '1',
-    following: false,
+    shiftMode: 'cascade',
+    shiftIndex: 0,
+    activeOptions: ['移动当天，遇占用依次后移', '保留当天，仅顺延后续'],
+    shiftOptions: ['移动当天，遇占用依次后移', '保留当天，仅顺延后续', '仅当天，遇占用停止', '当天及以后未开始的计划'],
     shiftOpen: false,
+    started: false,
+    singleCheck: false,
     search: '',
     matches: [] as string[],
     replacing: -1,
@@ -188,7 +193,9 @@ Page({
     const rows = createInitialSetLogs(state.plan?.items ?? [],
       state.feedback?.setLogs ?? state.workout?.setLogs, state.feedback?.sets);
     this.setData({
-      learner, state, rows, dirty: false, replacing: -1, following: false, shiftOpen: false,
+      started: startedExerciseRows(state.plan?.items ?? [], rows).some(Boolean),
+      singleCheck: rows.reduce((n, row) => n + row.filter(entry => entry.done).length, 0) === 1,
+      learner, state, rows, dirty: false, replacing: -1, shiftMode: 'cascade', shiftIndex: 0, shiftOpen: false,
     });
   },
 
@@ -214,7 +221,12 @@ Page({
   async save() {
     if (!this.data.dirty) return;
     const workout = await request<WorkoutProgress>('workout', { ...this.payload(), setLogs: this.data.rows });
-    this.setData({ state: { ...this.data.state!, workout }, rows: workout.setLogs, dirty: false });
+    const started = startedExerciseRows(this.data.state!.plan!.items, workout.setLogs).some(Boolean);
+    this.setData({
+      state: { ...this.data.state!, workout }, rows: workout.setLogs, dirty: false, started,
+      singleCheck: workout.setLogs.reduce((n, row) => n + row.filter(entry => entry.done).length, 0) === 1,
+      shiftMode: 'cascade', shiftIndex: 0,
+    });
   },
 
   sync() {
@@ -294,29 +306,49 @@ Page({
     });
   },
 
+  undoCheck() {
+    void this.run(async () => {
+      if (!this.data.singleCheck || this.data.dirty || this.data.state?.feedback) return;
+      if (!await confirmAction('撤销当天唯一的完成勾选？已填写的重量、次数和计划均保留。')) return;
+      const setLogs = this.data.rows.map(row => row.map(entry => ({ ...entry, done: false })));
+      const workout = await request<WorkoutProgress>('workout', { ...this.payload(), setLogs });
+      this.showDay(this.data.learner!, { ...this.data.state!, workout });
+      this.setData({ shiftOpen: true });
+      notify('已撤销勾选');
+    });
+  },
+
   toggleShift() {
     this.setData({ shiftOpen: !this.data.shiftOpen });
   },
 
-  scope() {
-    this.setData({ following: !this.data.following });
+  scope(event: WechatMiniprogram.Input) {
+    const mode = ['cascade', 'later', 'one', 'all'][Number(event.detail.value)];
+    if (mode) this.setData({ shiftMode: mode, shiftIndex: Number(event.detail.value) });
   },
 
   postpone() {
     void this.run(async () => {
-      const { learner, state, day, dirty, following, offset } = this.data;
+      const { learner, state, day, dirty, shiftMode, offset } = this.data;
       if (!learner || !state) return;
-      const afterOnly = Boolean(!state.plan || state.workout || state.feedback || dirty);
+      const afterOnly = Boolean(!state.plan || state.feedback || shiftMode === 'later');
+      if (dirty && !afterOnly) throw new Error('请先点击底部「同步修改」，再移动当天计划');
       const payload = {
-        student: learner.id, day, plan: state.plan?.id, afterOnly, following: afterOnly || following,
+        student: learner.id, day, plan: state.plan?.id, afterOnly,
+        cascade: !afterOnly && shiftMode === 'cascade', following: afterOnly || shiftMode === 'all',
         offset: Number(offset),
       };
-      const preview = await request<{ version: string; moves: Array<{ to: string }> }>('reschedule', payload);
-      const first = preview.moves[0].to;
-      const last = preview.moves[preview.moves.length - 1].to;
+      const preview = await request<{
+        version: string;
+        moves: Array<{ from: string; to: string; hasProgress?: boolean }>;
+      }>('reschedule', payload);
+      const { moves } = preview;
       const action = afterOnly ? '保留当天，仅顺延后续 ' : '顺延 ';
-      if (!await confirmAction(action + preview.moves.length + ' 个训练日，移至 ' + first +
-        (first === last ? '' : ' 至 ' + last) + '？')) return;
+      const progress = moves.filter(move => move.hasProgress).map(move => move.from);
+      const warning = progress.length ? '已记录组次将随计划移动：' + progress.join('、') + '。\n' : '';
+      const dates = moves.slice(0, 5).map(move => move.from + ' → ' + move.to).join('\n');
+      const tail = moves.length > 5 ? '\n… 最后一天移至 ' + moves[moves.length - 1].to : '';
+      if (!await confirmAction(action + moves.length + ' 个训练日。\n' + warning + dates + tail)) return;
       await request('reschedule', { ...payload, version: preview.version });
       if (afterOnly) this.setData({ shiftOpen: false });
       else await this.loadRoster();

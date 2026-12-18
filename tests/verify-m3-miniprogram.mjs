@@ -205,6 +205,15 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   assert.equal(login.data.signedIn, true);
   const owner = (await mp.bindCode(claim.mpScene)).activeMembership;
   assert.equal(owner.studentId, student);
+  const localNote = { plan: 501, note: '仅属于原训练', setLogs: [], painFlags: null, rpe: 6 };
+  storage.saveDraft(owner, '2026-12-18', localNote, 3, false);
+  const cached = storage.loadDraftState(owner, '2026-12-18');
+  assert.equal(storage.alignDraft(owner, '2026-12-18', cached, 500, [500]), null);
+  assert.equal(storage.loadDraft(owner, '2026-12-18'), null);
+  const moved = storage.alignDraft(owner, '2026-12-19', null, 501, [501]);
+  assert.deepEqual(moved.draft, localNote);
+  assert.equal(moved.rev, 3);
+  storage.clearDraft(owner, '2026-12-19');
   const other = (await mp.bindCode(join.code, '入馆学员')).activeMembership;
   assert.equal(other.name, '入馆学员');
   assert.equal(other.gymId, b.gymId);

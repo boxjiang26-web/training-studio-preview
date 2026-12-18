@@ -16,6 +16,17 @@ export function calculateEpley1RM(weightKg: number, reps: number): number | null
   return round1(weightKg * (1 + reps / 30));
 }
 
+// A saved revision can contain only a cancelled tap. Keep the revision for
+// concurrent writes, but do not treat untouched targets as performed sets.
+export function startedExerciseRows(items: ExerciseItem[], logs: SetLogEntry[][]): boolean[] {
+  const initial = createInitialSetLogs(items);
+  return logs.map((row, index) => row.some((entry, set) => {
+    const target = initial[index]?.[set];
+    return !target || entry.done || entry.rpe != null || entry.weight !== target.weight ||
+      entry.reps !== target.reps || entry.unit !== target.unit;
+  }));
+}
+
 export function createInitialSetLogs(
   items: ExerciseItem[],
   existing?: SetLogEntry[][] | null,

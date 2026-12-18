@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api';
-import { createInitialSetLogs } from '../../shared/strength-calc';
+import { startedExerciseRows } from '../../shared/strength-calc';
 import type { DayState, DraftSnapshot, MeResponse, TrainingTemplate } from '../../shared/types';
 import { DraftStatus, useDraftSession, type Draft } from './draft-session';
 import { PrescriptionEditor } from './prescription-editor';
@@ -21,12 +21,7 @@ interface DayProps {
 
 function startedExercises(state: DayState): boolean[] | undefined {
   if (!state.workout || !state.plan) return undefined;
-  const initial = createInitialSetLogs(state.plan.items);
-  const started = state.workout.setLogs.map((row, index) => row.some((entry, set) => {
-    const target = initial[index][set];
-    return entry.done || entry.rpe != null || entry.weight !== target.weight ||
-      entry.reps !== target.reps || entry.unit !== target.unit;
-  }));
+  const started = startedExerciseRows(state.plan.items, state.workout.setLogs);
   return started.some(Boolean) ? started : undefined;
 }
 
@@ -43,7 +38,7 @@ export function DayEditor({
   refreshProfile,
 }: DayProps) {
   const [offset, setOffset] = useState(1);
-  const [following, setFollowing] = useState(false);
+  const [shiftMode, setShiftMode] = useState('cascade');
   const [sourceDay, setSourceDay] = useState('');
   const [templates, setTemplates] = useState<TrainingTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
@@ -126,18 +121,39 @@ export function DayEditor({
     });
   }
 
-  const afterOnly = Boolean(state?.feedback || state?.workout || !draft?.days[0].length);
+  const fixedDay = Boolean(state?.feedback || !draft?.days[0].length);
+  const afterOnly = fixedDay || shiftMode === 'later';
+  const cascade = !fixedDay && shiftMode === 'cascade';
+
+  const singleCheck = state?.workout?.setLogs.flat().filter(entry => entry.done).length === 1;
+
+  function undoCheck() {
+    if (!singleCheck || state.feedback || !confirm('撤销当天唯一的完成勾选？已填写的重量、次数和计划均保留。')) return;
+    void session.run(async () => {
+      if (recorder.current && !(await recorder.current.flush())) throw new Error('请先同步训练记录');
+      await api('coach/workout', {
+        student: sid, day, plan: state.plan.id, rev: state.workout.rev,
+        setLogs: state.workout.setLogs.map(row => row.map(entry => ({ ...entry, done: false }))),
+      });
+      await session.refreshDay();
+      setShiftMode('cascade');
+      changed();
+    });
+  }
 
   function postpone() {
     void session.run(async () => {
       if (recorder.current && !(await recorder.current.flush())) throw new Error('请先同步训练记录');
       const payload = {
-        student: sid, day, offset, following: afterOnly || following, afterOnly, plan: state?.plan?.id,
+        student: sid, day, offset, afterOnly, cascade, plan: state?.plan?.id,
+        following: afterOnly || shiftMode === 'all',
       };
-      const { version, moves } = await api<{ version: string; moves: { from: string; to: string }[] }>(
+      const { version, moves } = await api<{ version: string; moves: { from: string; to: string; hasProgress?: boolean }[] }>(
         'reschedule', payload,
       );
-      const preview = moves.slice(0, 8).map(move => move.from + ' → ' + move.to).join('\n');
+      const progress = moves.filter(move => move.hasProgress).map(move => move.from);
+      const warning = progress.length ? '以下日期已记录的组次将随计划移动：' + progress.join('、') + '。\n' : '';
+      const preview = warning + moves.slice(0, 8).map(move => move.from + ' → ' + move.to).join('\n');
       if (!confirm((afterOnly ? '保留当天，仅顺延后续 ' : '顺延 ') + moves.length + ' 个训练日。\n' + preview +
         (moves.length > 8 ? '\n… 最后一天移至 ' + moves[moves.length - 1].to : ''))) return;
       await api('reschedule', { ...payload, version });
@@ -165,16 +181,21 @@ export function DayEditor({
       <dialog className="shift-dialog" ref={shiftDialog} aria-label="计划顺延"
         onCancel={event => { if (busy) event.preventDefault(); }}>
         <h2>计划顺延</h2>
-        <p>{day} · {!state ? '正在读取计划' : state.feedback ? '已完成' : state.workout ? '训练中'
-          : afterOnly ? '当天未安排' : '未开始'}</p>
-        {state && (afterOnly ? (
+        <p>{day} · {!state ? '正在读取计划' : state.feedback ? '已完成' : started ? '训练中'
+          : fixedDay ? '当天未安排' : '未开始'}</p>
+        {singleCheck && !state.feedback && (
+          <button className="alt" disabled={busy} onClick={undoCheck}>撤销误勾的 1 组</button>
+        )}
+        {state && (fixedDay ? (
           <p>保留当天，仅顺延该日期之后未开始的计划。</p>
         ) : (
           <label>顺延范围
-            <select disabled={busy} value={following ? 'all' : 'one'}
-              onChange={event => setFollowing(event.target.value === 'all')}>
-              <option value="one">仅当天</option>
-              <option value="all">当天及以后未开始的计划</option>
+            <select disabled={busy} value={shiftMode}
+              onChange={event => setShiftMode(event.target.value)}>
+              <option value="cascade">移动当天，遇占用依次后移</option>
+              <option value="later">保留当天，仅顺延后续</option>
+              {!started && <option value="one">仅当天，遇占用停止</option>}
+              {!started && <option value="all">当天及以后未开始的计划</option>}
             </select>
           </label>
         ))}
@@ -182,7 +203,9 @@ export function DayEditor({
           <input type="number" min={1} max={365} disabled={busy} value={offset || ''}
             onChange={event => setOffset(Number(event.target.value))} />
         </label>
-        <p>跳过训练中和已完成的日期。遇到排期冲突，整批保持原样。</p>
+        <p>{cascade
+          ? '目标日已有计划时，每个被占用的训练日后移一天，排到首个空位为止。已同步的组次随计划移动，已完成的训练不可移动。'
+          : '跳过训练中和已完成的日期。遇到排期冲突，整批保持原样。'}</p>
         {error && <p role="alert" className="draft-error">{error}</p>}
         <div className="editor-row">
           <button className="alt" disabled={busy} onClick={() => shiftDialog.current?.close()}>取消</button>

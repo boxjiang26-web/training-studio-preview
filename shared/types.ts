@@ -202,6 +202,7 @@ export interface SessionFeedback {
 }
 
 export interface DayState {
+  dayPlanIds?: number[];
   workout?: WorkoutProgress | null;
   draft: DraftSnapshot | null;
   plan: PublishedPlan | null;

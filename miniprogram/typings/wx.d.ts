@@ -136,6 +136,7 @@ declare namespace WechatMiniprogram {
     openSetting(options: Callbacks<Settings>): void;
     request<T>(options: RequestOptions<T>): void;
     login(options: { success(result: { code: string }): void; fail(error: ErrorResult): void }): void;
+    getStorageInfoSync?(): { keys: string[] };
     getStorageSync<T>(key: string): T | '';
     setStorageSync(key: string, value: unknown): void;
     removeStorageSync(key: string): void;

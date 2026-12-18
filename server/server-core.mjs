@@ -1,3 +1,4 @@
+import { startedExerciseRows } from '../shared/strength-calc.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { check, mobileCoachSession, resolveSession, rethrowConflict, handleAuthRoute } from './auth.mjs';
 import { handleGymRoute } from './gyms.mjs';
@@ -386,6 +387,11 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     const setLogs = fb?.set_logs ? decodeJson(fb.set_logs) : null;
     const painFlags = fb?.pain_flags ? decodeJson(fb.pain_flags) : null;
     return {
+      ...(mp ? {
+        dayPlanIds: plan
+          ? (await db.all('SELECT id FROM plans WHERE owner=? AND day=?', sid, day)).map(row => row.id)
+          : [],
+      } : {}),
       draft: !mp && draft ? { rev: draft.rev, items: decodeJson(draft.items) } : null,
       plan: plan ? { id: plan.id, rev: plan.rev, items: planItems } : null,
       workout: plan && !fb ? await readWorkout(db, plan) : null,
@@ -497,18 +503,42 @@ async function reschedule(db, student, day, body) {
   const rows = await db.all(
     `SELECT dates.day, d.rev, d.items, p.id AS plan, p.rev AS published,
       EXISTS(SELECT 1 FROM feedback f WHERE f.plan=p.id) AS completed,
-      EXISTS(SELECT 1 FROM workout_progress w WHERE w.plan=p.id) AS started
+      w.rev AS progress_rev, w.set_logs, CASE WHEN w.rev IS NOT NULL THEN p.items END AS targets
      FROM (SELECT day FROM drafts WHERE owner=? AND day>=?
            UNION SELECT day FROM plans WHERE owner=? AND day>=?) dates
      LEFT JOIN drafts d ON d.owner=? AND d.day=dates.day
      LEFT JOIN plans p ON p.owner=? AND p.day=dates.day
        AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=p.owner AND day=dates.day)
+     LEFT JOIN workout_progress w ON w.plan=p.id
      ORDER BY dates.day DESC`, student, day, student, day, student, student,
   );
+  for (const row of rows) {
+    row.started = Boolean(row.progress_rev &&
+      startedExerciseRows(decodeJson(row.targets), decodeJson(row.set_logs)).some(Boolean));
+  }
   const afterOnly = body.afterOnly === true;
   check(body.afterOnly === undefined || typeof body.afterOnly === 'boolean', '顺延范围无效');
   check(!afterOnly || following, '仅顺延后续时请选择后续计划');
+  const cascade = body.cascade === true;
+  check(body.cascade === undefined || typeof body.cascade === 'boolean', '顺延选项无效');
+  check(!cascade || !following, '请只选择一种顺延方式');
+  const destinations = new Map();
+  if (cascade) {
+    // Displace only consecutive occupied days. The first gap ends the chain.
+    const byDay = new Map(rows.map(row => [row.day, row]));
+    const source = byDay.get(day);
+    check(source && !source.completed, '当天没有可移动的计划或已完成训练', 409);
+    let target = shift(day, offset);
+    destinations.set(day, target);
+    while (byDay.has(target)) {
+      check(!byDay.get(target).completed, target + ' 已完成训练，不能挪动。请选择其他目标日期。', 409);
+      const next = shift(target, 1);
+      destinations.set(target, next);
+      target = next;
+    }
+  }
   const moving = rows.filter(row => {
+    if (cascade) return destinations.has(row.day);
     if (row.completed || row.started) return false;
     return row.day === day ? !afterOnly : following;
   });
@@ -521,12 +551,12 @@ async function reschedule(db, student, day, body) {
   const dates = new Set(moving.map(row => row.day));
   const occupied = new Set(rows.map(row => row.day));
   const moves = moving.map(row => {
-    const to = shift(row.day, offset);
+    const to = destinations.get(row.day) ?? shift(row.day, offset);
     checkDay(to);
     check(!occupied.has(to) || dates.has(to), to + ' 已有安排，未移动任何计划', 409);
-    return { from: row.day, to };
+    return cascade ? { from: row.day, to, hasProgress: Boolean(row.started) } : { from: row.day, to };
   });
-  const digest = createHash('sha256').update(JSON.stringify([student, day, offset, following, afterOnly, moving])).digest('hex');
+  const digest = createHash('sha256').update(JSON.stringify([student, day, offset, following, afterOnly, cascade, moving])).digest('hex');
   if (!version) return { version: digest, moves: moves.reverse() };
   check(version === digest, '计划已变更，请重新预览', 409);
   // Later dates move first so overlapping ranges never overwrite one another.

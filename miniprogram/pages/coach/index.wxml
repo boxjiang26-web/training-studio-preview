@@ -44,10 +44,16 @@
         <button class="primary" disabled="{{busy}}" bindtap="toggleShift">{{shiftOpen ? '收起' : '计划顺延'}}</button>
       </view>
       <view wx:if="{{shiftOpen}}" class="line space">
-        <view wx:if="{{state.feedback || state.workout || !state.plan || dirty}}" class="muted">
+        <button wx:if="{{singleCheck && !dirty && !state.feedback}}" class="full" disabled="{{busy}}" bindtap="undoCheck">撤销误勾的 1 组</button>
+        <view wx:if="{{state.feedback || !state.plan}}" class="muted">
           保留当天，仅顺延该日期之后未开始的计划。
         </view>
-        <button wx:else class="full" bindtap="scope" disabled="{{busy}}">{{following ? '当天及以后未开始的计划' : '仅当天'}} ⇄</button>
+        <block wx:else>
+          <picker range="{{started ? activeOptions : shiftOptions}}" value="{{shiftIndex}}" disabled="{{busy}}" bindchange="scope">
+            <view class="field">{{shiftOptions[shiftIndex]}} ⌄</view>
+          </picker>
+          <view class="muted space" wx:if="{{shiftMode === 'cascade'}}">已有安排依次后移一天，直到首个空位。已同步组次随计划移动，已完成训练不动。</view>
+        </block>
         <view class="row space">
           <text>顺延天数</text>
           <input class="grow" type="number" disabled="{{busy}}" value="{{offset}}" data-key="offset" bindinput="field" />

@@ -6,7 +6,7 @@ import type { Me, Readiness, ReadinessRow } from '../../utils/api';
 import { buildWeekDays, errorText, formatLocalDate, notify, PAIN_AREAS, shiftDay } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
 import type { StudioApp, WorkoutCompletion } from '../../utils/navigation';
-import { clearDraft, loadDraftState, saveDraft } from '../../utils/storage';
+import { alignDraft, clearDraft, loadDraftState, saveDraft } from '../../utils/storage';
 import type { DraftState, WorkoutDraft } from '../../utils/storage';
 import {
   createInitialSetLogs, getIsoWeekBounds, LB_TO_KG,
@@ -170,7 +170,7 @@ Page({
     }
   },
 
-  applyDay(state: DayState, local: DraftState | null, refresh = false) {
+  applyDay(state: DayState, cached: DraftState | null, refresh = false) {
     const { me, day, focus, view, plan: previous } = this.data;
     if (!activeStudent(me)) return;
     const { plan, feedback } = state;
@@ -178,9 +178,10 @@ Page({
     const items = plan?.items ?? [];
     const cloud = createInitialSetLogs(items, feedback ? feedback.setLogs : progress?.setLogs, feedback?.sets);
     const replaced = refresh && previous?.id !== plan?.id;
+    const local = alignDraft(me.activeMembership, day, cached, plan?.id, state.dayPlanIds);
     const stale = local && local.draft.plan !== plan?.id;
     const draft = stale || feedback ? null : local?.draft;
-    if (stale && !feedback) notify('计划已更新，未套用旧记录');
+    if (cached && cached.draft.plan !== plan?.id && !feedback) notify('计划已更新，未套用旧记录');
     const notes = feedback ?? draft ?? (stale && local.draft.setLogs ? local.draft : null);
     const pending = draft && local?.dirty ? createInitialSetLogs(items, draft.setLogs) : null;
     const changes = pending ? differences(items, pending, cloud) : [];
