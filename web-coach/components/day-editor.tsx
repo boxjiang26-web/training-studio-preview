@@ -40,6 +40,8 @@ export function DayEditor({
   toggleLibrary,
   refreshProfile,
 }: DayProps) {
+  const [offset, setOffset] = useState(1);
+  const [following, setFollowing] = useState(false);
   const [sourceDay, setSourceDay] = useState('');
   const [templates, setTemplates] = useState<TrainingTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
@@ -122,6 +124,22 @@ export function DayEditor({
     });
   }
 
+  function postpone() {
+    void session.run(async () => {
+      if (recorder.current && !(await recorder.current.flush())) throw new Error('请先同步训练记录');
+      const payload = { student: sid, day, offset, following, plan: state?.plan?.id };
+      const { version, moves } = await api<{ version: string; moves: { from: string; to: string }[] }>(
+        'reschedule', payload,
+      );
+      const preview = moves.slice(0, 8).map(move => move.from + ' → ' + move.to).join('\n');
+      if (!confirm('顺延 ' + moves.length + ' 天的安排，保留已开始的记录。\n' + preview +
+        (moves.length > 8 ? '\n… 最后一天移至 ' + moves[moves.length - 1].to : ''))) return;
+      await api('reschedule', { ...payload, version });
+      session.install(await load(), '已顺延至 ' + moves[0].to);
+      changed();
+    });
+  }
+
   const clearDraft = () => submit('draft/delete', {}, '已清空未发布草稿');
 
   return (
@@ -172,6 +190,23 @@ export function DayEditor({
                 </button>
                 {templateError && <small role="alert">{templateError}</small>}
               </div>
+            )}
+            {!locked && !state.workout && (draft.days[0].length > 0) && (
+              <details>
+                <summary>计划顺延</summary>
+                <div className="editor-row tools">
+                  <label>顺延天数
+                    <input type="number" min={1} max={365} value={offset}
+                      onChange={event => setOffset(Number(event.target.value))} />
+                  </label>
+                  <select aria-label="顺延范围" value={following ? 'all' : 'one'}
+                    onChange={event => setFollowing(event.target.value === 'all')}>
+                    <option value="one">仅当天</option>
+                    <option value="all">当天及以后未开始的计划</option>
+                  </select>
+                  <button onClick={postpone}>预览顺延</button>
+                </div>
+              </details>
             )}
             <PrescriptionEditor
               key={locked ? 'locked' : 'editable'}

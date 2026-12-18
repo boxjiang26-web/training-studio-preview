@@ -314,7 +314,7 @@ async function profile(page, service) {
 export default async function verify() {
   const markup = name => readFileSync(new URL('../miniprogram/pages/' + name + '/index.wxml', import.meta.url), 'utf8');
   const today = markup('today');
-  for (const [field, steps] of [['weight', [-2.5, 2.5]], ['reps', [-1, 1]]]) {
+  for (const [field, steps] of [['weight', [-0.5, 0.5]], ['reps', [-1, 1]]]) {
     for (const delta of steps) assert.ok(today.includes('data-field="' + field + '" data-delta="' + delta + '"'));
   }
   for (const handler of ['resume', 'directory', 'jump', 'demo', 'toggleSet', 'toggleUnit', 'adjustTimer']) {

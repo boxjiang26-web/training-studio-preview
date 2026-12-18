@@ -70,6 +70,7 @@ function tokenHash(token) {
 }
 
 function credentials(req) {
+  if (req.mobileToken) return { token: req.mobileToken, channel: 'web_coach' };
   const headers = req.headers;
   if (headers.authorization !== undefined && !headers.authorization.startsWith('Basic ')) {
     const token = /^Bearer ([a-f0-9]{64})$/i.exec(headers.authorization)?.[1];
@@ -88,12 +89,16 @@ function sessionCookie(req, res, token) {
   );
 }
 
-async function newSession(tx, userId, channel, gymId) {
+export function mobileCoachSession(token) {
+  return 'mobile:' + token;
+}
+
+async function newSession(tx, userId, channel, gymId, mobile = false) {
   const token = randomBytes(32).toString('hex');
   await tx.run(
     `INSERT INTO sessions(token, user_id, channel, active_gym_id, expires, created_at)
      VALUES(?,?,?,?,?,?)`,
-    tokenHash(token), userId, channel, gymId, Date.now() + SESSION_MS, new Date().toISOString()
+    tokenHash(mobile ? mobileCoachSession(token) : token), userId, channel, gymId, Date.now() + SESSION_MS, new Date().toISOString()
   );
   return token;
 }
@@ -139,7 +144,7 @@ async function memberships(db, userId, channel) {
 
 export async function resolveSession(db, req) {
   const { token, channel } = credentials(req);
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
+  if (!token || (!req.mobileToken && !/^[a-f0-9]{64}$/.test(token))) return null;
   const row = await db.one(
     `SELECT u.*, s.active_gym_id FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.channel = ? AND s.expires > ?`, tokenHash(token), channel, Date.now()
@@ -147,7 +152,7 @@ export async function resolveSession(db, req) {
   if (!row) return null;
   check(!row.disabled, '账号已停用', 403);
   const user = publicUser(row);
-  const isSuperadmin = channel === 'web_coach' && user.isSuperadmin;
+  const isSuperadmin = !req.mobileToken && channel === 'web_coach' && user.isSuperadmin;
   const activeGymId = row.active_gym_id;
   const list = await memberships(db, user.id, channel);
   const member = list.find(item => item.gymId === activeGymId);
@@ -205,7 +210,7 @@ async function wechatLogin(tx, body, identity) {
   return { token, user: publicUser(row), memberships: list, activeMembership };
 }
 
-async function coachLogin(tx, body) {
+async function coachLogin(tx, body, mobile = false) {
   const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
   const rows = await tx.all('SELECT * FROM users WHERE username = ? OR phone = ?', identifier, identifier);
   const row = rows[0];
@@ -214,7 +219,8 @@ async function coachLogin(tx, body) {
   const list = await memberships(tx, row.id, 'web_coach');
   check(list.length || row.is_superadmin, '没有有效场馆', 401);
   const activeGym = list[0]?.gym ?? null;
-  const token = await newSession(tx, row.id, 'web_coach', activeGym?.id ?? null);
+  check(!mobile || activeGym, '请使用有场馆权限的教练账号', 403);
+  const token = await newSession(tx, row.id, 'web_coach', activeGym?.id ?? null, mobile);
   return {
     token,
     result: { ok: true, user: publicUser(row), memberships: list, activeGym, isSuperadmin: !!row.is_superadmin }
@@ -391,6 +397,10 @@ export async function handleAuthRoute(db, route, body, isPost, req, res) {
     return { authenticated: true, user, memberships, activeGym, isSuperadmin };
   }
   check(isPost, '接口不存在', 404);
+  if (route === '/api/mp/coach/login') {
+    const { token, result } = await db.transaction(true, tx => coachLogin(tx, body, true));
+    return { token, ...result };
+  }
   if (route === '/api/auth/coach/login') {
     const { token, result } = await db.transaction(true, tx => coachLogin(tx, body));
     sessionCookie(req, res, token);

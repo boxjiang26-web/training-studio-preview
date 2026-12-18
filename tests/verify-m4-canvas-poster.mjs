@@ -143,7 +143,7 @@ function testDrawing(theme) {
 }
 
 function auditTemplates() {
-  assert.equal(pages.length, 6);
+  assert.equal(pages.length, 7);
   const paths = components.map(name => 'components/' + name + '/index');
   for (const file of paths) {
     for (const ext of ['ts', 'wxml', 'wxss', 'json']) assert.ok(read(file + '.' + ext).trim());
@@ -182,7 +182,7 @@ function auditTemplates() {
     assert.ifError(result.error);
     assert.equal(result.status, 0, exe + ' ' + result.stderr);
     assert.ok(result.stdout.length, exe + ' empty output');
-    console.log(exe, '6 pages + 3 components, exit', result.status);
+    console.log(exe, '7 pages + 3 components, exit', result.status);
   }
 }
 

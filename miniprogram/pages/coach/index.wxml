@@ -1,0 +1,96 @@
+<view class="screen">
+  <view class="spread head">
+    <view class="title">教练工作台</view>
+    <button class="link" disabled="{{busy}}" bindtap="student">切换到学员</button>
+  </view>
+  <view wx:if="{{error}}" class="card red">
+    {{error}}
+    <button class="space full" disabled="{{busy}}" bindtap="reload">重新加载</button>
+  </view>
+  <view wx:if="{{!roster}}" class="card">
+    <view class="heading">教练登录</view>
+    <view class="muted">使用网页端的教练账号，学员登录状态会保留。</view>
+    <input class="space" value="{{identifier}}" placeholder="账号或手机号" data-key="identifier" bindinput="field" />
+    <input class="space" value="{{password}}" password placeholder="密码" data-key="password" bindinput="field" />
+    <button class="primary full space" disabled="{{busy}}" loading="{{busy}}" bindtap="login">登录</button>
+  </view>
+  <block wx:elif="{{!learner}}">
+    <view class="card">
+      <picker disabled="{{busy || roster.memberships.length < 2}}" range="{{gyms}}" bindchange="gym">
+        <view class="heading">{{roster.activeGym.name}} {{roster.memberships.length > 1 ? '⌄' : ''}}</view>
+      </picker>
+      <view class="spread space">
+        <picker mode="date" value="{{day}}" disabled="{{busy}}" bindchange="date"><view>{{day}}  ⌄</view></picker>
+        <button class="link" loading="{{busy}}" disabled="{{busy}}" bindtap="reload">刷新课表</button>
+      </view>
+    </view>
+    <view class="card">
+      <view class="heading">学员 · {{roster.students.length}}</view>
+      <view wx:if="{{!roster.students.length}}" class="muted">暂无学员，请在网页端添加。</view>
+      <button wx:for="{{roster.students}}" wx:key="id" class="person spread" bindtap="select" data-index="{{index}}" disabled="{{busy}}">
+        <text>{{item.name}}</text><text class="{{item.status === '待训练' ? 'blue' : 'muted'}}">{{item.status}} ›</text>
+      </button>
+    </view>
+    <button class="full" disabled="{{busy}}" bindtap="logout">退出教练账号</button>
+  </block>
+  <block wx:else>
+    <view class="card">
+      <view class="spread">
+        <button class="link" bindtap="back" disabled="{{busy}}">‹ 全部学员</button>
+        <button class="link" bindtap="reload" disabled="{{busy}}" loading="{{busy}}">刷新</button>
+      </view>
+      <view class="heading space">{{learner.name}} · {{day}}</view>
+      <view wx:if="{{!state.plan}}" class="muted">当天没有已发布计划。</view>
+      <view wx:elif="{{state.feedback}}" class="space">
+        已完成 · RPE {{state.feedback.rpe || '未填写'}}
+        <view wx:if="{{state.feedback.note}}">反馈 · {{state.feedback.note}}</view>
+        <view class="red" wx:if="{{state.feedback.painFlags}}">疼痛 · {{state.feedback.painFlags.areas}} {{state.feedback.painFlags.note}}</view>
+      </view>
+      <view wx:else class="muted">{{dirty ? '有修改待同步' : '勾选即同步 · 已开始的动作不能替换'}}</view>
+    </view>
+    <view class="card" wx:for="{{state.plan.items}}" wx:key="id" wx:for-index="i" wx:for-item="move">
+      <view class="spread">
+        <view class="heading grow">{{i+1}} · {{move.name}}</view>
+        <button wx:if="{{!state.feedback}}" class="link" disabled="{{busy}}" data-index="{{i}}" bindtap="choose">{{replacing === i ? '收起' : '换动作'}}</button>
+      </view>
+      <view class="muted">{{move.sets}} 组 × {{move.qty}} {{move.unit}} {{move.cue}}</view>
+      <view wx:if="{{move.restSec}}" class="muted">组间休息 {{move.restSec}} 秒</view>
+      <view wx:if="{{replacing === i}}" class="space">
+        <input placeholder="搜索动作名称" value="{{search}}" bindinput="find" />
+        <button wx:for="{{matches}}" wx:key="*this" class="person" data-name="{{item}}" disabled="{{busy}}" bindtap="replace">{{item}}</button>
+        <view wx:if="{{!matches.length}}" class="muted">未找到动作</view>
+      </view>
+      <view wx:for="{{rows[i]}}" wx:for-index="j" wx:for-item="entry" class="set">
+        <view class="spread">
+          <text>第 {{j+1}} 组 · 目标 {{move.setTargets ? move.setTargets[j].qty : move.qty}}{{move.unit}}</text>
+          <button class="{{entry.done ? 'primary' : ''}}" disabled="{{busy || !!state.feedback}}" bindtap="toggle"
+            data-exercise="{{i}}" data-set="{{j}}">{{entry.done ? '✓ 已完成' : '完成'}}</button>
+        </view>
+        <view class="row values">
+          <button data-exercise="{{i}}" data-set="{{j}}" data-delta="-0.5" disabled="{{busy || !!state.feedback}}" bindtap="step">−</button>
+          <input type="digit" placeholder="自重" disabled="{{busy || !!state.feedback}}" value="{{entry.weight == null ? '' : entry.weight}}"
+            data-exercise="{{i}}" data-set="{{j}}" data-field="weight" bindinput="input" />
+          <text>{{entry.unit}}</text>
+          <button data-exercise="{{i}}" data-set="{{j}}" data-delta="0.5" disabled="{{busy || !!state.feedback}}" bindtap="step">＋</button>
+          <input type="number" disabled="{{busy || !!state.feedback}}" value="{{entry.reps}}" data-field="reps"
+            data-exercise="{{i}}" data-set="{{j}}" bindinput="input" />
+          <text>{{move.unit}}</text>
+        </view>
+      </view>
+    </view>
+    <block wx:if="{{state.plan && !state.feedback}}">
+      <view class="card" wx:if="{{!state.workout && !dirty}}">
+        <view class="heading">计划顺延</view>
+        <view class="row space">
+          <input class="grow" type="number" value="{{offset}}" data-key="offset" bindinput="field" /> 天
+          <button bindtap="scope" disabled="{{busy}}">{{following ? '当天及以后' : '仅当天'}} ⇄</button>
+        </view>
+        <button class="full space" disabled="{{busy}}" bindtap="postpone">预览顺延</button>
+      </view>
+      <view class="row dock">
+        <button class="grow" disabled="{{busy || !dirty}}" bindtap="sync">同步修改</button>
+        <button class="grow primary" disabled="{{busy}}" bindtap="finish">结束训练</button>
+      </view>
+    </block>
+  </block>
+</view>

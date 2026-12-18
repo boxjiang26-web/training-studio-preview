@@ -5,7 +5,8 @@
     "pages/profile/index",
     "pages/login/index",
     "pages/workout-complete/index",
-    "pages/exercise-detail/index"
+    "pages/exercise-detail/index",
+    "pages/coach/index"
   ],
   "darkmode": true,
   "themeLocation": "theme.json",

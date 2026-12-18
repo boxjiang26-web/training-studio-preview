@@ -1,0 +1,40 @@
+.head {
+  padding: 12rpx 0 28rpx;
+}
+button.person {
+  justify-content: space-between;
+  width: 100%;
+  padding: 28rpx 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  border-bottom: 1rpx solid var(--border-subtle);
+}
+.blue {
+  color: var(--accent-strength);
+}
+.set {
+  margin-top: 22rpx;
+  border-top: 1rpx solid var(--border-subtle);
+  padding-top: 20rpx;
+}
+.values {
+  margin-top: 14rpx;
+  font-size: 26rpx;
+}
+.values input {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  padding: 14rpx 4rpx;
+}
+.values button {
+  padding: 12rpx 16rpx;
+}
+.dock {
+  position: sticky;
+  bottom: env(safe-area-inset-bottom);
+  padding: 18rpx;
+  border-radius: 24rpx;
+  background: var(--bg-card);
+}

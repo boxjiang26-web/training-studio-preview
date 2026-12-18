@@ -472,7 +472,9 @@ Page({
     const current = this.data.workout.setLogs[exercise][set][field] ?? 0;
     const limit = field === 'weight' ? 2000 : 3600;
     const next = Math.max(0, Math.min(limit, current + Number(delta)));
-    this.changeSet(position, { [field]: Number(next.toFixed(2)) });
+    this.changeSet(position, { [field]: Number(next.toFixed(
+        field === 'weight' && this.data.workout.setLogs[exercise][set].unit === 'kg' ? 1 : 2,
+      )) });
   },
 
   inputSet(event: WechatMiniprogram.Input<Position & { field: Measure }>) {
@@ -481,7 +483,9 @@ Page({
     const raw = event.detail.value;
     const value = raw === '' || raw === '.' ? null : Number(raw);
     const valid = field === 'weight'
-      ? /^\d*(\.\d{0,2})?$/.test(raw) && Number(raw) <= 2000
+      ? (this.data.workout.setLogs[exercise][set].unit === 'kg'
+          ? /^\d*(\.\d?)?$/.test(raw)
+          : /^\d*(\.\d{0,2})?$/.test(raw)) && Number(raw) <= 2000
       : /^\d*$/.test(raw) && Number(raw) <= 3600;
     if (!valid) {
       return String(this.data.workout.setLogs[exercise][set][field] ?? '');
@@ -495,7 +499,7 @@ Page({
     const entry = this.data.workout.setLogs[position.exercise][position.set];
     const toKg = entry.unit === 'lb';
     const factor = toKg ? LB_TO_KG : 1 / LB_TO_KG;
-    const weight = entry.weight == null ? null : Number((entry.weight * factor).toFixed(2));
+    const weight = entry.weight == null ? null : Number((entry.weight * factor).toFixed(toKg ? 1 : 2));
     if (weight != null && weight > 2000) return notify('换算后超出 2000 lb 上限');
     this.changeSet(position, { weight, unit: toKg ? 'kg' : 'lb' });
   },

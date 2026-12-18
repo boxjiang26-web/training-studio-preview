@@ -260,16 +260,17 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
                       </span>
                     ) : (
                       <div className="record-values">
-                        <input type="number" min="0" max="2000" step="0.01" disabled={busy}
+                        <input type="number" min="0" max="2000" step={entry.unit === 'kg' ? 0.5 : 0.01} disabled={busy}
                           aria-label={name + '实际重量'} placeholder="自重" value={entry.weight ?? ''}
-                          onChange={(e) => edit(i, j, { weight: e.target.value === '' ? null : Number(e.target.value) })} />
+                          onChange={(e) => edit(i, j, { weight: e.target.value === '' ? null
+                            : Number(Number(e.target.value).toFixed(entry.unit === 'kg' ? 1 : 2)) })} />
                         <button className="alt" disabled={busy} aria-label={name + '换算重量单位'}
                           onClick={() => {
                             const pounds = entry.unit === 'lb';
                             const factor = pounds ? LB_TO_KG : 1 / LB_TO_KG;
                             edit(i, j, {
                               unit: pounds ? 'kg' : 'lb',
-                              weight: entry.weight == null ? null : Number((entry.weight * factor).toFixed(2)),
+                              weight: entry.weight == null ? null : Number((entry.weight * factor).toFixed(pounds ? 1 : 2)),
                             });
                           }}>{entry.unit}</button>
                         <span>×</span>

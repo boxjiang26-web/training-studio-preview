@@ -107,10 +107,11 @@ function TargetFields({ target, unit, prefix = '', update }: TargetFieldsProps) 
             type="number"
             min={unit === '%1RM' ? 1 : 0}
             max={unit === '%1RM' ? 200 : 2000}
-            step="0.01"
+            step={unit === 'kg' ? 0.5 : 0.01}
             placeholder={unit}
             value={target.load ?? ''}
-            onChange={(event) => update({ load: event.target.value === '' ? null : Number(event.target.value) })}
+            onChange={(event) => update({ load: event.target.value === '' ? null
+              : Number(Number(event.target.value).toFixed(unit === 'kg' ? 1 : 2)) })}
           />
         </label>
       )}

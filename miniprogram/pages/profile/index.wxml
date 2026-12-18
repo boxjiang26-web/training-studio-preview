@@ -1,4 +1,5 @@
 <view class="screen">
+  <navigator class="coach-entry" url="/pages/coach/index">进入教练工作台 ›</navigator>
   <view wx:if="{{error}}" class="card">
     {{error}}
     <button class="full space" bindtap="refresh">重新加载</button>

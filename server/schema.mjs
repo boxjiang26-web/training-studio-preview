@@ -147,6 +147,15 @@ CREATE TABLE IF NOT EXISTS custom_exercises(
   created TEXT NOT NULL,
   UNIQUE(gym_id, name)
 );
+CREATE TABLE IF NOT EXISTS cycle_templates(
+  id TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  name TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  weeks INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  UNIQUE(gym_id, name)
+);
 CREATE TABLE IF NOT EXISTS training_cycles(
   id TEXT PRIMARY KEY NOT NULL,
   student INTEGER NOT NULL REFERENCES students(id),

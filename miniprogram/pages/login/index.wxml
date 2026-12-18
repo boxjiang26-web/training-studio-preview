@@ -1,4 +1,5 @@
 <view class="screen">
+  <navigator class="coach-entry" url="/pages/coach/index">进入教练工作台 ›</navigator>
   <view class="intro">
     <view class="mark row">
       <view class="stroke"></view>

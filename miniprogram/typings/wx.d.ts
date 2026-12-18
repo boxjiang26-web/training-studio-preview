@@ -17,6 +17,7 @@ declare namespace WechatMiniprogram {
   }
   interface ErrorResult {
     errMsg: string;
+    errno?: number;
   }
   interface Touch {
     touches: Array<{ x: number; y: number; identifier: number }>;
@@ -107,6 +108,7 @@ declare namespace WechatMiniprogram {
   }
   interface RequestOptions<T> {
     url: string;
+    timeout?: number;
     method: 'GET' | 'POST';
     data?: object;
     header: Record<string, string>;

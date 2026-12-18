@@ -14,6 +14,7 @@ const suites = [
   'm3-miniprogram',
   'v21-focus',
   'm4-canvas-poster',
+  'v22-mobile',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

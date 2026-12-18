@@ -9,7 +9,7 @@ import { GENDER_OPTIONS, PAIN_AREAS, TRAINING_LEVELS } from '../server/profile-p
 const root = new URL('../miniprogram/', import.meta.url);
 const read = file => fs.readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n');
 const json = file => JSON.parse(read(file));
-const pages = ['today', 'progress', 'profile', 'login', 'workout-complete', 'exercise-detail'];
+const pages = ['today', 'progress', 'profile', 'login', 'workout-complete', 'exercise-detail', 'coach'];
 
 function auditProject() {
   const project = json('project.config.json');
@@ -130,6 +130,47 @@ function wxAdapter(base) {
   return { wx, navigation, notices, vibrations };
 }
 
+async function verifyNetworkFailures(mp, storage) {
+  const original = wx.request;
+  let calls = 0;
+  try {
+    wx.request = options => {
+      calls++;
+      if (calls === 1) options.fail({ errMsg: 'request:fail timeout' });
+      else options.success({ statusCode: 200, data: { ok: true } });
+    };
+    assert.deepEqual(await mp.request('me'), { ok: true });
+    assert.equal(calls, 2);
+    for (const [message, expected, attempts] of [
+      ['url not in domain list', /合法域名/, 1],
+      ['SSL handshake', /安全连接/, 1],
+      ['ERR_NAME_NOT_RESOLVED', /解析/, 2],
+    ]) {
+      calls = 0;
+      wx.request = options => {
+        calls++;
+        options.fail({ errMsg: message });
+      };
+      await assert.rejects(mp.request('me'), expected);
+      assert.equal(calls, attempts);
+    }
+    calls = 0;
+    wx.request = options => {
+      calls++;
+      options.fail({ errMsg: 'timeout', errno: 123 });
+    };
+    await assert.rejects(mp.request('feedback', {}), /超时.*123/);
+    assert.equal(calls, 1);
+    const pending = mp.request('me');
+    storage.saveSession({ token: 'synthetic' });
+    await assert.rejects(pending, /已切换/);
+    assert.equal(calls, 2);
+  } finally {
+    storage.clearSession();
+    wx.request = original;
+  }
+}
+
 async function lifecycle(api, base, adapter, app, pageMap) {
   const mp = await import('../miniprogram/utils/api.ts');
   const storage = await import('../miniprogram/utils/storage.ts');
@@ -148,6 +189,7 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   assert.equal(config.getApiBaseUrl(), 'http://127.0.0.1:4186');
   config.setApiBaseUrl(base + '/');
   assert.equal(config.getApiBaseUrl(), base);
+  await verifyNetworkFailures(mp, storage);
 
   const a = await api.gym('m3-alpha');
   const b = await api.gym('m3-beta');

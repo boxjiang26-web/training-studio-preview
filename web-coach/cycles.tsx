@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { CycleReview } from './cycle-review';
 import { DraftSession, DraftStatus, identify, useDraftSession, type Draft } from './components/draft-session';
 import { PrescriptionEditor } from './components/prescription-editor';
-import type { AnalyticsResponse, ApiClient, CustomExercise, MeResponse, TrainingCycle } from '../shared/types';
+import type { AnalyticsResponse, ApiClient, CustomExercise, MeResponse, TrainingTemplate, TrainingCycle } from '../shared/types';
 
 function shiftDate(day: string, offsetDays: number): string {
   const date = new Date(day);
@@ -47,6 +47,19 @@ function WeekEditor({
   callCycle,
   onPublish,
 }: WeekProps) {
+  const [dayTemplates, setDayTemplates] = useState<TrainingTemplate[]>([]);
+  const [templateError, setTemplateError] = useState('');
+  useEffect(() => {
+    let active = true;
+    api<{ templates: TrainingTemplate[] }>('coach/templates/list')
+      .then(result => {
+        if (active) setDayTemplates(result.templates);
+      })
+      .catch(error => {
+        if (active) setTemplateError(error.message);
+      });
+    return () => { active = false; };
+  }, [api, scope]);
   const [percent, setPercent] = useState(100);
   const [scaleTarget, setScaleTarget] = useState<'qty' | 'load'>('qty');
   const { draft, busy: updating } = useSyncExternalStore(session.subscribe, session.read);
@@ -96,12 +109,26 @@ function WeekEditor({
               <button onClick={copyWeek}>复用上一周</button>
             </div>
           )}
+          {templateError && <small role="alert">{templateError}</small>}
           {draft.days.map((items, index) => (
             <div className="cycle-day" key={index}>
               <h3>
                 周{'一二三四五六日'[index]} · {shiftDate(weekStart, index)}
                 <small>{items.length ? items.length + ' 个动作' : '休息日'}</small>
               </h3>
+              {!draft.published && dayTemplates.length > 0 && (
+                <select value="" aria-label={shiftDate(weekStart, index) + ' 添加日模板'}
+                  onChange={event => {
+                    const selected = dayTemplates.find(row => row.id === event.target.value);
+                    if (!selected) return;
+                    if (items.length && !confirm('用模板替换当天的动作？')) return;
+                    const replacement = selected.items.map(({ id, ...item }) => identify(item));
+                    session.edit(draft.days.map((row, i) => index === i ? replacement : row));
+                  }}>
+                  <option value="">添加日模板</option>
+                  {dayTemplates.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+                </select>
+              )}
               <PrescriptionEditor
                 api={api}
                 scope={scope}
@@ -130,6 +157,8 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
   const [list, setList] = useState<TrainingCycle[]>([]);
   const [cycleId, setCycleId] = useState('');
   const [weekIdx, setWeekIdx] = useState(0);
+  const [templates, setTemplates] = useState<Array<{ id: string; name: string; weeks: number; goal: string }>>([]);
+  const [templateId, setTemplateId] = useState('');
   const [goal, setGoal] = useState('');
   const [start, setStart] = useState(shiftDate(day, -((new Date(day).getUTCDay() + 6) % 7)));
   const [length, setLength] = useState(4);
@@ -168,6 +197,11 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
     setWeekIdx(0);
   }
 
+  async function refreshTemplates() {
+    const result = await callCycle<{ templates: typeof templates }>('templates');
+    setTemplates(result.templates);
+  }
+
   async function refreshExercises() {
     setMe(await api<MeResponse>('me'));
     window.dispatchEvent(new Event('studio:cycle-library-changed'));
@@ -178,6 +212,7 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
     void runAction(async () => {
       setMe(await api<MeResponse>('me'));
       await refreshList();
+      await refreshTemplates();
       const data = await api<AnalyticsResponse>(
         'coach/student/analytics?student=' + student + '&range=year&day=' + day,
       );
@@ -203,6 +238,17 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
       {message && <output>{message}</output>}
       <fieldset disabled={busy}>
         <legend>新建周期</legend>
+        <label>本馆周期模板
+          <select value={templateId} onChange={event => {
+            const selected = templates.find(item => item.id === event.target.value);
+            setTemplateId(event.target.value);
+            setGoal(selected?.goal ?? '');
+            setLength(selected?.weeks ?? 4);
+          }}>
+            <option value="">空白周期</option>
+            {templates.map(item => <option key={item.id} value={item.id}>{item.name} · {item.weeks} 周</option>)}
+          </select>
+        </label>
         <label>
           周期目标
           <input maxLength={300} value={goal} onChange={(event) => setGoal(event.target.value)} />
@@ -213,14 +259,15 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
         </label>
         <label>
           周期周数
-          <input type="number" min={2} max={52} value={length}
+          <input type="number" min={2} max={52} value={length} disabled={!!templateId}
             onChange={(event) => setLength(Number(event.target.value))} />
         </label>
         <button
           disabled={!goal.trim() || !me}
           onClick={() => runAction(async () => {
-            const created = await callCycle<{ id: string }>('create', { goal, start, weeks: length });
+            const created = await callCycle<{ id: string }>('create', { goal, start, weeks: length, templateId });
             await refreshList(created.id);
+            setTemplateId('');
             setGoal('');
           })}
         >
@@ -230,6 +277,15 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
       {cycle && session && (
         <>
           <div className="editor-row">
+            <button className="alt" disabled={busy} onClick={() => {
+              const title = prompt('保存整套周期为本馆模板，供其他学员复用。请输入模板名', cycle.goal);
+              if (!title?.trim()) return;
+              void runAction(async () => {
+                await callCycle('save-template', { name: title.trim() });
+                await refreshTemplates();
+                setMessage('已保存周期模板，应用后可独立编辑');
+              });
+            }}>另存为周期模板</button>
             <label>
               当前周期
               <select

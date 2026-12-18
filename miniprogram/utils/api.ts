@@ -64,6 +64,25 @@ export function activeStudent(me: Me | null): me is Me {
 
 export class RevisionConflict extends Error {}
 
+function networkFailure(message: string): { text: string; retry: boolean } {
+  if (/not in domain list|domain not configured|合法域名/i.test(message)) {
+    return { text: '微信未允许访问训练服务，请联系管理员检查合法域名', retry: false };
+  }
+  if (/ssl|tls|certificat|证书/i.test(message)) {
+    return { text: '训练服务安全连接失败，请检查系统时间或切换网络', retry: false };
+  }
+  if (/dns|resolve|unknown.host|name.not.resolved/i.test(message)) {
+    return { text: '无法解析训练服务域名，请切换网络后重试', retry: true };
+  }
+  if (/timeout|timed.out|超时/i.test(message)) {
+    return { text: '训练服务响应超时，请稍后重试', retry: true };
+  }
+  if (/offline|disconnected|network is unreachable|无网络/i.test(message)) {
+    return { text: '当前离线，无法连接训练服务，请联网后重试', retry: false };
+  }
+  return { text: '训练服务连接中断，请切换 Wi-Fi 或移动网络后重试', retry: true };
+}
+
 export async function request<T>(path: string, data?: object): Promise<T> {
   if (changingGym) await changingGym;
   const base = getApiBaseUrl();
@@ -72,19 +91,39 @@ export async function request<T>(path: string, data?: object): Promise<T> {
   if (session && path !== 'auth/wechat-login') {
     header.Authorization = 'Bearer ' + session.token;
   }
-  return new Promise((resolve, reject) => {
-    wx.request<T>({
+  function sessionChanged(): boolean {
+    const current = getSession();
+    return base !== getApiBaseUrl() || current?.token !== session?.token ||
+      current?.activeMembership?.gymId !== session?.activeMembership?.gymId ||
+      current?.activeMembership?.studentId !== session?.activeMembership?.studentId;
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    let retryAvailable = !data;
+    function retryRead(): boolean {
+      if (!retryAvailable) return false;
+      retryAvailable = false;
+      setTimeout(() => {
+        if (changingGym || sessionChanged()) {
+          reject(new Error('登录或场馆已切换'));
+          return;
+        }
+        wx.request<T>({ ...options, timeout: 60000 });
+      }, 800);
+      return true;
+    }
+    const options: WechatMiniprogram.RequestOptions<T> = {
       url: base + '/api/mp/' + path,
+      timeout: data ? 90000 : 30000,
       method: data ? 'POST' : 'GET',
       data,
       header,
       success({ statusCode, data: result }) {
-        const current = getSession();
-        if (base !== getApiBaseUrl() || current?.token !== session?.token ||
-            current?.activeMembership?.studentId !== session?.activeMembership?.studentId) {
+        if (sessionChanged()) {
           reject(new Error('登录或场馆已切换'));
           return;
         }
+        if ([502, 503, 504].includes(statusCode) && retryRead()) return;
         if (statusCode === 401) {
           clearSession();
           wx.reLaunch({ url: '/pages/login/index' });
@@ -98,10 +137,14 @@ export async function request<T>(path: string, data?: object): Promise<T> {
         }
         resolve(result);
       },
-      fail() {
-        reject(new Error('无法连接训练服务，请检查网络和服务器地址'));
+      fail(error) {
+        const failure = networkFailure(error?.errMsg || '');
+        if (failure.retry && retryRead()) return;
+        const code = typeof error?.errno === 'number' ? '（' + error.errno + '）' : '';
+        reject(new Error(failure.text + code));
       },
-    });
+    };
+    wx.request<T>(options);
   });
 }
 

@@ -348,7 +348,18 @@ summary {
   flex-shrink: 0;
 }
 
+.move-thumb {
+  float: left;
+  width: clamp(48px, 6vw, 80px);
+  aspect-ratio: 4 / 3;
+  margin-right: 10px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: var(--bg-canvas);
+}
+
 .move-result .move-preview {
+  min-width: 0;
   flex: 1;
   background: transparent;
   color: var(--text-primary);

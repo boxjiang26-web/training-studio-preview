@@ -472,6 +472,10 @@ export function Library({
                   </button>
                 )}
                 <button className="move-preview" onClick={() => setDetail(row)} aria-label={'预览' + row.name}>
+                  {row.poster && (
+                    <img className="move-thumb" alt="" loading="lazy" src={row.poster}
+                      onError={event => { event.currentTarget.hidden = true; }} />
+                  )}
                   <b>{row.name}</b>
                   <small>
                     {[row.custom && '本馆', row.muscles.join('、'), row.equipment.join('、'), row.video && '▶ 演示']

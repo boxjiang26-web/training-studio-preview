@@ -64,7 +64,7 @@ export async function withServer(dir, work) {
   }
 }
 
-function createClient(base, headers = {}) {
+export function createClient(base, headers = {}) {
   async function request(route, body, status = 200) {
     const response = await fetch(base + '/api/' + route, {
       method: body === undefined ? 'GET' : 'POST',

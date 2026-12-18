@@ -28,10 +28,10 @@
     </view>
     <block wx:else>
       <view class="row stepper">
-        <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="-2.5" bindtap="step">−2.5</button>
+        <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="-0.5" bindtap="step">−0.5</button>
         <input class="grow" type="digit" value="{{entry.weight == null ? '' : entry.weight}}" placeholder="自重"
           aria-label="实际重量" data-exercise="{{i}}" data-set="{{j}}" data-field="weight" bindinput="inputSet" />
-        <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="2.5" bindtap="step">+2.5</button>
+        <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="0.5" bindtap="step">+0.5</button>
         <button class="link" aria-label="切换重量单位" data-exercise="{{i}}" data-set="{{j}}" bindtap="toggleUnit">{{entry.unit}} ⇄</button>
       </view>
       <view class="row stepper">

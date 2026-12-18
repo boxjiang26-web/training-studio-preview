@@ -19,7 +19,7 @@ const pidFile = path.join(dataDir, 'server.pid');
 async function isHealthy() {
   try {
     const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1200) });
-    if (res.ok && res.headers.get('x-bodywork-api') !== '2.1') {
+    if (res.ok && res.headers.get('x-bodywork-api') !== '2.2') {
       console.error('此端口仍在运行旧服务。请先停止旧版 Bodywork，再重新启动工作台。');
       process.exit(1);
     }

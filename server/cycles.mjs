@@ -76,7 +76,19 @@ function stripId(item) {
 export async function cycles({ one, all, run }, action, body, person) {
   const student = person.id;
 
+  if (action === 'templates') {
+    const templates = await all(
+      'SELECT id, name, goal, weeks FROM cycle_templates WHERE gym_id=? ORDER BY name', person.gym_id,
+    );
+    return { templates };
+  }
+
   if (action === 'create') {
+    const template = body.templateId && await one(
+      'SELECT * FROM cycle_templates WHERE gym_id=? AND id=?', person.gym_id, body.templateId,
+    );
+    check(!body.templateId || template, '周期模板不存在', 404);
+    if (template) check(body.weeks === template.weeks, '模板周数不匹配');
     check(typeof body.goal === 'string' && body.goal.trim() && body.goal.length <= 300, '请输入周期目标');
     check(
       /^\d{4}-\d{2}-\d{2}$/.test(body.start) &&
@@ -94,6 +106,11 @@ export async function cycles({ one, all, run }, action, body, person) {
       body.start,
       body.weeks,
     );
+    if (template) {
+      for (const { idx, days } of JSON.parse(template.content)) {
+        await run('INSERT INTO cycle_weeks VALUES(?,?,1,0,?)', id, idx, JSON.stringify({ days }));
+      }
+    }
     return { id };
   }
 
@@ -112,6 +129,20 @@ export async function cycles({ one, all, run }, action, body, person) {
     body.cycle || '',
   );
   check(Boolean(cycle), '周期不存在', 404);
+
+  if (action === 'save-template') {
+    const name = typeof body.name === 'string' && body.name.trim();
+    check(name && name.length <= 60, '请输入 1–60 字模板名称');
+    const rows = await all('SELECT idx, days FROM cycle_weeks WHERE cycle=? ORDER BY idx', cycle.id);
+    const weeks = rows.map(row => ({ idx: row.idx, days: unpack(row.days).days }));
+    check(weeks.some(week => week.days.some(day => day.length)), '请先编排至少一个训练日');
+    const id = randomUUID();
+    await run(
+      'INSERT INTO cycle_templates(id,gym_id,name,goal,weeks,content) VALUES(?,?,?,?,?,?)',
+      id, person.gym_id, name, cycle.goal, cycle.weeks, JSON.stringify(weeks),
+    );
+    return { id };
+  }
 
   if (action === 'delete') {
     await run('DELETE FROM cycle_reports WHERE cycle = ?', cycle.id);
