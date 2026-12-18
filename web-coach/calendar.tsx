@@ -15,6 +15,7 @@ export function Calendar({
   sid,
   day,
   choose,
+  postpone,
   version,
   today,
 }: {
@@ -22,6 +23,7 @@ export function Calendar({
   sid: number;
   day: string;
   choose: (day: string) => void;
+  postpone: () => void;
   version: number;
   today: string;
 }) {
@@ -70,6 +72,7 @@ export function Calendar({
           <button className="alt" onClick={() => choose(shift(day, 7))}>
             下一周
           </button>
+          <button onClick={postpone}>计划顺延</button>
         </div>
       </div>
       {error && <aside role="alert">{error}</aside>}

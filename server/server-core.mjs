@@ -505,10 +505,18 @@ async function reschedule(db, student, day, body) {
        AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=p.owner AND day=dates.day)
      ORDER BY dates.day DESC`, student, day, student, day, student, student,
   );
-  const moving = rows.filter(row => (following || row.day === day) && !row.completed && !row.started);
-  check(moving.some(row => row.day === day), '当日没有可顺延的计划或训练已开始', 409);
-  if (body.plan != null) {
-    check(moving.at(-1).plan === body.plan, '计划已更新，请刷新', 409);
+  const afterOnly = body.afterOnly === true;
+  check(body.afterOnly === undefined || typeof body.afterOnly === 'boolean', '顺延范围无效');
+  check(!afterOnly || following, '仅顺延后续时请选择后续计划');
+  const moving = rows.filter(row => {
+    if (row.completed || row.started) return false;
+    return row.day === day ? !afterOnly : following;
+  });
+  if (afterOnly) {
+    check(moving.length > 0, '所选日期之后没有未开始的计划可顺延', 409);
+  } else {
+    check(moving.at(-1)?.day === day, '当天没有可顺延的计划或训练已开始，请刷新', 409);
+    if (body.plan != null) check(moving.at(-1).plan === body.plan, '计划已更新，请刷新', 409);
   }
   const dates = new Set(moving.map(row => row.day));
   const occupied = new Set(rows.map(row => row.day));
@@ -518,7 +526,7 @@ async function reschedule(db, student, day, body) {
     check(!occupied.has(to) || dates.has(to), to + ' 已有安排，未移动任何计划', 409);
     return { from: row.day, to };
   });
-  const digest = createHash('sha256').update(JSON.stringify([student, offset, following, moving])).digest('hex');
+  const digest = createHash('sha256').update(JSON.stringify([student, day, offset, following, afterOnly, moving])).digest('hex');
   if (!version) return { version: digest, moves: moves.reverse() };
   check(version === digest, '计划已变更，请重新预览', 409);
   // Later dates move first so overlapping ranges never overwrite one another.

@@ -7,6 +7,7 @@ import { PrescriptionEditor } from './prescription-editor';
 import { WorkoutRecorder } from './workout-recorder';
 
 interface DayProps {
+  shiftDialog: React.RefObject<HTMLDialogElement | null>;
   latestE1rms: Record<string, number>;
   deskOpen: boolean;
   me: MeResponse;
@@ -30,6 +31,7 @@ function startedExercises(state: DayState): boolean[] | undefined {
 }
 
 export function DayEditor({
+  shiftDialog,
   latestE1rms,
   deskOpen,
   me,
@@ -64,7 +66,7 @@ export function DayEditor({
       return { rev: draft.rev, days: [draft.items], state: { ...state, draft } };
     },
   });
-  const { draft, dirty, busy } = useSyncExternalStore(session.subscribe, session.read);
+  const { draft, dirty, busy, error } = useSyncExternalStore(session.subscribe, session.read);
   const state = draft?.state;
 
   useEffect(() => {
@@ -124,18 +126,23 @@ export function DayEditor({
     });
   }
 
+  const afterOnly = Boolean(state?.feedback || state?.workout || !draft?.days[0].length);
+
   function postpone() {
     void session.run(async () => {
       if (recorder.current && !(await recorder.current.flush())) throw new Error('请先同步训练记录');
-      const payload = { student: sid, day, offset, following, plan: state?.plan?.id };
+      const payload = {
+        student: sid, day, offset, following: afterOnly || following, afterOnly, plan: state?.plan?.id,
+      };
       const { version, moves } = await api<{ version: string; moves: { from: string; to: string }[] }>(
         'reschedule', payload,
       );
       const preview = moves.slice(0, 8).map(move => move.from + ' → ' + move.to).join('\n');
-      if (!confirm('顺延 ' + moves.length + ' 天的安排，保留已开始的记录。\n' + preview +
+      if (!confirm((afterOnly ? '保留当天，仅顺延后续 ' : '顺延 ') + moves.length + ' 个训练日。\n' + preview +
         (moves.length > 8 ? '\n… 最后一天移至 ' + moves[moves.length - 1].to : ''))) return;
       await api('reschedule', { ...payload, version });
-      session.install(await load(), '已顺延至 ' + moves[0].to);
+      shiftDialog.current?.close();
+      session.install(await load(), '已顺延 ' + moves.length + ' 个训练日，首日移至 ' + moves[0].to);
       changed();
     });
   }
@@ -152,8 +159,37 @@ export function DayEditor({
               : hasChanges ? '草稿' : state.plan ? '已发布' : '待编排'}
           </h2>
         </div>
+        <button className="alt" onClick={() => shiftDialog.current?.showModal()}>顺延</button>
         <DraftStatus session={session} />
       </div>
+      <dialog className="shift-dialog" ref={shiftDialog} aria-label="计划顺延"
+        onCancel={event => { if (busy) event.preventDefault(); }}>
+        <h2>计划顺延</h2>
+        <p>{day} · {!state ? '正在读取计划' : state.feedback ? '已完成' : state.workout ? '训练中'
+          : afterOnly ? '当天未安排' : '未开始'}</p>
+        {state && (afterOnly ? (
+          <p>保留当天，仅顺延该日期之后未开始的计划。</p>
+        ) : (
+          <label>顺延范围
+            <select disabled={busy} value={following ? 'all' : 'one'}
+              onChange={event => setFollowing(event.target.value === 'all')}>
+              <option value="one">仅当天</option>
+              <option value="all">当天及以后未开始的计划</option>
+            </select>
+          </label>
+        ))}
+        <label>顺延天数
+          <input type="number" min={1} max={365} disabled={busy} value={offset || ''}
+            onChange={event => setOffset(Number(event.target.value))} />
+        </label>
+        <p>跳过训练中和已完成的日期。遇到排期冲突，整批保持原样。</p>
+        {error && <p role="alert" className="draft-error">{error}</p>}
+        <div className="editor-row">
+          <button className="alt" disabled={busy} onClick={() => shiftDialog.current?.close()}>取消</button>
+          <button disabled={busy || !state || !Number.isInteger(offset) || offset < 1 || offset > 365}
+            onClick={postpone}>预览顺延</button>
+        </div>
+      </dialog>
       {state && (
         <>
           {state.feedback && <p>训练已反馈，处方只读。</p>}
@@ -190,23 +226,6 @@ export function DayEditor({
                 </button>
                 {templateError && <small role="alert">{templateError}</small>}
               </div>
-            )}
-            {!locked && !state.workout && (draft.days[0].length > 0) && (
-              <details>
-                <summary>计划顺延</summary>
-                <div className="editor-row tools">
-                  <label>顺延天数
-                    <input type="number" min={1} max={365} value={offset}
-                      onChange={event => setOffset(Number(event.target.value))} />
-                  </label>
-                  <select aria-label="顺延范围" value={following ? 'all' : 'one'}
-                    onChange={event => setFollowing(event.target.value === 'all')}>
-                    <option value="one">仅当天</option>
-                    <option value="all">当天及以后未开始的计划</option>
-                  </select>
-                  <button onClick={postpone}>预览顺延</button>
-                </div>
-              </details>
             )}
             <PrescriptionEditor
               key={locked ? 'locked' : 'editable'}

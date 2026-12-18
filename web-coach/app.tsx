@@ -74,6 +74,7 @@ function App() {
   const today = formatLocalDate();
   const [selectedStudentId, setSelectedStudentId] = useState(0);
   const [view, setView] = useState<'plan' | 'analytics'>('plan');
+  const shiftDialog = useRef<HTMLDialogElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const [day, setDay] = useState(formatLocalDate());
   const [calendarVersion, setCalendarVersion] = useState(0);
@@ -597,9 +598,11 @@ function App() {
                         day={day}
                         version={calendarVersion}
                         choose={setDay}
+                        postpone={() => shiftDialog.current?.showModal()}
                         today={today}
                       />
                       <DayEditor
+                        shiftDialog={shiftDialog}
                         deskOpen={deskOpen}
                         latestE1rms={strength?.id === selectedStudentId ? strength.values : {}}
                         library={libraryOpen}

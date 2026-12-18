@@ -58,11 +58,25 @@ export default async function verify(api, base) {
   const record = { student, day: next, plan: updated.id, rev: 0, setLogs };
   await mobile('mp/coach/workout', record);
   await coach('reschedule', { ...change, day: next }, 409);
+  const later = { ...change, day: next, afterOnly: true, plan: updated.id };
+  const trainingPreview = await mobile('mp/coach/reschedule', later);
+  assert.deepEqual(trainingPreview.moves, [{ from: last, to: '2026-12-24' }]);
+  await mobile('mp/coach/reschedule', { ...later, version: trainingPreview.version });
+  assert.equal((await learner('mp/day?day=' + next)).workout.setLogs[0][0].done, true);
+  assert.equal((await learner('mp/day?day=' + last)).plan, null);
   await learner('mp/workout', { ...record, setLogs: createInitialSetLogs(updated.items) }, 409);
   await mobile('mp/coach/feedback', { ...record, rev: 1 });
   assert.equal((await learner('mp/day?day=' + next)).feedback.source, 'coach');
   await coach('reschedule', { ...change, day: next }, 409);
 
+  const finishedPreview = await coach('reschedule', later);
+  assert.deepEqual(finishedPreview.moves, [{ from: '2026-12-24', to: '2026-12-25' }]);
+  await coach('reschedule', { ...later, version: finishedPreview.version });
+  assert.equal((await learner('mp/day?day=' + next)).feedback.source, 'coach');
+  await coach('reschedule', { ...later, day: '2026-12-25' }, 409);
+  const emptyPreview = await coach('reschedule', { ...later, day: last, plan: null });
+  assert.deepEqual(emptyPreview.moves, [{ from: '2026-12-25', to: '2026-12-26' }]);
+  await coach.publish(student, last);
   const cycleInput = { student, goal: '训练', weeks: 2, start: day };
   const cycle = (await coach('coach/cycle/create', cycleInput)).id;
   const days = [[item], [], [], [], [], [], []];
@@ -85,6 +99,11 @@ export default async function verify(api, base) {
     page = { ...options, setData(patch) { Object.assign(this.data, patch); } };
   };
   globalThis.wx = {
+    showModal(options) {
+      assert.match(options.content, /保留当天/);
+      options.success({ confirm: true });
+    },
+    showToast() {},
     getStorageSync: key => storage.get(key),
     setStorageSync: (key, value) => storage.set(key, value),
     removeStorageSync: key => storage.delete(key),
@@ -107,6 +126,13 @@ export default async function verify(api, base) {
     page.step({ currentTarget: { dataset: { exercise: 0, set: 0, delta: 0.5 } } });
     await page.save();
     assert.equal((await learner('mp/day?day=' + last)).workout.setLogs[0][0].weight, 0.5);
+    page.toggleShift();
+    page.postpone();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.error, '');
+    assert.equal(page.data.shiftOpen, false);
+    assert.equal(page.data.rows[0][0].weight, 0.5);
+    assert.ok((await learner('mp/day?day=2026-12-26')).plan);
   } finally {
     hooks.deregister();
     delete globalThis.Page;

@@ -39,7 +39,21 @@
         <button class="link" bindtap="back" disabled="{{busy}}">‹ 全部学员</button>
         <button class="link" bindtap="reload" disabled="{{busy}}" loading="{{busy}}">刷新</button>
       </view>
-      <view class="heading space">{{learner.name}} · {{day}}</view>
+      <view class="spread space">
+        <view class="grow"><view class="heading">{{learner.name}}</view>{{day}}</view>
+        <button class="primary" disabled="{{busy}}" bindtap="toggleShift">{{shiftOpen ? '收起' : '计划顺延'}}</button>
+      </view>
+      <view wx:if="{{shiftOpen}}" class="line space">
+        <view wx:if="{{state.feedback || state.workout || !state.plan || dirty}}" class="muted">
+          保留当天，仅顺延该日期之后未开始的计划。
+        </view>
+        <button wx:else class="full" bindtap="scope" disabled="{{busy}}">{{following ? '当天及以后未开始的计划' : '仅当天'}} ⇄</button>
+        <view class="row space">
+          <text>顺延天数</text>
+          <input class="grow" type="number" disabled="{{busy}}" value="{{offset}}" data-key="offset" bindinput="field" />
+        </view>
+        <button class="full space" disabled="{{busy}}" bindtap="postpone">预览顺延</button>
+      </view>
       <view wx:if="{{!state.plan}}" class="muted">当天没有已发布计划。</view>
       <view wx:elif="{{state.feedback}}" class="space">
         已完成 · RPE {{state.feedback.rpe || '未填写'}}
@@ -79,14 +93,6 @@
       </view>
     </view>
     <block wx:if="{{state.plan && !state.feedback}}">
-      <view class="card" wx:if="{{!state.workout && !dirty}}">
-        <view class="heading">计划顺延</view>
-        <view class="row space">
-          <input class="grow" type="number" value="{{offset}}" data-key="offset" bindinput="field" /> 天
-          <button bindtap="scope" disabled="{{busy}}">{{following ? '当天及以后' : '仅当天'}} ⇄</button>
-        </view>
-        <button class="full space" disabled="{{busy}}" bindtap="postpone">预览顺延</button>
-      </view>
       <view class="row dock">
         <button class="grow" disabled="{{busy || !dirty}}" bindtap="sync">同步修改</button>
         <button class="grow primary" disabled="{{busy}}" bindtap="finish">结束训练</button>

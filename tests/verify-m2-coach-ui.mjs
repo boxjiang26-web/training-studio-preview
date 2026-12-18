@@ -28,7 +28,11 @@ async function launchBrowser() {
   const failures = [];
   for (const channel of [...channels, undefined]) {
     try {
-      return await chromium.launch({ channel, headless: true });
+      return await chromium.launch({
+        channel,
+        headless: true,
+        args: ['--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
+      });
     } catch (error) {
       failures.push(error);
     }
@@ -408,12 +412,20 @@ async function verifySharedTraining(page, coach, student) {
   await first.getByLabel('第 1 组热身').check();
   await first.getByLabel('训练方式').selectOption('superset');
   await button(page, '发布计划').click();
+  const shiftDialog = page.getByRole('dialog', { name: '计划顺延' });
+  await button(page, '计划顺延').click();
+  await expect(shiftDialog.getByLabel('顺延范围')).toBeVisible();
+  await button(shiftDialog, '取消').click();
   await button(page, '教练代记').click();
   const recorder = page.locator('.workout-recorder');
   const weight = recorder.getByLabel('哑铃卧推 第1组实际重量');
   await expect(weight).toHaveValue('20');
   await recorder.getByLabel('哑铃卧推 第1组完成').check();
   await expect(first).toContainText('已开始');
+  await button(page, '顺延').click();
+  await expect(shiftDialog).toContainText('保留当天');
+  await expect(shiftDialog.getByLabel('顺延范围')).toHaveCount(0);
+  await button(shiftDialog, '取消').click();
   await expect(button(first, '换动作')).toHaveCount(0);
   await recorder.getByLabel('哑铃卧推 第1组完成').uncheck();
   await expect(recorder).toContainText('已同步');

@@ -67,6 +67,7 @@ Page({
     dirty: false,
     offset: '1',
     following: false,
+    shiftOpen: false,
     search: '',
     matches: [] as string[],
     replacing: -1,
@@ -186,7 +187,9 @@ Page({
   showDay(learner: Learner, state: DayState) {
     const rows = createInitialSetLogs(state.plan?.items ?? [],
       state.feedback?.setLogs ?? state.workout?.setLogs, state.feedback?.sets);
-    this.setData({ learner, state, rows, dirty: false, replacing: -1, following: false });
+    this.setData({
+      learner, state, rows, dirty: false, replacing: -1, following: false, shiftOpen: false,
+    });
   },
 
   select(event: WechatMiniprogram.Tap<{ index: number }>) {
@@ -291,21 +294,33 @@ Page({
     });
   },
 
+  toggleShift() {
+    this.setData({ shiftOpen: !this.data.shiftOpen });
+  },
+
   scope() {
     this.setData({ following: !this.data.following });
   },
 
   postpone() {
     void this.run(async () => {
-      const payload = { ...this.payload(), following: this.data.following, offset: Number(this.data.offset) };
+      const { learner, state, day, dirty, following, offset } = this.data;
+      if (!learner || !state) return;
+      const afterOnly = Boolean(!state.plan || state.workout || state.feedback || dirty);
+      const payload = {
+        student: learner.id, day, plan: state.plan?.id, afterOnly, following: afterOnly || following,
+        offset: Number(offset),
+      };
       const preview = await request<{ version: string; moves: Array<{ to: string }> }>('reschedule', payload);
       const first = preview.moves[0].to;
       const last = preview.moves[preview.moves.length - 1].to;
-      if (!await confirmAction('顺延 ' + preview.moves.length + ' 个训练日，移至 ' + first +
+      const action = afterOnly ? '保留当天，仅顺延后续 ' : '顺延 ';
+      if (!await confirmAction(action + preview.moves.length + ' 个训练日，移至 ' + first +
         (first === last ? '' : ' 至 ' + last) + '？')) return;
       await request('reschedule', { ...payload, version: preview.version });
-      await this.loadRoster();
-      notify('已顺延');
+      if (afterOnly) this.setData({ shiftOpen: false });
+      else await this.loadRoster();
+      notify('已顺延 ' + preview.moves.length + ' 个训练日');
     });
   },
 
