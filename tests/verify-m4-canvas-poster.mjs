@@ -191,7 +191,7 @@ async function testComponents() {
   const listeners = new Set();
   const definitions = [];
   const actions = [];
-  const { ctx, colors } = recordingContext();
+  const { ctx, colors, labels, calls } = recordingContext();
   const node = { getContext: () => ctx };
   globalThis.Component = options => definitions.push(options);
   globalThis.wx = {
@@ -221,9 +221,10 @@ async function testComponents() {
     previewImage: ({ urls }) => actions.push(urls[0]),
     showShareImageMenu: ({ path }) => actions.push('share ' + path),
   };
-  function mount(definition, props, missing = 0) {
+  function mount(definition, props, missing = 0, observer) {
     const host = {
       ...definition.methods,
+      createIntersectionObserver: observer,
       data: { ...definition.data, ...props },
       setData(patch, done) {
         Object.assign(this.data, patch);
@@ -269,6 +270,49 @@ async function testComponents() {
     assert.equal(listeners.size, 0);
 
     const delayed = mount(trends, { points: series([5]), accent: 'volume', kind: 'bar', unit: 'kg' }, 1);
+    const frames = new Map();
+    let nextFrame = 0;
+    node.requestAnimationFrame = callback => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    };
+    node.cancelAnimationFrame = id => frames.delete(id);
+    let visibility;
+    const animated = mount(rings, { sessionPct: 82, setPct: 60 }, 0, () => ({
+      relativeToViewport() {
+        return this;
+      },
+      observe(selector, callback) {
+        assert.equal(selector, '#drawing');
+        visibility = callback;
+      },
+      disconnect() {
+        visibility = undefined;
+      },
+    }));
+    visibility({ intersectionRatio: 0 });
+    assert.equal(frames.size, 0);
+    visibility({ intersectionRatio: 0.5 });
+    assert.equal(visibility, undefined);
+    assert.equal(frames.size, 1);
+    rings.pageLifetimes.hide.call(animated);
+    assert.equal(labels.at(-1), '82%');
+    assert.equal(frames.size, 0);
+    rings.lifetimes.detached.call(animated);
+
+    const line = mount(trends, { points: series([4, 8]), accent: 'strength', kind: 'line', unit: 'kg' });
+    assert.ok(calls.some(call => call.method === 'clip'));
+    const staleFrame = frames.get(nextFrame);
+    line.scrub({ touches: [{ x: 0 }] });
+    assert.equal(line.data.activeReadout, '4 kg');
+    assert.equal(frames.size, 0);
+    const count = calls.length;
+    staleFrame();
+    assert.equal(calls.length, count);
+    trends.lifetimes.detached.call(line);
+    delete node.requestAnimationFrame;
+    delete node.cancelAnimationFrame;
+
     const card = mount(poster, { payload: workout }, 4);
     await new Promise(resolve => setTimeout(resolve, 650));
     assert.equal(delayed.data.canvasError, false);

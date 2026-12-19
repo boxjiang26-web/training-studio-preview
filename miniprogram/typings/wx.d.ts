@@ -66,6 +66,8 @@ declare namespace WechatMiniprogram {
     createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
   }
   interface Canvas {
+    requestAnimationFrame?(callback: () => void): number;
+    cancelAnimationFrame?(frame: number): void;
     width: number;
     height: number;
     getContext(type: '2d'): Canvas2DContext;
@@ -100,7 +102,13 @@ declare namespace WechatMiniprogram {
       value: P[K];
     };
   };
+  interface IntersectionObserver {
+    relativeToViewport(): IntersectionObserver;
+    observe(selector: string, callback: (result: { intersectionRatio: number }) => void): void;
+    disconnect(): void;
+  }
   interface ComponentInstance<P, D> {
+    createIntersectionObserver?(): IntersectionObserver;
     data: D & P;
     properties: P;
     setData(patch: Partial<D>, callback?: () => void): void;
@@ -167,7 +175,10 @@ declare function Component<P extends object, D extends object, M extends object>
     methods: M;
     observers?: Record<string, (...values: never[]) => void>;
     lifetimes?: Partial<Record<'created' | 'attached' | 'ready' | 'moved' | 'detached', () => void>>;
-    pageLifetimes?: { resize?(): void };
+    pageLifetimes?: {
+      resize?(): void;
+      hide?(): void;
+    };
   } & ThisType<WechatMiniprogram.ComponentInstance<P, D> & M>
 ): void;
 declare function getApp<T>(): T;

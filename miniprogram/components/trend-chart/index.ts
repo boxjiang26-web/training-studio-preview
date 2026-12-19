@@ -1,7 +1,7 @@
 import { drawBarChart, drawLineChart, hitTestChartIndex } from '../../utils/canvas-charts';
 import type { Accent, ChartGeometry, ChartOptions } from '../../utils/canvas-charts';
 import type { TrendPoint } from '../../utils/types';
-import { attachSurface, detachSurface, surfaceFor } from '../../utils/chart-surface';
+import { animateSurface, attachSurface, detachSurface, finishAnimation, surfaceFor } from '../../utils/chart-surface';
 
 interface Props {
   points: TrendPoint[];
@@ -22,7 +22,7 @@ interface Readout {
 interface Methods {
   retryCanvas(): void;
   initCanvas(): void;
-  render(index?: number): void;
+  render(index?: number, animate?: boolean): void;
   scrub(event: WechatMiniprogram.Touch): void;
   endScrub(): void;
 }
@@ -41,7 +41,7 @@ Component<Props, Readout, Methods>({
   data: { canvasError: false, activeDay: '', activeReadout: '', activeIndex: -1 },
   observers: {
     'points, kind, accent, unit, domainMin, domainMax'() {
-      this.render();
+      this.render(-1, true);
     },
   },
   lifetimes: {
@@ -54,6 +54,9 @@ Component<Props, Readout, Methods>({
     },
   },
   pageLifetimes: {
+    hide() {
+      finishAnimation(this);
+    },
     resize() {
       this.initCanvas();
     },
@@ -63,9 +66,11 @@ Component<Props, Readout, Methods>({
       this.setData({ canvasError: false }, () => this.initCanvas());
     },
     initCanvas() {
-      attachSurface(this, () => this.render(this.data.activeIndex), () => this.setData({ canvasError: true }));
+      attachSurface(this, animate => this.render(this.data.activeIndex, animate), () => {
+        this.setData({ canvasError: true });
+      });
     },
-    render(index = -1) {
+    render(index = -1, animate = false) {
       const surface = surfaceFor(this);
       if (!surface) return;
       const { context, width, height, theme } = surface;
@@ -78,7 +83,10 @@ Component<Props, Readout, Methods>({
         domainMax: domainMax ?? undefined,
       };
       const draw = kind === 'bar' ? drawBarChart : drawLineChart;
-      geometry.set(this, draw(context, width, height, options));
+      const duration = animate && points.length ? 560 : 0;
+      animateSurface(surface, duration, progress => {
+        geometry.set(this, draw(context, width, height, options, progress));
+      });
       this.setData({
         activeIndex,
         activeDay: current?.day ?? '',
@@ -86,6 +94,7 @@ Component<Props, Readout, Methods>({
       });
     },
     scrub(event) {
+      finishAnimation(this);
       const chart = geometry.get(this);
       const touch = event.touches[0];
       if (!chart || !touch) return;

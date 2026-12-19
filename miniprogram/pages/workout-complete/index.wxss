@@ -3,6 +3,7 @@
 }
 
 .seal {
+  animation: confirm .46s ease-out both;
   margin: 0 auto 24rpx;
   width: 132rpx;
   height: 132rpx;
@@ -14,7 +15,21 @@
   font-weight: 700;
 }
 
-.hero .metric { font-size: 84rpx; }
+.hero .metric {
+  font-size: 84rpx;
+  animation: rise .38s .08s ease-out both;
+}
+
+@keyframes confirm {
+  0% { transform: scale(.74); opacity: 0; }
+  65% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(16rpx); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 .badge {
   background: var(--accent-orange);

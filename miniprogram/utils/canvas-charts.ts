@@ -185,7 +185,7 @@ export function hitTestChartIndex(x: number, geometry: ChartGeometry): number {
   return step ? clamp(Math.floor((x - left) / step), 0, points.length - 1) : 0;
 }
 
-function chartFrame(ctx: Context, width: number, height: number, opts: ChartOptions) {
+function chartFrame(ctx: Context, width: number, height: number, opts: ChartOptions, progress: number) {
   const geometry = computeChartGeometry(opts.points, width, height, opts);
   const { min, max, left, right, top, bottom, points } = geometry;
   const palette = getThemePalette(opts.theme);
@@ -211,29 +211,50 @@ function chartFrame(ctx: Context, width: number, height: number, opts: ChartOpti
     label(ctx, day(0), left, bottom + 15, 10, palette.secondary);
     if (points.length > 1) label(ctx, day(points.length - 1), right, bottom + 15, 10, palette.secondary, 'right');
     const active = points[index];
-    rule(active.x, top, active.x, bottom, color, 0.55);
-    rule(left, active.y, active.x, active.y, color, 0.28);
+    const guide = clamp((progress - 0.85) / 0.15, 0, 1);
+    rule(active.x, top, active.x, bottom, color, 0.55 * guide);
+    rule(left, active.y, active.x, active.y, color, 0.28 * guide);
   }
   return { geometry, color, index };
 }
 
-export function drawBarChart(ctx: Context, width: number, height: number, opts: ChartOptions): ChartGeometry {
+export function drawBarChart(
+  ctx: Context, width: number, height: number, opts: ChartOptions, progress = 1,
+): ChartGeometry {
   ctx.save();
-  const { geometry, color, index } = chartFrame(ctx, width, height, { ...opts, domainMin: opts.domainMin ?? 0 });
+  const { geometry, color, index } = chartFrame(ctx, width, height, {
+    ...opts, domainMin: opts.domainMin ?? 0,
+  }, progress);
   const barWidth = Math.min(34, geometry.step * 0.72);
   geometry.points.forEach(({ x, y }, i) => {
     ctx.globalAlpha = i === index ? 1 : 0.28;
-    box(ctx, x - barWidth / 2, y, barWidth, geometry.bottom - y, 6, color, true);
+    const delay = 0.24 * i / Math.max(1, geometry.points.length - 1);
+    const fraction = clamp((progress - delay) / (1 - delay), 0, 1);
+    const barHeight = (geometry.bottom - y) * fraction;
+    box(ctx, x - barWidth / 2, geometry.bottom - barHeight, barWidth, barHeight, 6, color, true);
   });
   ctx.restore();
   return geometry;
 }
 
-export function drawLineChart(ctx: Context, width: number, height: number, opts: ChartOptions): ChartGeometry {
+export function drawLineChart(
+  ctx: Context, width: number, height: number, opts: ChartOptions, progress = 1,
+): ChartGeometry {
   ctx.save();
-  const { geometry, color, index } = chartFrame(ctx, width, height, opts);
+  const { geometry, color, index } = chartFrame(ctx, width, height, opts, progress);
   const { points, top, bottom } = geometry;
   if (points.length > 1) {
+    if (progress < 1) {
+      const edge = points[0].x + (points[points.length - 1].x - points[0].x) * progress;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(edge, 0);
+      ctx.lineTo(edge, height);
+      ctx.lineTo(0, height);
+      ctx.closePath();
+      ctx.clip();
+    }
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
     const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)).join(',');
     gradient.addColorStop(0, 'rgba(' + rgb + ',0.26)');
@@ -254,14 +275,17 @@ export function drawLineChart(ctx: Context, width: number, height: number, opts:
     ctx.closePath();
     ctx.fillStyle = gradient;
     ctx.fill();
+    if (progress < 1) ctx.restore();
   }
   if (points.length) {
     const { x, y } = points[index];
-    ctx.globalAlpha = 0.18;
-    disc(ctx, x, y, 10, color);
-    ctx.globalAlpha = 1;
-    disc(ctx, x, y, 5.5, color);
-    disc(ctx, x, y, 2.5, getThemePalette(opts.theme).card);
+    const reveal = points.length === 1 ? progress : clamp((progress - 0.85) / 0.15, 0, 1);
+    const pulse = Math.sin(Math.PI * reveal);
+    ctx.globalAlpha = 0.18 * reveal;
+    disc(ctx, x, y, 10 + 6 * pulse, color);
+    ctx.globalAlpha = reveal;
+    disc(ctx, x, y, 5.5 * reveal, color);
+    disc(ctx, x, y, 2.5 * reveal, getThemePalette(opts.theme).card);
   }
   ctx.restore();
   return geometry;

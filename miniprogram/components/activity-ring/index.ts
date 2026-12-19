@@ -1,5 +1,5 @@
 import { drawActivityRings } from '../../utils/canvas-charts';
-import { attachSurface, detachSurface, surfaceFor } from '../../utils/chart-surface';
+import { animateSurface, attachSurface, detachSurface, finishAnimation, surfaceFor } from '../../utils/chart-surface';
 
 interface Props {
   sessionPct: number;
@@ -7,7 +7,7 @@ interface Props {
 }
 
 interface Methods {
-  render(): void;
+  render(animate?: boolean): void;
   retryCanvas(): void;
   initCanvas(): void;
 }
@@ -20,7 +20,7 @@ Component<Props, { canvasError: boolean }, Methods>({
   data: { canvasError: false },
   observers: {
     'sessionPct, setPct'() {
-      this.render();
+      this.render(true);
     },
   },
   lifetimes: {
@@ -32,6 +32,9 @@ Component<Props, { canvasError: boolean }, Methods>({
     },
   },
   pageLifetimes: {
+    hide() {
+      finishAnimation(this);
+    },
     resize() {
       this.initCanvas();
     },
@@ -41,17 +44,21 @@ Component<Props, { canvasError: boolean }, Methods>({
       this.setData({ canvasError: false }, () => this.initCanvas());
     },
     initCanvas() {
-      attachSurface(this, () => this.render(), () => this.setData({ canvasError: true }));
+      attachSurface(this, animate => this.render(animate), () => this.setData({ canvasError: true }));
     },
-    render() {
+    render(animate = false) {
       const surface = surfaceFor(this);
       if (!surface) return;
       const { context, width, height, theme } = surface;
-      context.clearRect(0, 0, width, height);
-      drawActivityRings(context, width, height, {
-        theme,
-        sessionPct: this.data.sessionPct,
-        setPct: this.data.setPct ?? undefined,
+      const { sessionPct, setPct } = this.data;
+      const duration = animate && (sessionPct || setPct) ? 760 : 0;
+      animateSurface(surface, duration, progress => {
+        context.clearRect(0, 0, width, height);
+        drawActivityRings(context, width, height, {
+          theme,
+          sessionPct: sessionPct * progress,
+          setPct: setPct == null ? undefined : setPct * progress,
+        });
       });
     },
   },
