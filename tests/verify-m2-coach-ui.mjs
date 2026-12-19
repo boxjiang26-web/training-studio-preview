@@ -284,6 +284,7 @@ async function verifyAnalytics(page, student) {
     ['年', 'year'],
     ['周', 'week'],
   ]) {
+    await page.emulateMedia({ reducedMotion: range === 'quarter' ? 'reduce' : 'no-preference' });
     const response = page.waitForResponse((res) =>
       res.url().endsWith(`/api/coach/student/analytics?student=${student}&range=${range}&day=${today}`),
     );
@@ -294,6 +295,40 @@ async function verifyAnalytics(page, student) {
     await expect(panel.locator('.health-card')).toHaveCount(4);
     await expect(panel.locator('svg[role="slider"]')).toHaveCount(4);
     await expect(panel.getByRole('img', { name: '课次 100%，组数 100%' })).toBeVisible();
+    if (range === 'month') {
+      // Compare two progress values in the same browser task, independent of machine speed.
+      const samples = await panel.evaluate(root => {
+        const ring = root.querySelector('.activity-ring circle[pathLength]');
+        const bar = root.querySelector('.chart-bar');
+        const trace = root.querySelector('.chart-trace');
+        const charts = [ring, bar, trace].map(node => node.ownerSVGElement);
+        const original = charts.map(chart => chart.style.getPropertyValue('--chart-progress'));
+        const values = [0.25, 0.75].map(progress => {
+          for (const chart of charts) chart.style.setProperty('--chart-progress', String(progress));
+          return {
+            offset: parseFloat(getComputedStyle(ring).strokeDashoffset),
+            scale: new DOMMatrix(getComputedStyle(bar).transform).d,
+            clip: getComputedStyle(trace).clipPath,
+          };
+        });
+        charts.forEach((chart, index) => chart.style.setProperty('--chart-progress', original[index]));
+        return values;
+      });
+      assert.deepEqual(samples.map(sample => sample.offset), [75, 25]);
+      assert.deepEqual(samples.map(sample => sample.scale), [0.25, 0.75]);
+      assert.notEqual(samples[0].clip, samples[1].clip);
+      const ring = panel.locator('.activity-ring');
+      await ring.scrollIntoViewIfNeeded();
+      await expect(ring.locator('text')).toHaveText('100%');
+      await expect(ring.locator('circle[pathLength]').first()).toHaveCSS('stroke-dashoffset', '0px');
+      const bars = panel.getByRole('slider', { name: '场次总吨位' });
+      await bars.focus();
+      assert.equal(await bars.evaluate(svg => svg.style.getPropertyValue('--chart-progress')), '');
+    }
+    if (range === 'quarter') {
+      await expect(panel.locator('svg[style*="--chart-progress"]')).toHaveCount(0);
+      await expect(panel.locator('.activity-ring text')).toHaveText('100%');
+    }
     await expect(panel.locator('.highlights')).toContainText('预估 1RM 提升 12 kg');
     await expect(panel).toContainText('连续达标 1 周');
     await expect(panel).toContainText('完成 8 / 8 组');

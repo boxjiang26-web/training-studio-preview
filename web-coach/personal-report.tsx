@@ -1,3 +1,4 @@
+import { useChartMotion } from './components/chart-motion';
 import React, { useMemo, useRef, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import type { ApiClient, AssessmentRow, Student } from '../shared/types';
@@ -185,6 +186,12 @@ function buildTrendCharts(report: PersonalReportResponse) {
     });
 }
 
+function ReportTrend({ label, canvas }: { label: string; canvas: HTMLCanvasElement }) {
+  const { ref } = useChartMotion<HTMLImageElement>(label, 560);
+  const src = useMemo(() => canvas.toDataURL(), [canvas]);
+  return <img ref={ref} className="report-trend" width="1000" height="180" src={src} alt={label + '趋势'} />;
+}
+
 function exportPdf(
   rows: Array<[string, string]>,
   report: PersonalReportResponse,
@@ -363,12 +370,7 @@ export function PersonalReport({ api, students, sid, day }: PersonalReportProps)
             <button onClick={() => exportPdf(rows, report, charts)}>导出 PDF</button>
             <div>
               {charts.map((chart) => (
-                <img
-                  key={chart.label}
-                  style={{ width: '100%', display: 'block', marginTop: 8 }}
-                  src={chart.canvas.toDataURL()}
-                  alt={chart.label + '趋势'}
-                />
+                <ReportTrend key={chart.label} label={chart.label} canvas={chart.canvas} />
               ))}
             </div>
             <table>

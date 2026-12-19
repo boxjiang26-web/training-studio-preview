@@ -1,3 +1,4 @@
+import { useChartMotion } from './chart-motion';
 import React, { useId, useState } from 'react';
 import type { TrendPoint } from '../../shared/types';
 
@@ -8,6 +9,8 @@ interface RingProps {
 }
 
 export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
+  const { ref, counter } = useChartMotion<SVGSVGElement>(label + ':' + (innerPercent ?? ''), 760, percent);
+
   function ring(radius: number, value: number, color: string) {
     return (
       <g fill="none" stroke={color} strokeWidth="9" transform="rotate(-90 60 60)">
@@ -18,7 +21,8 @@ export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
             cy="60"
             r={radius}
             pathLength="100"
-            strokeDasharray={`${Math.min(value, 100)} 100`}
+            strokeDasharray="100 100"
+            style={{ strokeDashoffset: `calc(100px - ${Math.min(value, 100)}px * var(--chart-progress, 1))` }}
             strokeLinecap="round"
           />
         )}
@@ -29,6 +33,7 @@ export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
   const detail = innerPercent == null ? '' : `，组数 ${innerPercent}%`;
   return (
     <svg
+      ref={ref}
       className="activity-ring"
       role="img"
       aria-label={`${label} ${percent}%${detail}`}
@@ -37,6 +42,7 @@ export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
       {ring(54, percent, 'var(--accent-ring)')}
       {innerPercent != null && ring(42, innerPercent, 'var(--accent-strength)')}
       <text
+        ref={counter}
         x="60"
         y="61"
         textAnchor="middle"
@@ -45,7 +51,7 @@ export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
         fontWeight="700"
         fontSize={innerPercent == null ? 26 : 21}
       >
-        {percent}%
+        {percent + '%'}
       </text>
     </svg>
   );
@@ -78,6 +84,8 @@ function TrendChart({
   domain?: [number, number];
 }) {
   const gradient = useId();
+  const series = points.map(point => point.day + '=' + point.value).join(',');
+  const { ref } = useChartMotion<SVGSVGElement>(series, 560);
   const [selectedDay, setSelectedDay] = useState<string>();
   if (points.length === 0) {
     return (
@@ -154,6 +162,7 @@ function TrendChart({
       <div className="chart-body">
         <svg
           viewBox={`0 0 ${width} ${height}`}
+          ref={ref}
           role="slider"
           aria-label={label}
           aria-valuemin={1}
@@ -170,12 +179,15 @@ function TrendChart({
           ))}
           {isBar ? (
             positions.map(({ x, y }, i) => {
+              const delay = 0.24 * i / Math.max(1, last);
               const bottom = height - inset;
               const barHeight = bottom - y;
               const radius = Math.min(5, barWidth / 2, barHeight);
               return (
                 <path
                   key={points[i].day}
+                  className="chart-bar"
+                  style={{ transform: `scaleY(clamp(0, (var(--chart-progress, 1) - ${delay}) / ${1 - delay}, 1))` }}
                   fill={color}
                   opacity={i === index ? 1 : 0.48}
                   d={`M ${x - barWidth / 2} ${bottom} v ${radius - barHeight}
@@ -193,34 +205,37 @@ function TrendChart({
                 </linearGradient>
               </defs>
               {last > 0 && (
-                <>
+                <g className="chart-trace">
                   <path d={`${line} V ${height - inset} H ${inset} Z`} fill={`url(#${gradient})`} />
                   <path d={line} stroke={color} strokeWidth="2.5" fill="none" />
-                </>
+                  {points.length <= 32 &&
+                    positions.map(({ x, y }, i) => (
+                      <circle key={points[i].day} cx={x} cy={y} r="3" fill={color} />
+                    ))}
+                </g>
               )}
-              {points.length <= 32 &&
-                positions.map(({ x, y }, i) => (
-                  <circle key={points[i].day} cx={x} cy={y} r="3" fill={color} />
-                ))}
             </>
           )}
-          <line
-            x1={positions[index].x}
-            x2={positions[index].x}
-            y1="0"
-            y2={height - inset}
-            stroke="var(--text-secondary)"
-            strokeDasharray="3 4"
-            opacity=".65"
-          />
-          <circle
-            cx={positions[index].x}
-            cy={positions[index].y}
-            r="5"
-            fill={color}
-            stroke="var(--bg-card)"
-            strokeWidth="2"
-          />
+          <g className={last === 0 && !isBar ? 'chart-single' : 'chart-marker'}>
+            <line
+              x1={positions[index].x}
+              x2={positions[index].x}
+              y1="0"
+              y2={height - inset}
+              stroke="var(--text-secondary)"
+              strokeDasharray="3 4"
+              opacity=".65"
+            />
+            <circle className="chart-halo" cx={positions[index].x} cy={positions[index].y} r="10" fill={color} />
+            <circle
+              cx={positions[index].x}
+              cy={positions[index].y}
+              r="5"
+              fill={color}
+              stroke="var(--bg-card)"
+              strokeWidth="2"
+            />
+          </g>
         </svg>
         <div className="chart-axis">
           <span>{numberFormat.format(max)}</span>

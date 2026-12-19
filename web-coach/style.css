@@ -983,6 +983,34 @@ main.coach-container {
   align-items: stretch;
   gap: 6px;
 }
+.chart-bar {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.chart-trace,
+.report-trend {
+  clip-path: inset(0 calc(100% - 100% * var(--chart-progress, 1)) 0 0);
+}
+.chart-marker {
+  --reveal: clamp(0, (var(--chart-progress, 1) - .85) / .15, 1);
+  opacity: var(--reveal);
+}
+.chart-single {
+  --reveal: var(--chart-progress, 1);
+  opacity: var(--reveal);
+}
+.chart-halo {
+  opacity: .18;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(calc(1 + 2.4 * var(--reveal) * (1 - var(--reveal))));
+}
+.report-trend {
+  display: block;
+  height: auto;
+  width: 100%;
+  margin-top: 8px;
+}
 .chart-body svg {
   width: 100%;
   min-width: 0;
