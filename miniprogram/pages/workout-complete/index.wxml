@@ -8,7 +8,7 @@
   </view>
   <view wx:if="{{result.newPrs.length}}" class="card celebration">
     <view class="heading orange">刷新 {{result.newPrs.length}} 项个人纪录！</view>
-    <view class="row space" wx:for="{{result.newPrs}}">
+    <view class="row space" wx:for="{{result.newPrs}}" wx:if="{{expanded || index < 3}}">
       <text class="badge">PR</text>
       <view class="grow">
         <view>{{item.exercise}}</view>
@@ -19,6 +19,9 @@
         <view class="orange">{{item.delta === null ? '首次达成' : '+' + item.delta + ' ' + item.unit}}</view>
       </view>
     </view>
+    <button wx:if="{{result.newPrs.length > 3}}" class="link full" bindtap="toggleRecords">
+      {{expanded ? '收起' : '查看全部 ' + result.newPrs.length + ' 项'}}
+    </button>
   </view>
   <view class="card">
     <view class="spread">

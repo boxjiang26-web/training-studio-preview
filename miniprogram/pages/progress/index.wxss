@@ -29,3 +29,31 @@
   padding: 0 0 24rpx 24rpx;
   border-left: 4rpx solid var(--accent-recovery);
 }
+
+.best {
+  margin: 18rpx 0;
+  padding: 20rpx 24rpx;
+  border-radius: 24rpx;
+  background: var(--bg-elevated);
+}
+
+.best-name {
+  font-weight: 600;
+  margin-bottom: 12rpx;
+}
+
+.best-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+
+.best-stat {
+  flex: 1 0 42%;
+  font-variant-numeric: tabular-nums;
+}
+
+.best-value {
+  font-size: 36rpx;
+  font-weight: 600;
+}

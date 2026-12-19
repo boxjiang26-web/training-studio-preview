@@ -926,11 +926,23 @@ main.coach-container {
 .exercise-choice select {
   flex: 1;
 }
+.best-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.best-metrics small {
+  display: block;
+  margin-top: 3px;
+}
 .record-list,
 .pain-history {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.pain-history {
   max-height: 360px;
   overflow: auto;
 }

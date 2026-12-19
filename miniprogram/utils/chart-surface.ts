@@ -22,7 +22,33 @@ export function detachSurface(host: Host): void {
   bindings.delete(host);
 }
 
-export function attachSurface(host: Host, render: () => void): void {
+export function findCanvas(
+  host: Host,
+  current: () => boolean,
+  ready: (result: WechatMiniprogram.CanvasNode) => void,
+  failed: () => void,
+): void {
+  function query(attempt: number): void {
+    if (!current()) return;
+    host.createSelectorQuery().select('#drawing').fields({ node: true, size: true }, result => {
+      if (!current()) return;
+      if (result?.node && result.width > 0 && result.height > 0) {
+        try {
+          ready(result);
+        } catch {
+          failed();
+        }
+      } else if (attempt < 3) {
+        setTimeout(() => query(attempt + 1), 80 * (attempt + 1));
+      } else {
+        failed();
+      }
+    }).exec();
+  }
+  query(0);
+}
+
+export function attachSurface(host: Host, render: () => void, failed: () => void): void {
   detachSurface(host);
   const binding: Binding = {
     listener({ theme }) {
@@ -34,8 +60,7 @@ export function attachSurface(host: Host, render: () => void): void {
   };
   bindings.set(host, binding);
   wx.onThemeChange?.(binding.listener);
-  host.createSelectorQuery().select('canvas').fields({ node: true, size: true }, result => {
-    if (!result || bindings.get(host) !== binding) return;
+  findCanvas(host, () => bindings.get(host) === binding, result => {
     const { node, width, height } = result;
     const dpr = wx.getWindowInfo?.().pixelRatio || 1;
     node.width = Math.round(width * dpr);
@@ -44,7 +69,7 @@ export function attachSurface(host: Host, render: () => void): void {
     context.scale(dpr, dpr);
     binding.surface = { context, width, height, theme: resolveSystemTheme() };
     render();
-  }).exec();
+  }, failed);
 }
 
 export function surfaceFor(host: Host): Surface | undefined {

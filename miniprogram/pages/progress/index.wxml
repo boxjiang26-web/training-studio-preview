@@ -46,15 +46,26 @@
       </picker>
       <view class="muted space">Epley 预估 1RM · 每次训练的最佳负重组</view>
       <trend-chart points="{{strength}}" kind="line" accent="strength" unit="kg" />
-      <view class="heading orange line">个人 PR 荣誉榜</view>
-      <view wx:for="{{summary.records}}" class="spread space">
-        <view class="grow">
-          <view>{{item.exercise}} · {{names[item.kind]}}</view>
-          <view class="muted">{{item.day}}</view>
-        </view>
-        <text>{{item.value}} {{item.unit}}</text>
+      <view class="spread line">
+        <text class="heading orange">个人最佳</text>
+        <text class="muted">历史 · {{recordTotal}} 个动作 · {{summary.recordCount}} 项</text>
       </view>
-      <view wx:if="{{!summary.records.length}}" class="muted">暂无个人纪录</view>
+      <view wx:for="{{visibleRecords}}" wx:key="exercise" wx:for-item="group" class="best">
+        <view class="best-name">{{group.exercise}}</view>
+        <view class="best-metrics">
+          <view wx:for="{{group.records}}" wx:key="kind" class="best-stat">
+            <view class="muted">{{names[item.kind]}}</view>
+            <view><text class="best-value">{{item.value}}</text> {{item.unit}}</view>
+            <view class="muted">{{item.day}}</view>
+          </view>
+        </view>
+      </view>
+      <view wx:if="{{recordTotal > 3}}" class="spread">
+        <button class="link" disabled="{{!recordPage}}" data-delta="-1" bindtap="turnRecords">上一页</button>
+        <text class="muted">{{recordPage * 3 + 1}}–{{(recordPage + 1) * 3 > recordTotal ? recordTotal : (recordPage + 1) * 3}} / {{recordTotal}}</text>
+        <button class="link" disabled="{{(recordPage + 1) * 3 >= recordTotal}}" data-delta="1" bindtap="turnRecords">下一页</button>
+      </view>
+      <view wx:if="{{!recordTotal}}" class="muted">暂无个人纪录</view>
     </view>
 
     <view class="card">

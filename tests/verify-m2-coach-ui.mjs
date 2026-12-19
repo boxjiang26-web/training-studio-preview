@@ -227,6 +227,9 @@ async function verifyOverview(page) {
   await expect(overview.locator('.kpi-progress')).toHaveText('1 / 0');
   await expect(overview.locator('.kpi-risk')).toHaveText('4');
   await expect(overview.locator('.kpi-pr')).toHaveText('8');
+  await expect(wall.locator('.record-wall button')).toHaveCount(4);
+  await wall.getByRole('button', { name: '查看全部 8 项纪录' }).click();
+  await expect(wall.locator('.record-wall button')).toHaveCount(8);
   await expect(wall).toContainText('预估 1RM · 96 kg');
   await expect(wall).toContainText('+12 kg');
   await expect(wall).toContainText('最大重量 · 80 kg');

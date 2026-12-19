@@ -148,7 +148,7 @@ function auditTemplates() {
   for (const file of paths) {
     for (const ext of ['ts', 'wxml', 'wxss', 'json']) assert.ok(read(file + '.' + ext).trim());
     assert.equal(JSON.parse(read(file + '.json')).component, true);
-    assert.match(read(file + '.wxml'), /<canvas[^>]+type="2d"/);
+    assert.match(read(file + '.wxml'), /<canvas[^>]+id="drawing"[^>]+type="2d"/);
   }
   for (const [page, extra] of [['progress', 'trend-chart'], ['workout-complete', 'share-poster']]) {
     const file = 'pages/' + page + '/index';
@@ -221,18 +221,22 @@ async function testComponents() {
     previewImage: ({ urls }) => actions.push(urls[0]),
     showShareImageMenu: ({ path }) => actions.push('share ' + path),
   };
-  function mount(definition, props) {
+  function mount(definition, props, missing = 0) {
     const host = {
       ...definition.methods,
       data: { ...definition.data, ...props },
-      setData(patch) {
+      setData(patch, done) {
         Object.assign(this.data, patch);
+        done?.();
       },
       createSelectorQuery() {
         return {
-          select: () => ({
-            fields: (_, callback) => ({ exec: () => callback({ node, width: 320, height: 150 }) }),
-          }),
+          select(selector) {
+            assert.equal(selector, '#drawing');
+            return {
+              fields: (_, callback) => ({ exec: () => callback(missing-- > 0 ? null : { node, width: 320, height: 150 }) }),
+            };
+          },
         };
       },
     };
@@ -264,7 +268,16 @@ async function testComponents() {
     trends.lifetimes.detached.call(chart);
     assert.equal(listeners.size, 0);
 
-    const card = mount(poster, { payload: workout });
+    const delayed = mount(trends, { points: series([5]), accent: 'volume', kind: 'bar', unit: 'kg' }, 1);
+    const card = mount(poster, { payload: workout }, 4);
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(delayed.data.canvasError, false);
+    assert.equal(delayed.data.activeReadout, '5 kg');
+    trends.lifetimes.detached.call(delayed);
+    assert.equal(card.data.canvasError, true);
+    assert.equal(card.data.ready, false);
+    card.retryCanvas();
+    assert.equal(card.data.ready, true);
     const event = dataset => ({ currentTarget: { dataset } });
     assert.equal(card.data.theme, 'dark');
     assert.deepEqual([node.width, node.height], [750, 1240]);

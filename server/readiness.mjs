@@ -21,12 +21,13 @@ export function isLowReadiness(row) {
   return row.score <= 2.5 || row.sleep <= 1 || row.fatigue <= 1 || row.soreness <= 1;
 }
 
-export async function handleReadiness({ one, all, run }, url, body, student, isPost) {
+export async function handleReadiness({ one, all, run }, url, body, student, isPost, includeHistory = true) {
   const sid = student.id;
   if (!isPost) {
     const day = String(url.searchParams.get('day') || '');
     if (day) check(isValidDate(day), '日期无效');
     const today = day ? await one('SELECT * FROM readiness WHERE student = ? AND day = ?', sid, day) : null;
+    if (!includeHistory) return { today: today || null, history: [] };
     const history = await all(
       'SELECT day, sleep, fatigue, soreness, mood, note, score, updated FROM readiness WHERE student = ? ORDER BY day DESC LIMIT 14',
       sid,

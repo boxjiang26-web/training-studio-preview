@@ -3,7 +3,8 @@
   <text>{{activeDay}}</text>
 </view>
 <view class="plot">
-  <canvas class="chart" type="2d" bindtouchstart="scrub" bindtouchmove="scrub"
+  <canvas id="drawing" wx:if="{{!canvasError}}" class="chart" type="2d" bindtouchstart="scrub" bindtouchmove="scrub"
     bindtouchend="endScrub" bindtouchcancel="endScrub" />
-  <view wx:if="{{!points.length}}" class="empty">本期暂无记录</view>
+  <button wx:if="{{canvasError}}" class="retry" bindtap="retryCanvas">加载失败，点此重试</button>
+  <view wx:if="{{!points.length && !canvasError}}" class="empty">本期暂无记录</view>
 </view>

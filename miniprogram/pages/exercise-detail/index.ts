@@ -16,14 +16,23 @@ const categories: Record<string, string> = {
   basic: '基础动作',
 };
 
-function describe(row: Exercise) {
+function actionName(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch (error) {
+    if (error instanceof URIError) return value;
+    throw error;
+  }
+}
+
+function describe(row: Exercise, base: string) {
   const category = categories[row.category] || row.category;
   const muscles = row.muscles.join('、');
   const equipment = row.equipment.join('、');
   return {
     ...row, category, muscles, equipment,
     search: [row.name, row.en, category, muscles, equipment].join(' ').toLowerCase(),
-    gif: row.video ? getApiBaseUrl() + '/exercise-preview/' + row.id + '.gif' : '',
+    gif: row.video ? base + '/exercise-preview/' + row.id + '.gif' : '',
   };
 }
 
@@ -52,20 +61,25 @@ Page({
     void this.load();
   },
 
-  async load() {
+  async load(): Promise<void> {
     this.setData({ loading: true, error: '' });
     try {
-      const { catalog, customExercises, moves } = await getExercises();
+      const name = actionName(this.initialName);
+      const { catalog, customExercises, moves } = await getExercises(name);
+      const base = getApiBaseUrl();
       const rows: Exercise[] = [...customExercises, ...catalog];
       for (const name of moves) {
         if (!rows.some(row => row.name === name)) {
           rows.push({ id: 'basic-' + name, name, category: 'basic', muscles: [], equipment: [] });
         }
       }
-      this.catalog = rows.map(describe);
+      this.catalog = rows.map(row => describe(row, base));
+      if (name && !this.catalog.some(row => row.name === name)) {
+        this.initialName = '';
+        return await this.load();
+      }
       const groups = ['全部', ...new Set(this.catalog.map(row => row.category))];
-      const name = this.initialName;
-      const detail = this.catalog.find(row => row.name === name || encodeURIComponent(row.name) === name);
+      const detail = this.catalog.find(row => row.name === name);
       this.setData({ groups, loading: false, detail: detail ?? null });
       this.filter();
     } catch (error) {
@@ -102,7 +116,11 @@ Page({
   },
 
   browse() {
-    this.setData({ detail: null });
+    this.setData({ detail: null, failed: false, gif: false });
+    if (this.initialName) {
+      this.initialName = '';
+      void this.load();
+    }
   },
 
   switchMedia(event: WechatMiniprogram.Tap) {

@@ -5,6 +5,7 @@ import type { StudioApp } from '../../utils/navigation';
 Page({
   data: {
     result: null as StudioApp['completion'],
+    expanded: false,
     names: PR_NAMES,
   },
 
@@ -19,6 +20,10 @@ Page({
   onUnload() {
     const app = getApp<StudioApp>();
     if (app.completion?.id === this.data.result?.id) app.completion = null;
+  },
+
+  toggleRecords() {
+    this.setData({ expanded: !this.data.expanded });
   },
 
   progress() {

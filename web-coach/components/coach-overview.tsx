@@ -102,6 +102,7 @@ export function CoachOverview({
 }: CoachOverviewProps) {
   const [data, setData] = useState<OverviewData>();
   const [error, setError] = useState('');
+  const [showAllRecords, setShowAllRecords] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [churnDays, setChurnDays] = useState<7 | 14 | 30>(7);
 
@@ -235,7 +236,7 @@ export function CoachOverview({
           <small>近 7 日暂无新纪录</small>
         ) : (
           <div className="record-wall">
-            {recentPrs.map((record) => (
+            {(showAllRecords ? recentPrs : recentPrs.slice(0, 4)).map((record) => (
               <button
                 key={JSON.stringify([record.id, record.day, record.exercise, record.kind])}
                 onClick={() => onSelectStudent(record.id, record.day)}
@@ -245,6 +246,11 @@ export function CoachOverview({
               </button>
             ))}
           </div>
+        )}
+        {recentPrs.length > 4 && (
+          <button aria-expanded={showAllRecords} onClick={() => setShowAllRecords(!showAllRecords)}>
+            {showAllRecords ? '收起' : '查看全部 ' + recentPrs.length + ' 项纪录'}
+          </button>
         )}
       </section>
     </div>

@@ -13,10 +13,12 @@ type Memberships = {
 type GymChange = Memberships & { ok: true; activeGym: Gym };
 type GymBrand = Pick<Gym, 'name' | 'logoUrl' | 'slogan'>;
 type Profile = { profile: StudentProfile | null; weeklyGoal: number; profileRev: string };
-export type Me = Memberships & Profile & {
+export type TodayIdentity = Memberships & {
   user: User;
   gymBrand: GymBrand;
   coachName: string;
+};
+export type Me = TodayIdentity & Profile & {
   moves: string[];
   customExercises: CustomExercise[];
 };
@@ -55,7 +57,7 @@ export interface Exercise {
 // Switching tabs is possible while the server is changing the session's active gym.
 let changingGym: Promise<GymChange> | null = null;
 
-export function activeStudent(me: Me | null): me is Me {
+export function activeStudent<T extends TodayIdentity>(me: T | null): me is T {
   const session = getSession();
   return Boolean(me && !changingGym && session?.user.id === me.user.id &&
     session.activeMembership?.gymId === me.activeMembership.gymId &&
@@ -201,6 +203,25 @@ export function getCalendar(day: string): Promise<CalendarResponse> {
   return request('calendar?day=' + day);
 }
 
+interface Overview {
+  me: TodayIdentity;
+  days: CalendarResponse['days'];
+  today: ReadinessRow | null;
+}
+
+export async function getToday(day: string, weekStart: string) {
+  const state = await request<DayState & { overview?: Overview }>('day?day=' + day + '&weekStart=' + weekStart);
+  if (state.overview) {
+    const { user, memberships, activeMembership } = state.overview.me;
+    const session = getSession();
+    if (session) saveSession({ token: session.token, user, memberships, activeMembership });
+    return { state, ...state.overview };
+  }
+  // Older servers return just the day until the API deployment completes.
+  const [me, calendar, readiness] = await Promise.all([getMe(), getCalendar(weekStart), getReadiness(day)]);
+  return { state, me, days: calendar.days, today: readiness.today };
+}
+
 export function getDay(day: string): Promise<DayState> {
   return request('day?day=' + day);
 }
@@ -242,8 +263,26 @@ export function getCycleReports(): Promise<CycleReport[]> {
   return request('cycle-reports');
 }
 
-export function getExercises(): Promise<{
-  moves: string[]; catalog: Exercise[]; customExercises: CustomExercise[];
-}> {
-  return request('exercises');
+interface ExerciseList {
+  moves: string[];
+  catalog: Exercise[];
+  customExercises: CustomExercise[];
+}
+
+let builtins: { base: string; version: string; catalog: Exercise[] } | undefined;
+
+export async function getExercises(name = ''): Promise<ExerciseList> {
+  const base = getApiBaseUrl();
+  const cached = builtins?.base === base ? builtins : undefined;
+  const query = name ? '?name=' + encodeURIComponent(name) : cached ? '?version=' + cached.version : '';
+  const result = await request<Omit<ExerciseList, 'catalog'> & {
+    catalogVersion?: string;
+    catalog: Exercise[] | null;
+  }>('exercises' + query);
+  const catalog = result.catalog ?? cached?.catalog;
+  if (!catalog) throw new Error('动作库已更新，请重试');
+  if (!name && result.catalogVersion) {
+    builtins = { base, version: result.catalogVersion, catalog };
+  }
+  return { catalog, moves: result.moves, customExercises: result.customExercises };
 }

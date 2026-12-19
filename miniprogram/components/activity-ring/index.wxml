@@ -1,2 +1,3 @@
-<canvas class="rings" type="2d"
+<canvas id="drawing" wx:if="{{!canvasError}}" class="rings" type="2d"
   aria-label="课次完成 {{sessionPct}}%{{setPct === null ? '' : '，组数完成 ' + setPct + '%'}}" />
+<button wx:if="{{canvasError}}" class="retry" bindtap="retryCanvas">加载失败，点此重试</button>

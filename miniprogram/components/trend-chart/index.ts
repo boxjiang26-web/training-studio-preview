@@ -13,12 +13,15 @@ interface Props {
 }
 
 interface Readout {
+  canvasError: boolean;
   activeIndex: number;
   activeDay: string;
   activeReadout: string;
 }
 
 interface Methods {
+  retryCanvas(): void;
+  initCanvas(): void;
   render(index?: number): void;
   scrub(event: WechatMiniprogram.Touch): void;
   endScrub(): void;
@@ -35,7 +38,7 @@ Component<Props, Readout, Methods>({
     domainMin: { type: null, value: null },
     domainMax: { type: null, value: null },
   },
-  data: { activeDay: '', activeReadout: '', activeIndex: -1 },
+  data: { canvasError: false, activeDay: '', activeReadout: '', activeIndex: -1 },
   observers: {
     'points, kind, accent, unit, domainMin, domainMax'() {
       this.render();
@@ -43,7 +46,7 @@ Component<Props, Readout, Methods>({
   },
   lifetimes: {
     ready() {
-      attachSurface(this, () => this.render(this.data.activeIndex));
+      this.initCanvas();
     },
     detached() {
       geometry.delete(this);
@@ -52,10 +55,16 @@ Component<Props, Readout, Methods>({
   },
   pageLifetimes: {
     resize() {
-      attachSurface(this, () => this.render(this.data.activeIndex));
+      this.initCanvas();
     },
   },
   methods: {
+    retryCanvas() {
+      this.setData({ canvasError: false }, () => this.initCanvas());
+    },
+    initCanvas() {
+      attachSurface(this, () => this.render(this.data.activeIndex), () => this.setData({ canvasError: true }));
+    },
     render(index = -1) {
       const surface = surfaceFor(this);
       if (!surface) return;

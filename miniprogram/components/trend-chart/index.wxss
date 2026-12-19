@@ -1,3 +1,10 @@
+.retry {
+  margin: 20rpx auto;
+  font-size: 24rpx;
+  color: var(--accent-strength);
+  background: var(--bg-elevated);
+}
+
 .readout {
   display: flex;
   justify-content: space-between;

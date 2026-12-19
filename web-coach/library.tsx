@@ -215,11 +215,16 @@ export function Library({
     );
   }
 
-  const tags = (key: 'muscles' | 'equipment') =>
-    Array.from(new Set(allExercises.flatMap((row) => row[key]))).sort((a, b) => a.localeCompare(b, 'zh'));
+  const { muscles, equipmentOptions, searchText } = useMemo(() => {
+    const tags = (key: 'muscles' | 'equipment') =>
+      Array.from(new Set(allExercises.flatMap(row => row[key]))).sort((a, b) => a.localeCompare(b, 'zh'));
+    const searchText = allExercises.map(row =>
+      [row.name, row.en, row.notes, ...row.muscles, ...row.equipment].join(' ').toLowerCase());
+    return { muscles: tags('muscles'), equipmentOptions: tags('equipment'), searchText };
+  }, [allExercises]);
   const tokens = term.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const found = allExercises.filter(
-    (row) =>
+    (row, index) =>
       (tab !== '常用收藏' || favorites.includes(row.id)) &&
       (tab !== '最近使用' || recent.includes(row.id)) &&
       (tab !== '本馆自定义' || row.custom) &&
@@ -227,12 +232,7 @@ export function Library({
       (!equipment || row.equipment.includes(equipment)) &&
       (!group || row.category === group) &&
       (!videoOnly || Boolean(row.video)) &&
-      tokens.every((token) =>
-        [row.name, row.en || '', row.notes || '', ...row.muscles, ...row.equipment]
-          .join(' ')
-          .toLowerCase()
-          .includes(token),
-      ),
+      tokens.every(token => searchText[index].includes(token)),
   );
 
   if (tab === '最近使用') found.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
@@ -428,7 +428,7 @@ export function Library({
                 }}
               >
                 <option value="">全部肌群</option>
-                {tags('muscles').map((name) => <option key={name}>{name}</option>)}
+                {muscles.map((name) => <option key={name}>{name}</option>)}
               </select>
             </label>
             <label>
@@ -441,7 +441,7 @@ export function Library({
                 }}
               >
                 <option value="">全部器械</option>
-                {tags('equipment').map((name) => <option key={name}>{name}</option>)}
+                {equipmentOptions.map((name) => <option key={name}>{name}</option>)}
               </select>
             </label>
             <label className="check">

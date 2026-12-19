@@ -54,7 +54,7 @@ function auditProject() {
     assert.doesNotMatch(read(file.split(path.sep).join('/')),
       /\bai\b|deepseek|ai_weeks|training_memory|messages|私信|聊天|副驾驶/i, file);
   }
-  for (const file of ['types.ts', 'strength-calc.ts']) {
+  for (const file of ['types.ts', 'strength-calc.ts', 'record-groups.ts']) {
     assert.equal(read('utils/' + file), read('../shared/' + file), file + ' 与共享模块不一致');
   }
 }
@@ -237,6 +237,11 @@ async function lifecycle(api, base, adapter, app, pageMap) {
     student, cycle, idx: 0, rev: 0, days: [[move], [], [], [], [], [], []],
   });
   const calendar = await mp.getCalendar(day);
+  const overview = await mp.getToday(day, day);
+  assert.deepEqual(overview.days, calendar.days);
+  assert.equal(overview.state.overview.me.activeMembership.studentId, student);
+  assert.ok(!('history' in overview.state.overview));
+  assert.ok(!('customExercises' in overview.me));
   const week = format.buildWeekDays('2026-12-20', calendar.days);
   assert.equal(week[0].day, day);
   assert.equal(week[6].day, '2026-12-20');
@@ -351,6 +356,12 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   const exercises = await mp.getExercises();
   assert.ok(exercises.catalog.some(row => row.video));
   assert.deepEqual(exercises.customExercises, [exercise]);
+  const repeated = await mp.getExercises();
+  assert.equal(repeated.catalog, exercises.catalog);
+  assert.deepEqual(repeated.customExercises, [exercise]);
+  const single = await mp.getExercises(exercise.name);
+  assert.deepEqual(single.catalog, []);
+  assert.deepEqual(single.customExercises, [exercise]);
   library.initialName = encodeURIComponent(exercise.name);
   await library.load();
   assert.equal(library.data.detail.notes, '动作提示');
@@ -376,6 +387,12 @@ async function lifecycle(api, base, adapter, app, pageMap) {
     name: names[0], completedSets: 2, volumeKg: 80, bestE1rmKg: 70,
   });
   const analytics = await mp.getAnalytics('week', nextDay);
+  await progress.load('week');
+  assert.equal(progress.data.recordTotal, new Set(analytics.personalRecords.map(row => row.exercise)).size);
+  assert.equal(progress.data.visibleRecords.length, 3);
+  progress.turnRecords(event({ delta: 1 }));
+  assert.equal(progress.data.recordPage, 1);
+  assert.equal(progress.data.visibleRecords.length, 3);
   progress.data.summary = {
     exercises: names, e1rmSeries: analytics.e1rmSeries,
   };

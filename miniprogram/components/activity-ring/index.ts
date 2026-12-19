@@ -6,12 +6,18 @@ interface Props {
   setPct: number | null;
 }
 
-Component<Props, object, { render(): void }>({
+interface Methods {
+  render(): void;
+  retryCanvas(): void;
+  initCanvas(): void;
+}
+
+Component<Props, { canvasError: boolean }, Methods>({
   properties: {
     sessionPct: Number,
     setPct: { type: null, value: null },
   },
-  data: {},
+  data: { canvasError: false },
   observers: {
     'sessionPct, setPct'() {
       this.render();
@@ -19,7 +25,7 @@ Component<Props, object, { render(): void }>({
   },
   lifetimes: {
     ready() {
-      attachSurface(this, () => this.render());
+      this.initCanvas();
     },
     detached() {
       detachSurface(this);
@@ -27,10 +33,16 @@ Component<Props, object, { render(): void }>({
   },
   pageLifetimes: {
     resize() {
-      attachSurface(this, () => this.render());
+      this.initCanvas();
     },
   },
   methods: {
+    retryCanvas() {
+      this.setData({ canvasError: false }, () => this.initCanvas());
+    },
+    initCanvas() {
+      attachSurface(this, () => this.render(), () => this.setData({ canvasError: true }));
+    },
     render() {
       const surface = surfaceFor(this);
       if (!surface) return;

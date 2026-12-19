@@ -40,6 +40,7 @@ const STATIC_FILES = {
 };
 
 const catalog = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'catalog.json'), 'utf8'));
+const catalogVersion = sha256(JSON.stringify(catalog));
 const catalogById = new Map(catalog.map((row) => [row.id, row]));
 const catalogNames = new Set(catalog.map((row) => row.name));
 const builtinNames = new Set([...DEFAULT_MOVES, ...catalogNames]);
@@ -198,6 +199,59 @@ const mobileRoutes = new Map([
 routes.add('/api/mp/coach/login');
 for (const key of mobileRoutes.keys()) routes.add('/api/mp/coach/' + key);
 
+async function calendarFor(db, sid, day, mp, includeHistory) {
+  const end = shift(day, 6);
+  const days = new Map();
+  const published = await db.all(
+    `SELECT p.day, p.rev, p.items, f.rpe, f.id AS feedback_id
+     FROM plans p
+     LEFT JOIN feedback f ON f.plan = p.id
+     WHERE p.owner = ? AND p.day BETWEEN ? AND ?
+       AND p.rev = (SELECT MAX(rev) FROM plans WHERE owner = p.owner AND day = p.day)`,
+    sid,
+    day,
+    end,
+  );
+  const extractNames = (row) => decodeJson(row.items).map((item) => item.name);
+
+  for (const row of published) {
+    days.set(row.day, {
+      day: row.day,
+      names: extractNames(row),
+      published: true,
+      completed: row.feedback_id != null,
+      revision: row.rev,
+      rpe: row.rpe,
+    });
+  }
+
+  if (!mp) {
+    const drafts = await db.all(
+      'SELECT day, rev, items FROM drafts WHERE owner = ? AND day BETWEEN ? AND ?',
+      sid,
+      day,
+      end,
+    );
+    for (const draftRow of drafts) {
+      const entry = days.get(draftRow.day) || { day: draftRow.day, published: false };
+      if (!entry.completed && entry.revision !== draftRow.rev) {
+        days.set(draftRow.day, { ...entry, dirty: true, names: extractNames(draftRow) });
+      }
+    }
+  }
+
+  const history = !mp || !includeHistory
+    ? []
+    : (
+        await db.all(
+          'SELECT p.day, p.items, f.rpe FROM feedback f JOIN plans p ON p.id = f.plan WHERE p.owner = ? ORDER BY p.day DESC',
+          sid,
+        )
+      ).map((row) => ({ day: row.day, names: extractNames(row), rpe: row.rpe }));
+
+  return { days: [...days.values()], history };
+}
+
 async function handleApi(db, url, body, isPost, req, res) {
   if (url.pathname.startsWith('/api/mp/coach/')) {
     check(body && typeof body === 'object' && !Array.isArray(body), '请求格式无效');
@@ -305,12 +359,23 @@ async function businessRoute(db, url, body, isPost, session, mp) {
         customExercises: await listCustomExercises(db.all, activeGymId),
       };
     if (route === '/api/mp/profile' && isPost) return saveProfile(db, student, body);
-    if (route === '/api/mp/exercises' && !isPost)
+    if (route === '/api/mp/exercises' && !isPost) {
+      const name = url.searchParams.get('name');
+      const customExercises = await listCustomExercises(db.all, activeGymId);
+      if (name) {
+        return {
+          catalog: catalog.filter(row => row.name === name),
+          customExercises: customExercises.filter(row => row.name === name),
+          moves: DEFAULT_MOVES.filter(move => move === name),
+        };
+      }
       return {
-        catalog,
+        catalogVersion,
+        catalog: url.searchParams.get('version') === catalogVersion ? null : catalog,
         moves: DEFAULT_MOVES,
-        customExercises: await listCustomExercises(db.all, activeGymId),
+        customExercises,
       };
+    }
     if (route === '/api/mp/cycle-reports' && !isPost) return studentReports(db.all, student);
     if (route === '/api/mp/cycle-weeks' && !isPost) return publishedWeeks(db.all, student);
     if (route === '/api/mp/analytics' && !isPost)
@@ -323,59 +388,24 @@ async function businessRoute(db, url, body, isPost, session, mp) {
   }
   checkDay(day);
   if (pathName === '/api/calendar' && !isPost) {
-    const end = shift(day, 6);
-    const days = new Map();
-    const published = await db.all(
-      `SELECT p.day, p.rev, p.items, f.rpe, f.id AS feedback_id
-       FROM plans p
-       LEFT JOIN feedback f ON f.plan = p.id
-       WHERE p.owner = ? AND p.day BETWEEN ? AND ?
-         AND p.rev = (SELECT MAX(rev) FROM plans WHERE owner = p.owner AND day = p.day)`,
-      sid,
-      day,
-      end,
-    );
-    const extractNames = (row) => decodeJson(row.items).map((item) => item.name);
-
-    for (const row of published) {
-      days.set(row.day, {
-        day: row.day,
-        names: extractNames(row),
-        published: true,
-        completed: row.feedback_id != null,
-        revision: row.rev,
-        rpe: row.rpe,
-      });
-    }
-
-    if (!mp) {
-      const drafts = await db.all(
-        'SELECT day, rev, items FROM drafts WHERE owner = ? AND day BETWEEN ? AND ?',
-        sid,
-        day,
-        end,
-      );
-      for (const draftRow of drafts) {
-        const entry = days.get(draftRow.day) || { day: draftRow.day, published: false };
-        if (!entry.completed && entry.revision !== draftRow.rev) {
-          days.set(draftRow.day, { ...entry, dirty: true, names: extractNames(draftRow) });
-        }
-      }
-    }
-
-    const history = !mp
-      ? []
-      : (
-          await db.all(
-            'SELECT p.day, p.items, f.rpe FROM feedback f JOIN plans p ON p.id = f.plan WHERE p.owner = ? ORDER BY p.day DESC',
-            sid,
-          )
-        ).map((row) => ({ day: row.day, names: extractNames(row), rpe: row.rpe }));
-
-    return { days: [...days.values()], history };
+    return calendarFor(db, sid, day, mp, true);
   }
 
   if (pathName === '/api/day' && !isPost) {
+    let overview;
+    if (mp && url.searchParams.has('weekStart')) {
+      const weekStart = url.searchParams.get('weekStart');
+      checkDay(weekStart);
+      const [calendar, readiness] = await Promise.all([
+        calendarFor(db, sid, weekStart, true, false),
+        handleReadiness(db, url, body, student, false, false),
+      ]);
+      overview = {
+        me: { user, memberships, activeMembership, gymBrand, coachName: activeMembership.coachName },
+        days: calendar.days,
+        today: readiness.today,
+      };
+    }
     const draft = mp ? null : await db.one('SELECT * FROM drafts WHERE owner = ? AND day = ?', sid, day);
     const plan = await db.one(
       'SELECT * FROM plans WHERE owner = ? AND day = ? ORDER BY rev DESC LIMIT 1',
@@ -388,6 +418,7 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     const painFlags = fb?.pain_flags ? decodeJson(fb.pain_flags) : null;
     return {
       ...(mp ? {
+        overview,
         dayPlanIds: plan
           ? (await db.all('SELECT id FROM plans WHERE owner=? AND day=?', sid, day)).map(row => row.id)
           : [],
@@ -723,7 +754,17 @@ export function startServer(db, options = {}) {
 
       const body = isPost ? await readJsonBody(req, url.pathname) : {};
       const result = await handleApi(db, url, body, isPost, req, res);
-      res.end(JSON.stringify(result));
+      const json = JSON.stringify(result);
+      if (url.pathname === '/api/mp/exercises' && json.length > 4096) {
+        res.setHeader('Vary', 'Accept-Encoding');
+        const encodings = (req.headers['accept-encoding'] || '').split(',');
+        if (encodings.some(value => value.trim() === 'gzip')) {
+          res.setHeader('Content-Encoding', 'gzip');
+          res.end(zlib.gzipSync(json, { level: zlib.constants.Z_BEST_SPEED }));
+          return;
+        }
+      }
+      res.end(json);
     } catch (error) {
       if (!error.status) console.error(error);
       res.statusCode = error.status || 500;

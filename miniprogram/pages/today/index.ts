@@ -1,8 +1,8 @@
 import {
-  activeStudent, getCalendar, getDay, getMe, getReadiness, RevisionConflict, saveReadiness, saveWorkout,
+  activeStudent, getDay, getToday, RevisionConflict, saveReadiness, saveWorkout,
   submitFeedback,
 } from '../../utils/api';
-import type { Me, Readiness, ReadinessRow } from '../../utils/api';
+import type { TodayIdentity, Readiness, ReadinessRow } from '../../utils/api';
 import { buildWeekDays, errorText, formatLocalDate, notify, PAIN_AREAS, shiftDay } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
 import type { StudioApp, WorkoutCompletion } from '../../utils/navigation';
@@ -62,7 +62,7 @@ function topExercises(
 
 Page({
   data: {
-    me: null as Me | null,
+    me: null as TodayIdentity | null,
     day: '',
     week: buildWeekDays(formatLocalDate()),
     loading: true,
@@ -147,15 +147,12 @@ Page({
     this.skip();
     this.setData({ loading: true, day, error: '', view: 'home', notice: '' });
     try {
-      const [me, calendar, state, readiness] = await Promise.all([
-        getMe(), getCalendar(getIsoWeekBounds(day).weekStart), getDay(day), getReadiness(day),
-      ]);
+      const { me, days, state, today: row } = await getToday(day, getIsoWeekBounds(day).weekStart);
       if (id !== this.requestId || !activeStudent(me)) return;
-      const row = readiness.today;
       this.setData({
         me,
         loading: false,
-        week: buildWeekDays(day, calendar.days),
+        week: buildWeekDays(day, days),
         ready: readinessForm(row),
         editingReady: false,
         score: row?.score ?? 0,

@@ -1,3 +1,4 @@
+import { findCanvas } from '../../utils/chart-surface';
 import {
   drawWorkoutPoster, POSTER_HEIGHT, POSTER_WIDTH, PR_PER_PAGE, resolveSystemTheme,
 } from '../../utils/canvas-charts';
@@ -65,6 +66,7 @@ function share(path: string): void {
 }
 
 interface Data {
+  canvasError: boolean;
   theme: WechatMiniprogram.Theme;
   ready: boolean;
   exporting: boolean;
@@ -73,6 +75,8 @@ interface Data {
 }
 
 interface Methods {
+  retryCanvas(): void;
+  initCanvas(): void;
   render(): void;
   selectTheme(event: WechatMiniprogram.Tap<{ theme: WechatMiniprogram.Theme }>): void;
   turnPage(event: WechatMiniprogram.Tap<{ delta: number }>): void;
@@ -83,7 +87,7 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
   properties: {
     payload: { type: Object, value: null },
   },
-  data: { theme: 'light', ready: false, exporting: false, page: 0, pages: 1 },
+  data: { canvasError: false, theme: 'light', ready: false, exporting: false, page: 0, pages: 1 },
   observers: {
     payload() {
       this.setData({ page: 0 });
@@ -92,23 +96,27 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
   },
   lifetimes: {
     ready() {
-      const state: State = {};
-      states.set(this, state);
       this.setData({ theme: resolveSystemTheme() });
-      this.createSelectorQuery().select('canvas').fields({ node: true, size: true }, result => {
-        if (states.get(this) !== state) return;
-        if (!result) return notify('战报画布加载失败');
-        state.canvas = result.node;
-        result.node.width = POSTER_WIDTH;
-        result.node.height = POSTER_HEIGHT;
-        this.render();
-      }).exec();
+      this.initCanvas();
     },
     detached() {
       states.delete(this);
     },
   },
   methods: {
+    retryCanvas() {
+      this.setData({ canvasError: false }, () => this.initCanvas());
+    },
+    initCanvas() {
+      const state: State = {};
+      states.set(this, state);
+      findCanvas(this, () => states.get(this) === state, ({ node }) => {
+        state.canvas = node;
+        node.width = POSTER_WIDTH;
+        node.height = POSTER_HEIGHT;
+        this.render();
+      }, () => this.setData({ canvasError: true }));
+    },
     render() {
       const state = states.get(this);
       const { payload, theme, page } = this.data;

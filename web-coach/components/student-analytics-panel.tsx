@@ -3,7 +3,8 @@ import type { AnalyticsResponse, AssessmentRow } from '../../shared/types';
 import { api } from '../api';
 import { Segments } from './controls';
 import { ActivityRingSvg, HealthBarChart, HealthLineChart } from './health-charts';
-import { PersonalRecord } from './personal-record';
+import { groupRecords } from '../../shared/record-groups';
+import { metricNames } from './personal-record';
 
 type Range = AnalyticsResponse['range'];
 
@@ -53,6 +54,10 @@ function Assessments({ rows }: { rows: AssessmentRow[] }) {
 
 function StrengthCard({ data }: { data: AnalyticsResponse }) {
   const exercises = Array.from(new Set(data.e1rmSeries.map((point) => point.exercise)));
+  const [page, setPage] = useState(0);
+  const groups = groupRecords(data.personalRecords);
+  const pages = Math.ceil(groups.length / 3);
+  const current = Math.min(page, Math.max(0, pages - 1));
   const [choice, setChoice] = useState('');
   const exercise = exercises.includes(choice) ? choice : exercises[0];
 
@@ -76,17 +81,35 @@ function StrengthCard({ data }: { data: AnalyticsResponse }) {
         unit="kg"
         points={data.e1rmSeries.filter((point) => point.exercise === exercise)}
       />
-      <h4>个人 PR 荣誉榜 · 全部历史</h4>
+      <div className="health-head">
+        <h4>个人最佳</h4>
+        <small>历史 · {groups.length} 个动作 · {data.personalRecords.length} 项</small>
+      </div>
       {!data.personalRecords.length ? (
         <small>暂无个人纪录</small>
       ) : (
         <ul className="record-list">
-          {data.personalRecords.map((record) => (
-            <li key={JSON.stringify([record.exercise, record.kind])}>
-              <PersonalRecord record={record} />
+          {groups.slice(current * 3, current * 3 + 3).map(({ exercise, records }) => (
+            <li key={exercise}>
+              <strong>{exercise}</strong>
+              <div className="best-metrics">
+                {records.map(record => (
+                  <div key={record.kind}>
+                    {metricNames[record.kind]} · <b>{record.value} {record.unit}</b>
+                    <small>{record.day} · {record.delta == null ? '首次记录' : `+${record.delta} ${record.unit}`}</small>
+                  </div>
+                ))}
+              </div>
             </li>
           ))}
         </ul>
+      )}
+      {pages > 1 && (
+        <div className="health-head">
+          <button disabled={!current} onClick={() => setPage(current - 1)}>上一页</button>
+          <small>{current + 1} / {pages}</small>
+          <button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</button>
+        </div>
       )}
     </section>
   );

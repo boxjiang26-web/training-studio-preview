@@ -1,7 +1,7 @@
 import React from 'react';
 import type { PRRecord } from '../../shared/types';
 
-const metricNames: Record<PRRecord['kind'], string> = {
+export const metricNames: Record<PRRecord['kind'], string> = {
   e1rm: '预估 1RM',
   max_weight: '最大重量',
   max_reps: '最多次数',

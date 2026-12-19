@@ -1,3 +1,5 @@
+import type { RecordGroup } from '../../utils/record-groups';
+import { groupRecords } from '../../utils/record-groups';
 import { getAnalytics } from '../../utils/api';
 import { PR_NAMES } from '../../utils/canvas-charts';
 import { errorText, formatLocalDate } from '../../utils/format';
@@ -14,7 +16,6 @@ function average(points: TrendPoint[]): string {
 
 function summarize(data: AnalyticsResponse) {
   const exercises = [...new Set(data.e1rmSeries.map(point => point.exercise))];
-  const records = [...data.personalRecords].sort((a, b) => b.day.localeCompare(a.day));
   return {
     ring: data.weeklyRing,
     streak: data.streakWeeks,
@@ -24,7 +25,7 @@ function summarize(data: AnalyticsResponse) {
     volumeSeries: data.volumeSeries,
     rpeSeries: data.rpeSeries,
     readinessSeries: data.readinessSeries,
-    records,
+    recordCount: data.personalRecords.length,
     exercises,
     e1rmSeries: data.e1rmSeries,
     averageReadiness: average(data.readinessSeries),
@@ -42,10 +43,14 @@ Page({
     names: PR_NAMES,
     summary: null as ReturnType<typeof summarize> | null,
     error: '',
+    recordPage: 0,
+    recordTotal: 0,
+    visibleRecords: [] as RecordGroup[],
     exerciseIndex: 0,
     strength: [] as TrendPoint[],
   },
   requestId: 0,
+  records: [] as RecordGroup[],
 
   onShow() {
     if (requireMembership()) void this.load(this.data.range);
@@ -59,6 +64,15 @@ Page({
     void this.load(event.currentTarget.dataset.range);
   },
 
+  turnRecords(event: WechatMiniprogram.Tap<{ delta: number }>) {
+    const recordPage = this.data.recordPage + Number(event.currentTarget.dataset.delta);
+    if (recordPage < 0 || recordPage * 3 >= this.records.length) return;
+    this.setData({
+      recordPage,
+      visibleRecords: this.records.slice(recordPage * 3, recordPage * 3 + 3),
+    });
+  },
+
   selectExercise(event: WechatMiniprogram.Input) {
     const summary = this.data.summary;
     const exerciseIndex = Number(event.detail.value);
@@ -69,13 +83,22 @@ Page({
 
   async load(range: Range) {
     const id = ++this.requestId;
-    this.setData({ range, error: '', summary: null, exerciseIndex: 0, strength: [] });
+    this.records = [];
+    this.setData({
+      range, visibleRecords: [], recordTotal: 0, error: '', summary: null,
+      recordPage: 0, exerciseIndex: 0, strength: [],
+    });
     try {
       const data = await getAnalytics(range, formatLocalDate());
       if (id !== this.requestId) return;
       const summary = summarize(data);
       const strength = summary.e1rmSeries.filter(point => point.exercise === summary.exercises[0]);
-      this.setData({ summary, strength });
+      this.records = groupRecords(data.personalRecords);
+      this.setData({
+        summary, strength,
+        recordTotal: this.records.length,
+        visibleRecords: this.records.slice(0, 3),
+      });
     } catch (error) {
       if (id === this.requestId) this.setData({ error: errorText(error) });
     }
