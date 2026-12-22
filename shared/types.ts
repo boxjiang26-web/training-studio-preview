@@ -1,3 +1,5 @@
+import type { MuscleGroup } from './muscle-groups';
+
 export type ApiClient = <T = unknown>(path: string, data?: unknown) => Promise<T>;
 
 export type ExerciseUnit = '次' | '秒';
@@ -124,6 +126,8 @@ export interface Student {
   profile?: StudentProfile | null;
   profileRev?: string;
   activeBindCode?: ActiveBindCode | null;
+  isSubstitute?: boolean;
+  substituteCoaches?: Array<{ id: number; displayName: string }>;
 }
 
 export interface BindCode {
@@ -201,7 +205,49 @@ export interface SessionFeedback {
   metrics?: SessionMetrics | null;
 }
 
+export interface PreviousPerformance {
+  day: string;
+  sets: SetLogEntry[];
+  summary: string;
+}
+
+export interface ReadinessRow {
+  day: string;
+  sleep: number;
+  fatigue: number;
+  soreness: number;
+  mood: number;
+  score: number;
+  note: string;
+  updated: string;
+}
+
+export interface QuickReadiness {
+  level: 'good' | 'normal' | 'tired';
+  reasons?: Array<'sleep' | 'fatigue' | 'soreness' | 'mood'>;
+  note?: string;
+}
+
+export interface MobileCoachRosterResponse extends Pick<CoachIdentity, 'activeGym' | 'memberships'> {
+  moves: string[];
+  students: Array<StudentLabel & {
+    status: '训练中' | '待训练' | '已完成' | '未排课';
+    inProgress: boolean;
+    injuryTags: string[];
+    lowReadiness: boolean;
+    readinessScore: number | null;
+    isSubstitute: boolean;
+    bound: boolean;
+  }>;
+}
+
 export interface DayState {
+  previousPerformances?: Record<string, PreviousPerformance>;
+  studentBodyWeightKg?: number | null;
+  latestE1rms?: Record<string, number>;
+  studentProfile?: StudentProfile | null;
+  readiness?: ReadinessRow | null;
+  isSubstitute?: boolean;
   dayPlanIds?: number[];
   workout?: WorkoutProgress | null;
   draft: DraftSnapshot | null;
@@ -313,7 +359,64 @@ export interface TrendPoint {
   value: number;
 }
 
+export interface SessionSummaryResponse {
+  id: string;
+  day: string;
+  studentId: number;
+  studentName: string;
+  gymBrand: Pick<Gym, 'name' | 'logoUrl' | 'slogan'>;
+  totalVolumeKg: number;
+  completedSets: number;
+  plannedSets: number;
+  totalDurationSec: number;
+  isBodyweightOnly: boolean;
+  rpe: number | null;
+  metrics: SessionMetrics;
+  painAlert: boolean;
+  exercises: Array<ExerciseMetrics & {
+    name: string;
+    unit: ExerciseUnit;
+    plannedSets: number;
+    completedSets: number;
+    durationSec: number;
+  }>;
+  newPrs: SessionPr[];
+  weeklyRing: AnalyticsResponse['weeklyRing'];
+  streakWeeks: number;
+}
+
+export interface ComparisonTotals {
+  sets: number;
+  prevSets: number;
+  setsDelta: number;
+  volumeKg: number;
+  prevVolumeKg: number;
+  volumeDeltaPct: number | null;
+  durationSec: number;
+  prevDurationSec: number;
+  durationDeltaSec: number;
+}
+
+export interface MuscleComparison extends ComparisonTotals {
+  group: MuscleGroup;
+  exercises: Array<ComparisonTotals & { name: string }>;
+}
+
+export interface DivergenceAlert extends StudentLabel {
+  day: string;
+  readinessDay: string;
+  kind: 'overreporting' | 'underreporting';
+  score: number;
+  rpe: number | null;
+  completion: number;
+  performanceDrop: boolean;
+  newPr: boolean;
+}
+
 export interface AnalyticsResponse {
+  muscleComparison?: MuscleComparison[];
+  hasTimedWork?: boolean;
+  divergenceAlerts?: DivergenceAlert[];
   range: 'week' | 'month' | 'quarter' | 'year';
   weeklyRing: WeeklyRing & { sessionPct: number; setPct: number; weekStart: string; weekEnd: string };
   streakWeeks: number;
@@ -331,6 +434,7 @@ export interface AnalyticsResponse {
 type StudentLabel = Pick<Student, 'id' | 'name'>;
 
 export interface CoachOverviewResponse {
+  divergenceAlerts?: DivergenceAlert[];
   day: string;
   churnDays: number;
   totalStudents: number;

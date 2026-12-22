@@ -9,10 +9,12 @@
   </view>
   <view wx:elif="{{!summary}}" class="card muted">正在汇总训练记录…</view>
   <block wx:else>
+    <view wx:if="{{refreshing}}" class="muted center">正在更新本{{ranges[range]}}数据…</view>
     <view class="card">
       <view class="spread">
         <text class="heading">本周训练闭环</text>
-        <text class="pill green">连续 {{summary.streak}} 周达标</text>
+        <text wx:if="{{summary.streak > 0}}" class="pill green">连续 {{summary.streak}} 周达标</text>
+        <text wx:else class="pill">本周 {{summary.ring.completedSessions}} / {{summary.ring.weeklyGoal}} 次</text>
       </view>
       <view class="muted">{{summary.ring.weekStart}} 至 {{summary.ring.weekEnd}}</view>
       <view class="row space">
@@ -23,7 +25,35 @@
         </view>
       </view>
       <view wx:for="{{summary.highlights}}" wx:key="*this" class="space">· {{item}}</view>
-      <view wx:if="{{!summary.highlights.length}}" class="muted space">完成训练后，这里会显示你的训练亮点。</view>
+      <view wx:if="{{!summary.highlights.length}}" class="muted space">完成训练后，这里将按周期汇总客观变化。</view>
+    </view>
+
+    <view class="card">
+      <view class="spread">
+        <text class="heading blue">肌群横向对比</text>
+        <text class="muted">本{{ranges[range]}} vs 上{{ranges[range]}}</text>
+      </view>
+      <view class="row muscle-tabs space">
+        <button class="grow {{muscleMetric === 'sets' ? 'primary' : ''}}" data-metric="sets" bindtap="selectMuscleMetric">有效组数</button>
+        <button class="grow {{muscleMetric === 'volume' ? 'primary' : ''}}" data-metric="volume" bindtap="selectMuscleMetric">总容量 kg</button>
+        <button wx:if="{{summary.hasTimedWork}}" class="grow {{muscleMetric === 'duration' ? 'primary' : ''}}" data-metric="duration" bindtap="selectMuscleMetric">维持秒数</button>
+      </view>
+      <view wx:if="{{!muscleRows.length}}" class="muted space">本{{ranges[range]}}暂无已完成肌群记录</view>
+      <view wx:for="{{muscleRows}}" wx:key="group" class="muscle-item">
+        <view class="muscle-row" data-group="{{item.group}}" bindtap="toggleMuscle">
+          <text class="muscle-name">{{item.group}}</text>
+          <view class="muscle-track grow"><view class="muscle-fill" style="width: {{item.pct}}%"></view></view>
+          <text class="muscle-val">{{item.valueText}}</text>
+          <text class="muted muscle-delta">{{item.deltaText}}</text>
+        </view>
+        <view wx:if="{{openMuscle === item.group && item.exercises.length}}" class="muscle-sub">
+          <view wx:for="{{item.exercises}}" wx:key="name" wx:for-item="ex" class="spread muscle-ex">
+            <text class="grow">{{ex.name}}</text>
+            <text class="muscle-val">{{ex.valueText}}</text>
+            <text class="muted muscle-delta">{{ex.deltaText}}</text>
+          </view>
+        </view>
+      </view>
     </view>
 
     <view class="card">
@@ -44,7 +74,7 @@
           <text class="blue">切换动作 ⌄</text>
         </view>
       </picker>
-      <view class="muted space">Epley 预估 1RM · 每次训练的最佳负重组</view>
+      <view class="muted space">预估单次最大重量（1RM）· 取单次训练最佳负重组</view>
       <trend-chart points="{{strength}}" kind="line" accent="strength" unit="kg" />
       <view class="spread line">
         <text class="heading orange">个人最佳</text>
@@ -70,7 +100,7 @@
 
     <view class="card">
       <view class="heading purple">状态与测评</view>
-      <view class="muted space">晨起恢复 · {{summary.checkIns}} 次打卡 · 平均 {{summary.averageReadiness}} / 5</view>
+      <view class="muted space">课前状态 · {{summary.checkIns}} 次记录 · 平均 {{summary.averageReadiness}} / 5</view>
       <trend-chart points="{{summary.readinessSeries}}" kind="line" accent="recovery" unit="/ 5"
         domain-min="{{1}}" domain-max="{{5}}" />
       <view class="heading line">疼痛部位时间线</view>
@@ -81,11 +111,31 @@
       </view>
       <view wx:if="{{!summary.pain.length}}" class="muted">本期无疼痛标记</view>
       <view class="heading space">体能测评</view>
-      <view class="line spread" wx:for="{{summary.tests}}">
+      <view class="line spread" wx:for="{{summary.tests}}" wx:key="index">
         <view>{{item.metric}}<view class="muted">{{item.day}}</view></view>
         <text>{{item.score}} {{item.unit}}</text>
       </view>
       <view wx:if="{{!summary.tests.length}}" class="muted space">本期暂无测评</view>
+    </view>
+
+    <view wx:if="{{reports.length}}" class="card">
+      <view class="heading">教练周期报告</view>
+      <block wx:for="{{reports}}" wx:key="cycle" wx:for-item="entry">
+        <button class="full space spread report-btn" data-cycle="{{entry.cycle}}" bindtap="toggleReport">
+          <text class="grow report-title">{{entry.report.goal}}</text>
+          <text class="muted">{{entry.report.start}} {{selectedReport === entry.cycle ? '−' : '＋'}}</text>
+        </button>
+        <view wx:if="{{selectedReport === entry.cycle}}" class="space">
+          <view class="report-note">{{entry.report.note}}</view>
+          <view wx:for="{{entry.report.weeks}}" wx:key="start" wx:for-item="week" class="line">
+            <view>{{week.start}} · {{week.published ? '已发布' : '未发布'}}</view>
+            <block wx:if="{{week.published}}">
+              <view class="muted">课次 {{week.reported}} / {{week.sessions}} · 组数 {{week.completed}} / {{week.planned}}</view>
+              <view class="muted">容量 {{week.volumeKg || 0}} kg · RPE {{week.rpe || '—'}}</view>
+            </block>
+          </view>
+        </view>
+      </block>
     </view>
   </block>
 </view>

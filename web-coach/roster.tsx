@@ -20,6 +20,7 @@ export function Roster({ students, sid, choose }: RosterProps) {
             return (
               <option key={student.id} value={student.id}>
                 {student.name}
+                {student.isSubstitute ? '（代课）' : ''}
                 {duplicate ? ' · #' + student.id : ''}
               </option>
             );

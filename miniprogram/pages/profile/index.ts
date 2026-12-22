@@ -71,15 +71,15 @@ Page({
     clearTimeout(this.debounce);
     this.dirty = false;
     this.setData({
-      busy: true, error: '', me: null, saveStatus: '', saveError: '', conflict: false,
+      busy: true, error: '', saveStatus: '', saveError: '', conflict: false,
     });
     try {
       const [me, weeks, reports] = await Promise.all([getMe(), getCycleWeeks(), getCycleReports()]);
       this.setData({
         me, weeks, reports,
         goal: me.weeklyGoal,
-        genderIndex: GENDER_OPTIONS.indexOf(me.profile?.gender || ''),
-        levelIndex: TRAINING_LEVELS.indexOf(me.profile?.trainingLevel || ''),
+        genderIndex: Math.max(0, GENDER_OPTIONS.indexOf(me.profile?.gender || '')),
+        levelIndex: Math.max(0, TRAINING_LEVELS.indexOf(me.profile?.trainingLevel || '')),
         form: profileForm(me.profile),
         selectedReport: '',
         code: '',
@@ -221,8 +221,8 @@ Page({
       this.setData({
         me: latest,
         form: next,
-        genderIndex: GENDER_OPTIONS.indexOf(next.gender),
-        levelIndex: TRAINING_LEVELS.indexOf(next.trainingLevel),
+        genderIndex: Math.max(0, GENDER_OPTIONS.indexOf(next.gender)),
+        levelIndex: Math.max(0, TRAINING_LEVELS.indexOf(next.trainingLevel)),
         goal: merge && goal !== me.weeklyGoal ? goal : latest.weeklyGoal,
         conflict: false, saveError: '', saveStatus: '',
       });
@@ -252,8 +252,21 @@ Page({
     if (this.data.busy) return;
     this.setData({ busy: true });
     try {
-      if (!await this.flush()) return notify('请先处理未保存的档案');
-      await logout();
+      if (this.dirty) {
+        const saved = await this.flush();
+        if (!saved) {
+          const force = await new Promise<boolean>((resolve) =>
+            wx.showModal({
+              title: '退出登录？',
+              content: '本机档案修改尚未同步，是否放弃修改并退出登录？',
+              confirmText: '放弃并退出',
+              success: (res) => resolve(res.confirm),
+            }),
+          );
+          if (!force) return;
+        }
+      }
+      await logout().catch(() => undefined);
       const app = getApp<StudioApp>();
       app.completion = null;
       app.jumpDay = '';

@@ -6,7 +6,7 @@ export interface WorkoutCompletion extends Completion {
   studentId: number;
   studentName: string;
   day: string;
-  rpe: number;
+  rpe: number | null;
   completedSets: number;
   plannedSets: number;
   topExercises: Array<ExerciseMetrics & { name: string; completedSets: number }>;

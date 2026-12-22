@@ -248,14 +248,15 @@ export function CoachDesk({ api, students, student, day, onClose, onPublished }:
                 type="button"
                 className="alt"
                 disabled={busy}
-                onClick={() =>
+                onClick={() => {
+                  if (!confirm(`确认删除团队「${current!.name}」？成员档案和历史记录不会受影响。`)) return;
                   runAction(async () => {
                     await api('coach/teams/delete', { team: current!.id });
                     setEditTeamOpen(false);
                     await loadResources('');
                     setMessage('团队已删除');
-                  })
-                }
+                  });
+                }}
               >
                 删除团队
               </button>
@@ -419,13 +420,14 @@ export function CoachDesk({ api, students, student, day, onClose, onPublished }:
                     type="button"
                     className="alt"
                     disabled={busy}
-                    onClick={() =>
+                    onClick={() => {
+                      if (!confirm(`确认删除模板「${plan.name}」？`)) return;
                       runAction(async () => {
                         await api('coach/templates/delete', { template: plan.id });
                         await loadResources(undefined, '');
                         setMessage('模板已删除');
-                      })
-                    }
+                      });
+                    }}
                   >
                     删除模板
                   </button>

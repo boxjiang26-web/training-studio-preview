@@ -8,6 +8,7 @@ import {
   rethrowConflict,
   revokeUserSessions,
 } from './auth.mjs';
+import { requirePrimaryCoach, requireStudent } from './scope.mjs';
 
 function requiredText(value) {
   check(typeof value === 'string' && value.trim(), '请填写必填字段');
@@ -44,7 +45,7 @@ async function createStaff(tx, gymId, body) {
      VALUES(?,?,?,?,?) RETURNING *`,
     username,
     phone,
-    hashPassword(body.password),
+    await hashPassword(body.password),
     displayName,
     now,
   );
@@ -97,6 +98,9 @@ async function adminRoute(tx, route, body, isPost) {
     check(['active', 'suspended'].includes(body.status), '场馆状态无效');
     const gym = await tx.one('UPDATE gyms SET status = ? WHERE id = ? RETURNING *', body.status, body.gymId);
     check(gym, '场馆不存在', 404);
+    if (body.status === 'suspended') {
+      await tx.run('UPDATE sessions SET active_gym_id=NULL WHERE active_gym_id=?', body.gymId);
+    }
     return { ok: true, gym: publicGym(gym) };
   }
   check(false, '接口不存在', 404);
@@ -120,7 +124,7 @@ async function updateStaff(tx, session, body, resetPassword) {
       gymId,
     );
     check(!otherGym || session.isSuperadmin, '跨馆账号须由平台超管重置密码', 403);
-    await tx.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(body.newPassword), userId);
+    await tx.run('UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(body.newPassword), userId);
     await revokeUserSessions(tx, userId);
   } else {
     check(typeof body.disabled === 'boolean', '停用状态无效');
@@ -130,14 +134,27 @@ async function updateStaff(tx, session, body, resetPassword) {
       gymId,
       userId,
     );
-    if (body.disabled) await revokeUserSessions(tx, userId, 'web_coach', gymId);
+    if (body.disabled) {
+      // Preserve access to other gyms, but never revive a last-membership token on reactivation.
+      await tx.run(
+        `UPDATE sessions SET active_gym_id=NULL,
+           expires=CASE WHEN EXISTS (
+             SELECT 1 FROM gym_staff s JOIN gyms g ON g.id=s.gym_id
+             WHERE s.user_id=? AND s.disabled=0 AND g.status='active'
+           ) THEN expires ELSE 0 END
+         WHERE user_id=? AND channel='web_coach' AND (active_gym_id=? OR active_gym_id IS NULL)`,
+        userId, userId, gymId,
+      );
+    }
   }
   return { ok: true };
 }
 
 async function gymRoute(tx, session, route, body, isPost) {
   const gymId = session.activeGymId;
-  check(gymId && (session.gymRole === 'gym_admin' || session.isSuperadmin), '需要馆长权限', 403);
+  const reassign = route === '/api/gym/students/reassign' && isPost;
+  check(gymId && session.activeGym?.status === 'active' &&
+    (session.gymRole === 'gym_admin' || session.isSuperadmin || reassign), '需要馆长权限', 403);
   if (route === '/api/gym/settings') {
     if (!isPost) return { gym: session.activeGym };
     const current = await tx.one('SELECT * FROM gyms WHERE id = ?', gymId);
@@ -167,6 +184,19 @@ async function gymRoute(tx, session, route, body, isPost) {
   }
   check(isPost, '接口不存在', 404);
   switch (route) {
+    case '/api/gym/staff/attach': {
+      const identifier = requiredText(body.identifier);
+      const { role } = body;
+      check(role === 'coach' || role === 'gym_admin', '教职角色无效');
+      const matches = await tx.all('SELECT * FROM users WHERE username=? OR phone=?', identifier, identifier);
+      const user = matches[0];
+      check(matches.length === 1 && !user.disabled && !user.is_superadmin, '未找到可关联的账号', 404);
+      await tx.run(
+        'INSERT INTO gym_staff(gym_id,user_id,role,created_at) VALUES(?,?,?,?)',
+        gymId, user.id, role, new Date().toISOString(),
+      );
+      return { staff: { ...publicUser(user), userId: user.id, gymId, role, disabled: false } };
+    }
     case '/api/gym/staff/create':
       return { staff: await createStaff(tx, gymId, body) };
     case '/api/gym/staff/status':
@@ -174,6 +204,9 @@ async function gymRoute(tx, session, route, body, isPost) {
       return updateStaff(tx, session, body, route.endsWith('/reset-password'));
     case '/api/gym/students/reassign': {
       check(Number.isSafeInteger(body.studentId), '学员编号无效');
+      if (!session.isSuperadmin && session.gymRole !== 'gym_admin') {
+        requirePrimaryCoach(session, await requireStudent(tx, session, body.studentId, true));
+      }
       await requireActiveCoach(tx, gymId, body.coachUserId);
       const student = await tx.one(
         'UPDATE students SET coach_user_id = ? WHERE gym_id = ? AND id = ? RETURNING id',
@@ -182,6 +215,10 @@ async function gymRoute(tx, session, route, body, isPost) {
         body.studentId,
       );
       check(student, '本馆学员不存在', 404);
+      await tx.run(
+        'DELETE FROM student_coaches WHERE gym_id=? AND student_id=? AND coach_user_id=?',
+        gymId, body.studentId, body.coachUserId,
+      );
       await tx.run(
         'DELETE FROM bind_codes WHERE gym_id = ? AND student_id = ? AND used_at IS NULL',
         gymId,

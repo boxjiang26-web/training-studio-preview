@@ -215,6 +215,23 @@ summary {
   margin-top: 18px;
 }
 
+.shift-direction {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.shift-direction button {
+  margin: 0;
+}
+
+.shift-target {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 .cal-top h2 {
   margin: 0;
 }
@@ -1645,6 +1662,128 @@ dialog::backdrop {
   color: var(--action);
   font-size: 14px;
   margin-top: 8px;
+}
+
+.rx-prev {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.rx-prev button {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.record-prev {
+  color: var(--action);
+}
+
+.status-banner {
+  display: block;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--text-primary);
+}
+
+.substitute-box {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.substitute-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 6px;
+}
+
+.muscle-card {
+  margin-bottom: 16px;
+}
+
+.muscle-bars {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.muscle-row {
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.muscle-toggle {
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: 52px minmax(90px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.muscle-name {
+  font-weight: 600;
+}
+
+.muscle-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.muscle-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-strength);
+  transition: width 260ms ease-out;
+}
+
+.muscle-val {
+  font-variant-numeric: tabular-nums;
+}
+
+.muscle-delta {
+  color: var(--text-secondary);
+  min-width: 82px;
+  text-align: right;
+}
+
+.muscle-detail {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.muscle-detail li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.muscle-detail li b {
+  color: var(--text-primary);
 }
 
 @container (max-width: 665px) {

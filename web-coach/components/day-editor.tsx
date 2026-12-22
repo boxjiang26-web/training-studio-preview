@@ -21,8 +21,21 @@ interface DayProps {
 
 function startedExercises(state: DayState): boolean[] | undefined {
   if (!state.workout || !state.plan) return undefined;
-  const started = startedExerciseRows(state.plan.items, state.workout.setLogs);
+  const started = startedExerciseRows(state.plan.items, state.workout.setLogs, {
+    bodyWeightKg: state.studentBodyWeightKg,
+    latestE1rms: state.latestE1rms,
+  });
   return started.some(Boolean) ? started : undefined;
+}
+
+function shiftLocalDate(day: string, delta: number): string {
+  const date = new Date(day + 'T12:00:00');
+  date.setDate(date.getDate() + delta);
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
 }
 
 export function DayEditor({
@@ -37,6 +50,7 @@ export function DayEditor({
   toggleLibrary,
   refreshProfile,
 }: DayProps) {
+  const [shiftDir, setShiftDir] = useState<1 | -1>(1);
   const [offset, setOffset] = useState(1);
   const [shiftMode, setShiftMode] = useState('cascade');
   const [sourceDay, setSourceDay] = useState('');
@@ -122,8 +136,15 @@ export function DayEditor({
   }
 
   const fixedDay = Boolean(state?.feedback || !draft?.days[0].length);
-  const afterOnly = fixedDay || shiftMode === 'later';
-  const cascade = !fixedDay && shiftMode === 'cascade';
+  const effectiveShiftMode =
+    started && !fixedDay && (shiftMode === 'one' || shiftMode === 'all') ? 'cascade' : shiftMode;
+  const afterOnly = fixedDay || effectiveShiftMode === 'later';
+  const cascade = !fixedDay && effectiveShiftMode === 'cascade';
+  const backward = shiftDir < 0;
+  const shiftWord = backward ? '回退' : '顺延';
+  const shiftStep = backward ? '前移' : '后移';
+  const validOffset = Number.isInteger(offset) && offset >= 1 && offset <= 365;
+  const targetPreview = !afterOnly && validOffset ? shiftLocalDate(day, shiftDir * offset) : '';
 
   const singleCheck = state?.workout?.setLogs.flat().filter(entry => entry.done).length === 1;
 
@@ -145,8 +166,13 @@ export function DayEditor({
     void session.run(async () => {
       if (recorder.current && !(await recorder.current.flush())) throw new Error('请先同步训练记录');
       const payload = {
-        student: sid, day, offset, afterOnly, cascade, plan: state?.plan?.id,
-        following: afterOnly || shiftMode === 'all',
+        student: sid,
+        day,
+        offset: backward ? -offset : offset,
+        afterOnly,
+        cascade,
+        plan: state?.plan?.id,
+        following: afterOnly || effectiveShiftMode === 'all',
       };
       const { version, moves } = await api<{ version: string; moves: { from: string; to: string; hasProgress?: boolean }[] }>(
         'reschedule', payload,
@@ -154,11 +180,11 @@ export function DayEditor({
       const progress = moves.filter(move => move.hasProgress).map(move => move.from);
       const warning = progress.length ? '以下日期已记录的组次将随计划移动：' + progress.join('、') + '。\n' : '';
       const preview = warning + moves.slice(0, 8).map(move => move.from + ' → ' + move.to).join('\n');
-      if (!confirm((afterOnly ? '保留当天，仅顺延后续 ' : '顺延 ') + moves.length + ' 个训练日。\n' + preview +
+      if (!confirm((afterOnly ? `保留当天，仅${shiftWord}后续 ` : `${shiftWord} `) + moves.length + ' 个训练日。\n' + preview +
         (moves.length > 8 ? '\n… 最后一天移至 ' + moves[moves.length - 1].to : ''))) return;
       await api('reschedule', { ...payload, version });
       shiftDialog.current?.close();
-      session.install(await load(), '已顺延 ' + moves.length + ' 个训练日，首日移至 ' + moves[0].to);
+      session.install(await load(), `已${shiftWord} ` + moves.length + ' 个训练日，首日移至 ' + moves[0].to);
       changed();
     });
   }
@@ -175,42 +201,70 @@ export function DayEditor({
               : hasChanges ? '草稿' : state.plan ? '已发布' : '待编排'}
           </h2>
         </div>
-        <button className="alt" onClick={() => shiftDialog.current?.showModal()}>顺延</button>
+        <button className="alt" onClick={() => shiftDialog.current?.showModal()}>顺延/回退</button>
         <DraftStatus session={session} />
       </div>
-      <dialog className="shift-dialog" ref={shiftDialog} aria-label="计划顺延"
+      <dialog className="shift-dialog" ref={shiftDialog} aria-label="计划顺延或回退"
         onCancel={event => { if (busy) event.preventDefault(); }}>
-        <h2>计划顺延</h2>
+        <h2>计划顺延 / 回退</h2>
         <p>{day} · {!state ? '正在读取计划' : state.feedback ? '已完成' : started ? '训练中'
           : fixedDay ? '当天未安排' : '未开始'}</p>
         {singleCheck && !state.feedback && (
           <button className="alt" disabled={busy} onClick={undoCheck}>撤销误勾的 1 组</button>
         )}
+        <div className="shift-direction" role="group" aria-label="调整方向">
+          <button
+            type="button"
+            className={shiftDir > 0 ? '' : 'alt'}
+            aria-pressed={shiftDir > 0}
+            disabled={busy}
+            onClick={() => setShiftDir(1)}
+          >
+            向后顺延
+          </button>
+          <button
+            type="button"
+            className={shiftDir < 0 ? '' : 'alt'}
+            aria-pressed={shiftDir < 0}
+            disabled={busy}
+            onClick={() => setShiftDir(-1)}
+          >
+            向前回退
+          </button>
+        </div>
         {state && (fixedDay ? (
-          <p>保留当天，仅顺延该日期之后未开始的计划。</p>
+          <p>保留当天，仅{shiftWord}该日期之后未开始的计划。</p>
         ) : (
-          <label>顺延范围
-            <select disabled={busy} value={shiftMode}
+          <label>{shiftWord}范围
+            <select disabled={busy} value={effectiveShiftMode}
               onChange={event => setShiftMode(event.target.value)}>
-              <option value="cascade">移动当天，遇占用依次后移</option>
-              <option value="later">保留当天，仅顺延后续</option>
+              <option value="cascade">移动当天，遇占用依次{shiftStep}</option>
+              <option value="later">保留当天，仅{shiftWord}后续</option>
               {!started && <option value="one">仅当天，遇占用停止</option>}
               {!started && <option value="all">当天及以后未开始的计划</option>}
             </select>
           </label>
         ))}
-        <label>顺延天数
-          <input type="number" min={1} max={365} disabled={busy} value={offset || ''}
-            onChange={event => setOffset(Number(event.target.value))} />
+        <label>{shiftWord}天数
+          <input
+            aria-label={`${shiftWord}天数`}
+            type="number"
+            min={1}
+            max={365}
+            disabled={busy}
+            value={offset || ''}
+            onChange={event => setOffset(Number(event.target.value))}
+          />
         </label>
+        {targetPreview && <p className="shift-target">当天将移至 {targetPreview}</p>}
         <p>{cascade
-          ? '目标日已有计划时，每个被占用的训练日后移一天，排到首个空位为止。已同步的组次随计划移动，已完成的训练不可移动。'
+          ? `目标日已有计划时，每个被占用的训练日${shiftStep}一天，排到首个空位为止。已同步的组次随计划移动，已完成的训练不可移动。`
           : '跳过训练中和已完成的日期。遇到排期冲突，整批保持原样。'}</p>
         {error && <p role="alert" className="draft-error">{error}</p>}
         <div className="editor-row">
           <button className="alt" disabled={busy} onClick={() => shiftDialog.current?.close()}>取消</button>
-          <button disabled={busy || !state || !Number.isInteger(offset) || offset < 1 || offset > 365}
-            onClick={postpone}>预览顺延</button>
+          <button disabled={busy || !state || !validOffset}
+            onClick={postpone}>预览{shiftWord}</button>
         </div>
       </dialog>
       {state && (
@@ -255,7 +309,9 @@ export function DayEditor({
               api={api}
               scope={scope}
               exercises={me.customExercises}
-              latestE1rms={latestE1rms}
+              latestE1rms={state.latestE1rms ?? latestE1rms}
+              previousPerformances={state.previousPerformances}
+              bodyWeightKg={state.studentBodyWeightKg}
               onCustomChanged={refreshProfile}
               items={draft.days[0]}
               onChange={(items) => session.edit([items])}

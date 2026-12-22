@@ -88,7 +88,8 @@ export function AdminPanel({ activeGymId }: { activeGymId?: number }) {
               <button
                 className="alt"
                 disabled={busy}
-                onClick={() =>
+                onClick={() => {
+                  if (active && !confirm(`确认停用场馆「${gym.name}」？停用后该馆成员将无法访问本馆。`)) return;
                   run(async () => {
                     await api('admin/gyms/status', {
                       gymId: gym.id,
@@ -96,8 +97,8 @@ export function AdminPanel({ activeGymId }: { activeGymId?: number }) {
                     });
                     if (active && activeGymId === gym.id) location.reload();
                     else await refresh();
-                  })
-                }
+                  });
+                }}
               >
                 {active ? '停用场馆' : '启用场馆'}
               </button>

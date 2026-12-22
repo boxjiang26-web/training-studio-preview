@@ -26,15 +26,21 @@
     "list": [
       {
         "pagePath": "pages/today/index",
-        "text": "今日"
+        "text": "今日",
+        "iconPath": "assets/tab-today.png",
+        "selectedIconPath": "assets/tab-today-active.png"
       },
       {
         "pagePath": "pages/progress/index",
-        "text": "成果"
+        "text": "成果",
+        "iconPath": "assets/tab-progress.png",
+        "selectedIconPath": "assets/tab-progress-active.png"
       },
       {
         "pagePath": "pages/profile/index",
-        "text": "我的"
+        "text": "我的",
+        "iconPath": "assets/tab-profile.png",
+        "selectedIconPath": "assets/tab-profile-active.png"
       }
     ]
   }

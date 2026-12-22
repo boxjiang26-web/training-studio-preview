@@ -3,7 +3,8 @@ import { clearSession, getSession, saveSession } from './storage';
 import type { Session, WorkoutDraft } from './storage';
 import type {
   AnalyticsResponse, CalendarResponse, CustomExercise, CycleReportData, DayState,
-  Gym, SessionMetrics, SessionPr, StudentMembership, StudentProfile, User, WorkoutProgress,
+  Gym, QuickReadiness, SessionMetrics, SessionPr, SessionSummaryResponse,
+  StudentMembership, StudentProfile, User, WorkoutProgress,
 } from './types';
 
 type Memberships = {
@@ -179,8 +180,11 @@ export function switchGym(gymId: number): Promise<GymChange> {
 }
 
 export async function logout(): Promise<void> {
-  await request<{ ok: true }>('auth/logout', {});
-  clearSession();
+  try {
+    await request<{ ok: true }>('auth/logout', {});
+  } finally {
+    clearSession();
+  }
 }
 
 export async function getMe(): Promise<Me> {
@@ -231,9 +235,13 @@ export function getReadiness(day: string): Promise<{ today: ReadinessRow | null;
 }
 
 export function saveReadiness(
-  student: number, day: string, input: Readiness,
+  student: number, day: string, input: Readiness | QuickReadiness,
 ): Promise<ReadinessRow & { lowAlert: boolean }> {
   return request('readiness', { ...input, student, day });
+}
+
+export function getSessionSummary(day: string): Promise<SessionSummaryResponse> {
+  return request('session-summary?day=' + day);
 }
 
 export function saveWorkout(

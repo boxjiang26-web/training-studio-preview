@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { check } from './auth.mjs';
 import { decodeJson } from './profile-pain.mjs';
 import { normalizeSetLogs } from './strength.mjs';
-import { createInitialSetLogs } from '../shared/strength-calc.ts';
+import { trainingHistoryFor } from './analytics.mjs';
+import { createInitialSetLogs, startedExerciseRows } from '../shared/strength-calc.ts';
 
 // All callers resolve the current plan through the authorized student and day.
 export async function readWorkout(db, plan) {
@@ -47,17 +48,26 @@ export async function saveWorkout(db, plan, body, source) {
   return { plan: plan.id, rev, setLogs, source };
 }
 
-function initialRows(items) {
-  return normalizeSetLogs(createInitialSetLogs(items), items);
+async function initialOptions(db, student, day, items) {
+  const names = items.filter(item => item.loadUnit === '%1RM').map(item => item.name);
+  const { latestE1rms } = await trainingHistoryFor(db, student.id, day, names);
+  return { bodyWeightKg: decodeJson(student.profile)?.weightKg, latestE1rms };
+}
+
+export async function hasStartedWorkout(db, student, day, targets, setLogs) {
+  const items = decodeJson(targets);
+  const logs = decodeJson(setLogs);
+  if (logs.some(row => row.some(entry => entry.done))) return true;
+  const options = await initialOptions(db, student, day, items);
+  return startedExerciseRows(items, logs, options).some(Boolean);
 }
 
 // A new publication must never attach a completed set to another exercise,
 // including when the same name appears twice in a session.
-export function rebaseWorkout(plan, progress, nextItems) {
+export function rebaseWorkout(plan, progress, nextItems, options) {
   const previous = decodeJson(plan.items);
-  const defaults = initialRows(previous);
-  const rows = initialRows(nextItems);
-  const started = progress.setLogs.map((row, index) => !isDeepStrictEqual(row, defaults[index]));
+  const rows = normalizeSetLogs(createInitialSetLogs(nextItems, null, null, options), nextItems);
+  const started = startedExerciseRows(previous, progress.setLogs, options);
   if (!started.some(Boolean)) return null;
   check(nextItems.length === previous.length, '训练中只能原位替换未开始的动作', 409);
   previous.forEach((item, index) => {
@@ -77,7 +87,8 @@ export async function publishDay(db, student, day, draft, plan) {
   const items = decodeJson(draft.items);
   if (plan?.rev === draft.rev) return;
   const current = plan && await readWorkout(db, plan);
-  const rows = current && rebaseWorkout(plan, current, items);
+  const options = current && await initialOptions(db, student, day, [...decodeJson(plan.items), ...items]);
+  const rows = current && rebaseWorkout(plan, current, items, options);
   await db.insertPlanIfAbsent(student.id, day, draft.rev, JSON.stringify(items));
   if (current) {
     if (rows) {

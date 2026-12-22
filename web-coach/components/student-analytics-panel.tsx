@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { AnalyticsResponse, AssessmentRow } from '../../shared/types';
+import type { AnalyticsResponse, AssessmentRow, MuscleComparison } from '../../shared/types';
 import { api } from '../api';
 import { Segments } from './controls';
 import { ActivityRingSvg, HealthBarChart, HealthLineChart } from './health-charts';
@@ -115,12 +115,111 @@ function StrengthCard({ data }: { data: AnalyticsResponse }) {
   );
 }
 
+type MuscleMetric = 'sets' | 'volume' | 'duration';
+
+function formatMuscleValue(row: { sets: number; volumeKg: number; durationSec: number }, metric: MuscleMetric): string {
+  if (metric === 'sets') return `${row.sets} 组`;
+  if (metric === 'volume') return `${row.volumeKg} kg`;
+  return `${row.durationSec} 秒`;
+}
+
+function formatMuscleDelta(row: {
+  sets: number;
+  prevSets: number;
+  setsDelta: number;
+  volumeKg: number;
+  prevVolumeKg: number;
+  volumeDeltaPct: number | null;
+  durationSec: number;
+  prevDurationSec: number;
+  durationDeltaSec: number;
+}, metric: MuscleMetric): string {
+  if (metric === 'sets') {
+    if (!row.prevSets && row.sets > 0) return '上期 0';
+    return row.setsDelta === 0 ? '持平' : `${row.setsDelta > 0 ? '+' : ''}${row.setsDelta} 组`;
+  }
+  if (metric === 'volume') {
+    if (row.volumeDeltaPct == null) return row.volumeKg > 0 ? '上期 0' : '—';
+    return row.volumeDeltaPct === 0 ? '持平' : `${row.volumeDeltaPct > 0 ? '+' : ''}${row.volumeDeltaPct}%`;
+  }
+  if (!row.prevDurationSec && row.durationSec > 0) return '上期 0';
+  return row.durationDeltaSec === 0 ? '持平' : `${row.durationDeltaSec > 0 ? '+' : ''}${row.durationDeltaSec} 秒`;
+}
+
+function metricValue(row: { sets: number; volumeKg: number; durationSec: number }, metric: MuscleMetric): number {
+  return metric === 'sets' ? row.sets : metric === 'volume' ? row.volumeKg : row.durationSec;
+}
+
+function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
+  const [metric, setMetric] = useState<MuscleMetric>('sets');
+  const [openGroup, setOpenGroup] = useState<string>('');
+  const groups = (data.muscleComparison ?? []).filter(
+    (row) => row.sets > 0 || row.prevSets > 0 || row.volumeKg > 0 || row.durationSec > 0,
+  );
+  const activeMetric: MuscleMetric = metric === 'duration' && !data.hasTimedWork ? 'sets' : metric;
+  const options: Array<[MuscleMetric, string]> = [
+    ['sets', '有效组数'],
+    ['volume', '总容量 (kg)'],
+    ...(data.hasTimedWork ? [['duration', '静力/计时 (秒)'] as [MuscleMetric, string]] : []),
+  ];
+  const maxVal = Math.max(1, ...groups.map((row) => metricValue(row, activeMetric)));
+
+  return (
+    <section className="health-card muscle-card" aria-label="肌群横向对比">
+      <div className="health-head">
+        <h3>肌群横向对比</h3>
+        <Segments<MuscleMetric> label="对比指标" value={activeMetric} onChange={setMetric} options={options} />
+      </div>
+      {!groups.length ? (
+        <small>本期暂无已完成训练记录</small>
+      ) : (
+        <div className="muscle-bars">
+          {groups.map((row: MuscleComparison) => {
+            const value = metricValue(row, activeMetric);
+            const pct = Math.round((value / maxVal) * 100);
+            const expanded = openGroup === row.group;
+            return (
+              <div key={row.group} className="muscle-row">
+                <button
+                  type="button"
+                  className="muscle-toggle"
+                  aria-expanded={expanded}
+                  onClick={() => setOpenGroup(expanded ? '' : row.group)}
+                >
+                  <span className="muscle-name">{row.group}</span>
+                  <span className="muscle-bar-track">
+                    <span className="muscle-bar-fill" style={{ width: `${pct}%` }} />
+                  </span>
+                  <b className="muscle-val">{formatMuscleValue(row, activeMetric)}</b>
+                  <small className="muscle-delta">较上期 {formatMuscleDelta(row, activeMetric)}</small>
+                </button>
+                {expanded && row.exercises.length > 0 && (
+                  <ul className="muscle-detail">
+                    {row.exercises.map((ex) => (
+                      <li key={ex.name}>
+                        <span>{ex.name}</span>
+                        <b>{formatMuscleValue(ex, activeMetric)}</b>
+                        <small>{formatMuscleDelta(ex, activeMetric)}</small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SummaryCards({ data }: { data: AnalyticsResponse }) {
   const ring = data.weeklyRing;
+  const divergences = data.divergenceAlerts ?? [];
   return (
     <>
       <div className="highlights">
-        <h3>亮点摘要</h3>
+        <h3>客观摘要</h3>
         {data.highlights.length ? (
           <ul>
             {data.highlights.map((text) => (
@@ -128,14 +227,19 @@ function SummaryCards({ data }: { data: AnalyticsResponse }) {
             ))}
           </ul>
         ) : (
-          <small>本期暂无亮点</small>
+          <small>本期暂无训练变化摘要</small>
         )}
       </div>
+      <MuscleComparisonCard data={data} />
       <div className="analytics-grid">
         <section className="health-card">
           <div className="health-head">
-            <h3>本周训练闭环与连续达标</h3>
-            <span className="pill good">Weekly Streak · 连续达标 {data.streakWeeks} 周</span>
+            <h3>本周训练闭环</h3>
+            {data.streakWeeks > 0 ? (
+              <span className="pill good">连续达标 {data.streakWeeks} 周</span>
+            ) : (
+              <span className="pill neutral">本周 {ring.completedSessions}/{ring.weeklyGoal} 次</span>
+            )}
           </div>
           <div className="weekly-rings">
             <ActivityRingSvg label="课次" percent={ring.sessionPct} innerPercent={ring.setPct} />
@@ -177,12 +281,25 @@ function SummaryCards({ data }: { data: AnalyticsResponse }) {
         <section className="health-card">
           <h3>晨起恢复、伤痛与体能测评</h3>
           <HealthLineChart
-            label="晨起恢复分"
+            label="课前状态分"
             unit="分"
             points={data.readinessSeries}
             domain={[1, 5]}
             accent="recovery"
           />
+          {divergences.length > 0 && (
+            <div className="alert-strip recovery">
+              <b>主客观状态偏差</b>
+              {divergences.map((row) => (
+                <small key={row.day + row.kind}>
+                  {row.day.slice(5)} · 主观 {row.score}/5 ·{' '}
+                  {row.kind === 'overreporting'
+                    ? `实绩承压（RPE ${row.rpe ?? '—'}${row.performanceDrop ? ' / 次数下滑' : ''}）`
+                    : `实绩稳定（完成 ${Math.round(row.completion * 100)}%${row.newPr ? ' / 破 PR' : ''}）`}
+                </small>
+              ))}
+            </div>
+          )}
           <h4>疼痛时间线</h4>
           {!data.painHistory.length ? (
             <small>本期暂无疼痛记录</small>

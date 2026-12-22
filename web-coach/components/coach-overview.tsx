@@ -123,8 +123,13 @@ export function CoachOverview({
 
   if (!data) return error ? <aside role="alert">{error}</aside> : <p>正在读取总览…</p>;
   const { highRpeAlerts, painAlerts, lowReadinessAlerts, churnAlerts, recentPrs } = data;
+  const divergenceAlerts = data.divergenceAlerts ?? [];
   const alertCount =
-    highRpeAlerts.length + painAlerts.length + lowReadinessAlerts.length + churnAlerts.length;
+    highRpeAlerts.length +
+    painAlerts.length +
+    lowReadinessAlerts.length +
+    churnAlerts.length +
+    divergenceAlerts.length;
   const latest = recentPrs[0];
   const loading = data.churnDays !== churnDays;
 
@@ -147,9 +152,9 @@ export function CoachOverview({
         <section className="kpi-card">
           <h3>今日训练进度</h3>
           <strong className="kpi-progress">
-            {data.completedToday} <span>/ {data.pendingToday}</span>
+            {data.completedToday} <span>· 待练 {data.pendingToday}</span>
           </strong>
-          <small>已完成 / 待练</small>
+          <small>已完成 {data.completedToday} · 待练 {data.pendingToday}</small>
         </section>
         <section className="kpi-card">
           <h3>重点风险预警</h3>
@@ -225,6 +230,17 @@ export function CoachOverview({
             {lowReadinessAlerts.map((row) => (
               <button key={row.id} onClick={() => onSelectStudent(row.id, row.day)}>
                 {row.name} · 恢复 {row.score}/5 · 睡眠 {row.sleep} / 疲劳 {row.fatigue} / 酸痛 {row.soreness}
+              </button>
+            ))}
+          </div>
+        )}
+        {divergenceAlerts.length > 0 && (
+          <div className="alert-strip recovery">
+            <b>近 7 日主客观偏差</b>
+            {divergenceAlerts.map((row) => (
+              <button key={`${row.id}-${row.day}-${row.kind}`} onClick={() => onSelectStudent(row.id, row.day)}>
+                {row.name} · {row.day.slice(5)} · 主观 {row.score}/5 ·{' '}
+                {row.kind === 'overreporting' ? '实绩承压' : '实绩稳定'}
               </button>
             ))}
           </div>

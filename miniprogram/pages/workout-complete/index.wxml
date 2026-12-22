@@ -1,14 +1,20 @@
 <view class="screen" wx:if="{{result}}">
   <view class="center hero">
     <view class="seal">✓</view>
-    <view class="title">训练完成！</view>
-    <view class="muted">{{result.day}} · {{result.completedSets}} / {{result.plannedSets}} 组 · RPE {{result.rpe}}</view>
-    <view class="metric red space">{{result.metrics.totalVolumeKg}} <text class="heading">kg</text></view>
-    <view class="muted">本场总吨位</view>
+    <view class="title">训练已完成</view>
+    <view class="muted">{{result.day}} · {{result.completedSets}} / {{result.plannedSets}} 组{{result.rpe ? ' · RPE ' + result.rpe : ''}}</view>
+    <block wx:if="{{result.metrics.totalVolumeKg > 0}}">
+      <view class="metric red space">{{result.metrics.totalVolumeKg}} <text class="heading">kg</text></view>
+      <view class="muted">本场总吨位</view>
+    </block>
+    <block wx:else>
+      <view class="metric green space">{{result.completedSets}} <text class="heading">组</text></view>
+      <view class="muted">本场完成有效组</view>
+    </block>
   </view>
   <view wx:if="{{result.newPrs.length}}" class="card celebration">
-    <view class="heading orange">刷新 {{result.newPrs.length}} 项个人纪录！</view>
-    <view class="row space" wx:for="{{result.newPrs}}" wx:if="{{expanded || index < 3}}">
+    <view class="heading orange">刷新 {{result.newPrs.length}} 项个人纪录</view>
+    <view class="row space" wx:for="{{result.newPrs}}" wx:key="index" wx:if="{{expanded || index < 3}}">
       <text class="badge">PR</text>
       <view class="grow">
         <view>{{item.exercise}}</view>
@@ -26,7 +32,8 @@
   <view class="card">
     <view class="spread">
       <text class="heading">本周训练闭环</text>
-      <text class="pill green">连续 {{result.streakWeeks}} 周达标</text>
+      <text wx:if="{{result.streakWeeks > 0}}" class="pill green">连续 {{result.streakWeeks}} 周达标</text>
+      <text wx:else class="pill">本周 {{result.weeklyRing.completedSessions}} / {{result.weeklyRing.weeklyGoal}} 次</text>
     </view>
     <view class="row space">
       <activity-ring session-pct="{{result.weeklyRing.sessionPct}}" set-pct="{{result.weeklyRing.setPct}}" />

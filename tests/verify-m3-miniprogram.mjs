@@ -27,6 +27,13 @@ function auditProject() {
   assert.deepEqual(app.pages, pages.map(page => 'pages/' + page + '/index'));
   assert.deepEqual(app.tabBar.list.map(tab => tab.text), ['今日', '成果', '我的']);
   assert.deepEqual(app.tabBar.list.map(tab => tab.pagePath), app.pages.slice(0, 3));
+  for (const tab of app.tabBar.list) {
+    for (const key of ['iconPath', 'selectedIconPath']) {
+      assert.ok(tab[key], tab.text + ' ' + key);
+      const stat = fs.statSync(new URL(tab[key], root));
+      assert.ok(stat.size > 64 && stat.size < 40 * 1024, tab[key] + ' size ' + stat.size);
+    }
+  }
   const themes = json(app.themeLocation);
   const keys = [...JSON.stringify(app).matchAll(/"@(\w+)"/g)].map(match => match[1]);
   assert.equal(new Set(keys).size, 8);
@@ -54,8 +61,12 @@ function auditProject() {
     assert.doesNotMatch(read(file.split(path.sep).join('/')),
       /\bai\b|deepseek|ai_weeks|training_memory|messages|私信|聊天|副驾驶/i, file);
   }
-  for (const file of ['types.ts', 'strength-calc.ts', 'record-groups.ts']) {
-    assert.equal(read('utils/' + file), read('../shared/' + file), file + ' 与共享模块不一致');
+  for (const file of ['types.ts', 'strength-calc.ts', 'record-groups.ts', 'muscle-groups.ts']) {
+    assert.deepEqual(
+      fs.readFileSync(new URL('utils/' + file, root)),
+      fs.readFileSync(new URL('../shared/' + file, root)),
+      file + ' 与共享模块不一致',
+    );
   }
 }
 
@@ -267,6 +278,9 @@ async function lifecycle(api, base, adapter, app, pageMap) {
     today.toggleUnit(event(position));
     const weightInput = event({ ...position, field: 'weight' });
     assert.equal(today.inputSet({ ...weightInput, detail: { value: '2001' } }), '60');
+    today.inputSet({ ...weightInput, detail: { value: '60.' } });
+    assert.equal(today.data.weightText, '60.');
+    today.inputSet({ ...weightInput, detail: { value: '60' } });
     today.step(event({ ...position, field: 'weight', delta: 2.5 }));
     today.step(event({ ...position, field: 'reps', delta: -1 }));
     today.toggleSet(event(position));
@@ -329,6 +343,11 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   await today.load(day);
   assert.equal(today.data.submitted, true);
   assert.equal(today.data.week[0].completed, true);
+  assert.ok(storage.loadPlanCache(owner, day)?.plan?.id === plan.id);
+  await today.openPoster();
+  assert.equal(adapter.navigation.at(-1), '/pages/workout-complete/index');
+  assert.equal(app.completion.day, day);
+  assert.equal(app.completion.completedSets, 1);
   today.selectRpe(event({ value: 1 }));
   assert.equal(today.data.workout.rpe, 8);
 
@@ -376,6 +395,9 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   }));
   await a.publish(student, nextDay, items);
   await today.load(nextDay);
+  await today.quickReady(event({ level: 'good' }));
+  assert.equal(today.data.readyLevel, 'good');
+  assert.equal(today.data.score, 5);
   for (const index of [0, 1, 2, 3, 4, 6]) today.toggleSet(event({ exercise: index, set: 0 }));
   today.selectRpe(event({ value: 7 }));
   await today.submit();

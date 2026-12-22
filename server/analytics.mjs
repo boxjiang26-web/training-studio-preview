@@ -5,6 +5,8 @@ import {
   getIsoWeekBounds,
   LB_TO_KG,
 } from '../shared/strength-calc.ts';
+import { MACRO_MUSCLE_GROUPS, muscleGroupFor } from '../shared/muscle-groups.ts';
+import catalog from './catalog.json' with { type: 'json' };
 import { check } from './auth.mjs';
 import { decodeJson, isPainAlert } from './profile-pain.mjs';
 import { isLowReadiness } from './readiness.mjs';
@@ -55,14 +57,16 @@ function sessionBests(items, logs, sets) {
     const row = logs?.[i] ?? (sets?.[i] ?? []).map((done) => ({ done }));
     for (const [index, entry] of row.entries()) {
       if (!entry.done) continue;
-      if (entry.weight > 0) {
+      if (item.unit === '秒') {
+        update(item.name, 'max_duration', entry.reps ?? item.setTargets?.[index]?.qty ?? item.qty);
+      } else if (entry.weight > 0) {
         if (item.unit !== '次' || !(entry.reps > 0)) continue;
         const kg = entry.weight * (entry.unit === 'lb' ? LB_TO_KG : 1);
         update(item.name, 'e1rm', calculateEpley1RM(kg, entry.reps));
         update(item.name, 'max_weight', Number(kg.toFixed(2)));
       } else {
         const reps = entry.reps ?? item.setTargets?.[index]?.qty ?? item.qty;
-        update(item.name, item.unit === '秒' ? 'max_duration' : 'max_reps', reps);
+        update(item.name, 'max_reps', reps);
       }
     }
   });
@@ -85,8 +89,13 @@ function recordChanges(records, bests, day) {
   return changes;
 }
 
-function rowBests(row) {
-  return sessionBests(decodeJson(row.items), decodeJson(row.set_logs), decodeJson(row.sets));
+function decodeSession(row) {
+  return {
+    ...row,
+    items: decodeJson(row.items),
+    logs: decodeJson(row.set_logs) ?? [],
+    sets: decodeJson(row.sets),
+  };
 }
 
 export async function detectSessionPrs(db, studentId, currentPlanId, currentDay, items, setLogs, sets) {
@@ -98,10 +107,169 @@ export async function detectSessionPrs(db, studentId, currentPlanId, currentDay,
     currentDay,
   );
   const records = new Map();
-  for (const row of history) recordChanges(records, rowBests(row), row.day);
+  for (const row of history) {
+    const previous = decodeSession(row);
+    recordChanges(records, sessionBests(previous.items, previous.logs, previous.sets), row.day);
+  }
   return recordChanges(records, sessionBests(items, setLogs, sets), currentDay).map(
     ({ exercise, kind, value, previous, delta, unit }) => ({ exercise, kind, value, previous, delta, unit }),
   );
+}
+
+function summarizeSets(sets, unit) {
+  const first = sets[0];
+  const reps = sets.map(entry => entry.reps).join('/');
+  if (sets.every(entry => !entry.weight)) return reps + unit;
+  if (sets.every(entry => entry.weight === first.weight && entry.unit === first.unit)) {
+    return first.weight + first.unit + ' × ' + reps + (unit === '秒' ? unit : '');
+  }
+  return sets.map(entry => {
+    const weight = entry.weight ? entry.weight + entry.unit + ' × ' : '';
+    return weight + entry.reps + unit;
+  }).join(' / ');
+}
+
+// Callers resolve the student through the current membership before loading history.
+export async function trainingHistoryFor(db, studentId, beforeDay, filterNames) {
+  const names = filterNames && new Set(filterNames);
+  const performances = new Map();
+  const latest = new Map();
+  if (!names || names.size) {
+    const rows = await db.all(
+      `SELECT p.day,p.items,f.set_logs FROM plans p JOIN feedback f ON f.plan=p.id
+       WHERE p.owner=? AND p.day<? AND f.set_logs IS NOT NULL ORDER BY p.day DESC,p.id DESC`,
+      studentId, beforeDay,
+    );
+    for (const row of rows) {
+      const items = decodeJson(row.items);
+      const logs = decodeJson(row.set_logs);
+      const daily = new Map();
+      items.forEach(({ name, unit }, index) => {
+        if (names && !names.has(name)) return;
+        const completed = (logs[index] ?? []).filter(entry => entry.done && entry.reps > 0);
+        if (!completed.length) return;
+        if (!performances.has(name)) {
+          const sets = daily.get(name)?.sets ?? [];
+          sets.push(...completed);
+          daily.set(name, { sets, unit });
+        }
+      });
+      for (const [name, { sets, unit }] of daily) {
+        performances.set(name, { day: row.day, sets, summary: summarizeSets(sets, unit) });
+      }
+      for (const { exercise, kind, value } of sessionBests(items, logs).values()) {
+        if (kind === 'e1rm' && !latest.has(exercise) && (!names || names.has(exercise))) {
+          latest.set(exercise, value);
+        }
+      }
+      if (names && latest.size === names.size && performances.size === names.size) break;
+    }
+  }
+  return {
+    previousPerformances: Object.fromEntries(performances),
+    latestE1rms: Object.fromEntries(latest),
+  };
+}
+
+export async function latestPerformancesFor(db, studentId, beforeDay, filterNames) {
+  return (await trainingHistoryFor(db, studentId, beforeDay, filterNames)).previousPerformances;
+}
+
+const builtinMuscles = new Map(catalog.map(item => [item.name, item.muscles]));
+
+function emptyTotals() {
+  return { sets: 0, prevSets: 0, volumeKg: 0, prevVolumeKg: 0, durationSec: 0, prevDurationSec: 0 };
+}
+
+function compareTotals(totals) {
+  const volumeKg = Number(totals.volumeKg.toFixed(1));
+  const prevVolumeKg = Number(totals.prevVolumeKg.toFixed(1));
+  return {
+    ...totals,
+    volumeKg,
+    prevVolumeKg,
+    setsDelta: totals.sets - totals.prevSets,
+    volumeDeltaPct: prevVolumeKg ? Math.round((volumeKg / prevVolumeKg - 1) * 1000) / 10 : null,
+    durationDeltaSec: totals.durationSec - totals.prevDurationSec,
+  };
+}
+
+export function timedSeconds(item, logs) {
+  if (item.unit !== '秒') return 0;
+  return logs.reduce((total, entry) => total + (entry.done ? entry.reps ?? 0 : 0), 0);
+}
+
+function accumulateMuscles(totals, { items, sets, logs }, metrics, previous) {
+  items.forEach((item, index) => {
+    const done = sets[index].filter(Boolean).length;
+    if (!done) return;
+    const exercise = totals.get(item.name) ?? emptyTotals();
+    exercise[previous ? 'prevSets' : 'sets'] += done;
+    exercise[previous ? 'prevVolumeKg' : 'volumeKg'] += metrics.exercises[index].volumeKg;
+    exercise[previous ? 'prevDurationSec' : 'durationSec'] += timedSeconds(item, logs[index] ?? []);
+    totals.set(item.name, exercise);
+  });
+}
+
+async function compareMuscles(db, gymId, totals) {
+  const customRows = await db.all('SELECT name,muscles FROM custom_exercises WHERE gym_id=?', gymId);
+  const custom = new Map(customRows.map(row => [row.name, decodeJson(row.muscles)]));
+  const groups = new Map(MACRO_MUSCLE_GROUPS.map(group => [group, []]));
+  for (const [name, stats] of totals) {
+    const group = muscleGroupFor(name, custom.get(name) ?? builtinMuscles.get(name));
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push({ name, ...compareTotals(stats) });
+  }
+  return Array.from(groups, ([group, exercises]) => {
+    const total = emptyTotals();
+    for (const exercise of exercises) {
+      for (const key of Object.keys(total)) total[key] += exercise[key];
+    }
+    return { group, ...compareTotals(total), exercises };
+  });
+}
+
+// Match each check-in to the first subsequent session, preferring a same-day check-in.
+function divergenceTracker(student, readiness, alerts) {
+  const previous = new Map();
+  let index = 0;
+  return (row, changes) => {
+    let assessment;
+    while (index < readiness.length && readiness[index].day <= row.day) {
+      assessment = readiness[index++];
+    }
+    const { items, logs } = row;
+    const bestReps = new Map();
+    items.forEach((item, i) => {
+      if (item.unit !== '次') return;
+      for (const entry of logs?.[i] ?? []) {
+        if (!entry.done || !(entry.reps > 0)) continue;
+        const kg = (entry.weight ?? 0) * (entry.unit === 'lb' ? LB_TO_KG : 1);
+        const key = JSON.stringify([item.name, kg.toFixed(2)]);
+        bestReps.set(key, Math.max(bestReps.get(key) ?? 0, entry.reps));
+      }
+    });
+    let drop = false;
+    for (const [key, reps] of bestReps) {
+      if (previous.get(key) - reps >= 2) drop = true;
+      previous.set(key, reps);
+    }
+    if (!assessment) return;
+    const sets = row.sets.flat();
+    const completion = sets.length ? sets.filter(Boolean).length / sets.length : 0;
+    const pr = changes.some(record => record.previous != null);
+    const { score } = assessment;
+    const { rpe } = row;
+    let kind;
+    if (score >= 4.5 && (rpe >= 9 || drop)) kind = 'overreporting';
+    if (score <= 2.5 && ((completion >= 0.9 && rpe != null && rpe <= 8) || pr)) kind = 'underreporting';
+    if (kind) {
+      alerts.push({
+        id: student.id, name: student.name, day: row.day, readinessDay: assessment.day,
+        kind, score, rpe, completion, performanceDrop: drop, newPr: pr,
+      });
+    }
+  };
 }
 
 export async function computeStudentAnalytics(db, studentRow, range, referenceDay) {
@@ -110,6 +278,16 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
   const prior = periodStart(shift(start, -1), range);
   const { weekStart, weekEnd } = getIsoWeekBounds(referenceDay);
   const id = studentRow.id;
+  const since = shift(referenceDay, -6);
+  const elapsedDays = (Date.parse(referenceDay) - Date.parse(start)) / 86400000 + 1;
+  const comparisonStart = shift(start, -elapsedDays);
+  const muscleTotals = new Map();
+  const readiness = await db.all(
+    'SELECT day,score FROM readiness WHERE student=? AND day BETWEEN ? AND ? ORDER BY day',
+    id, start < since ? start : since, referenceDay,
+  );
+  const divergenceAlerts = [];
+  const track = divergenceTracker(studentRow, readiness.filter(row => row.day >= since), divergenceAlerts);
   const goal = studentRow.weekly_goal;
   const rows = await db.all(
     `SELECT p.day,p.items,f.sets,f.set_logs,f.rpe,f.pain_flags FROM plans p
@@ -135,21 +313,25 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     priorVolume = 0;
   for (const row of rows) {
     const { day, rpe } = row;
-    const items = decodeJson(row.items);
+    const session = decodeSession(row);
+    const { items, logs, sets } = session;
     if (day >= weekStart) plannedSets += items.reduce((sum, item) => sum + item.sets, 0);
     if (day > referenceDay || row.sets == null) continue;
     const week = getIsoWeekBounds(day).weekStart;
     weeks.set(week, (weeks.get(week) ?? 0) + 1);
-    if (day >= weekStart) completedSets += decodeJson(row.sets).flat().filter(Boolean).length;
-    const bests = rowBests(row);
-    recordChanges(records, bests, day);
+    if (day >= weekStart) completedSets += sets.flat().filter(Boolean).length;
+    const bests = sessionBests(items, logs, sets);
+    track(session, recordChanges(records, bests, day));
     for (const { exercise, kind, value } of bests.values()) {
       if (kind !== 'e1rm') continue;
       latest.set(exercise, value);
       if (day >= start) e1rmSeries.push({ exercise, day, value });
     }
+    if (day < prior && day < comparisonStart) continue;
+    const metrics = computeSessionMetrics(items, logs);
+    if (day >= comparisonStart) accumulateMuscles(muscleTotals, session, metrics, day < start);
     if (day < prior) continue;
-    const { totalVolumeKg } = computeSessionMetrics(items, decodeJson(row.set_logs) ?? []);
+    const { totalVolumeKg } = metrics;
     if (day < start) {
       priorVolume += totalVolumeKg;
       continue;
@@ -185,12 +367,8 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
       highlights.push(`${record.exercise} 预估 1RM 提升 ${record.delta} kg`);
     }
   }
-  const readinessSeries = await db.all(
-    'SELECT day,score AS value FROM readiness WHERE student=? AND day BETWEEN ? AND ? ORDER BY day',
-    id,
-    start,
-    referenceDay,
-  );
+  const readinessSeries = readiness.filter(row => row.day >= start).map(({ day, score }) => ({ day, value: score }));
+  const muscleComparison = await compareMuscles(db, studentRow.gym_id, muscleTotals);
   const assessments = await db.all(
     'SELECT day,metric,unit,score FROM assessments WHERE student=? AND day BETWEEN ? AND ? ORDER BY day,metric,unit',
     id,
@@ -199,6 +377,9 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
   );
   return {
     range,
+    muscleComparison,
+    hasTimedWork: muscleComparison.some(row => row.durationSec > 0 || row.prevDurationSec > 0),
+    divergenceAlerts,
     weeklyRing,
     streakWeeks,
     volumeSeries,
@@ -249,6 +430,13 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     since,
     day,
   );
+  const readiness = await db.all(
+    `SELECT r.student,r.day,r.score FROM students s JOIN readiness r ON r.student=s.id
+     WHERE ${where} AND r.day BETWEEN ? AND ? ORDER BY r.day`,
+    ...params, since, day,
+  );
+  const scoresByStudent = Map.groupBy(readiness, row => row.student);
+  const divergenceAlerts = [];
   const byStudent = Map.groupBy(history, (row) => row.owner);
   const highRpeAlerts = [],
     lowReadinessAlerts = [],
@@ -276,8 +464,11 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     }
     if (rows.filter((row) => row.day >= weekStart).length >= student.weekly_goal) achieved++;
     const records = new Map();
+    const track = divergenceTracker(student, scoresByStudent.get(id) ?? [], divergenceAlerts);
     for (const row of rows) {
-      const changes = recordChanges(records, rowBests(row), row.day);
+      const completed = decodeSession(row);
+      const changes = recordChanges(records, sessionBests(completed.items, completed.logs, completed.sets), row.day);
+      track(completed, changes);
       if (row.day < since) continue;
       for (const change of changes) recentPrs.push({ ...label, ...change });
       if (row.rpe >= 9) highRpeAlerts.push({ ...label, day: row.day, rpe: row.rpe });
@@ -303,7 +494,7 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
       readinessScore: student.score,
     };
   });
-  for (const list of [highRpeAlerts, painAlerts, recentPrs]) list.sort((a, b) => b.day.localeCompare(a.day));
+  for (const list of [highRpeAlerts, painAlerts, recentPrs, divergenceAlerts]) list.sort((a, b) => b.day.localeCompare(a.day));
   const totalStudents = students.length;
   const weeklyCompletionRate = totalStudents ? Math.round((achieved * 100) / totalStudents) : 0;
   return {
@@ -313,6 +504,7 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     weeklyCompletionRate,
     pendingToday,
     completedToday,
+    divergenceAlerts,
     highRpeAlerts,
     lowReadinessAlerts,
     painAlerts,

@@ -21,6 +21,17 @@ export function isLowReadiness(row) {
   return row.score <= 2.5 || row.sleep <= 1 || row.fatigue <= 1 || row.soreness <= 1;
 }
 
+function quickScores(level, reasons = []) {
+  const fields = ['sleep', 'fatigue', 'soreness', 'mood'];
+  check(['good', 'normal', 'tired'].includes(level), '状态档位无效');
+  check(Array.isArray(reasons) && reasons.every(reason => fields.includes(reason)), '状态原因无效');
+  const tired = reasons.length ? reasons : ['sleep', 'fatigue', 'soreness'];
+  return Object.fromEntries(fields.map(field => {
+    const score = level === 'good' ? 5 : level === 'normal' ? 4 : tired.includes(field) ? 2 : 3;
+    return [field, score];
+  }));
+}
+
 export async function handleReadiness({ one, all, run }, url, body, student, isPost, includeHistory = true) {
   const sid = student.id;
   if (!isPost) {
@@ -35,6 +46,9 @@ export async function handleReadiness({ one, all, run }, url, body, student, isP
     return { today: today || null, history };
   }
 
+  if (body.level !== undefined) {
+    body = { ...body, ...quickScores(body.level, body.reasons) };
+  }
   const day = String(body.day || '');
   check(isValidDate(day), '日期无效');
   check(

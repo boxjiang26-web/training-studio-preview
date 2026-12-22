@@ -11,17 +11,26 @@ export function studentScope(session, includeArchived = false) {
     params.push(session.user.id, session.activeMembership.studentId);
   } else if (!session.isSuperadmin && session.gymRole !== 'gym_admin') {
     check(session.gymRole === 'coach', '需要教练权限', 403);
-    conditions.push('s.coach_user_id = ?');
-    params.push(session.user.id);
+    conditions.push(`(s.coach_user_id = ? OR EXISTS (
+      SELECT 1 FROM student_coaches sc
+      WHERE sc.student_id = s.id AND sc.gym_id = s.gym_id AND sc.coach_user_id = ?
+    ))`);
+    params.push(session.user.id, session.user.id);
   }
   if (!includeArchived) conditions.push('s.archived = 0');
   return { where: conditions.join(' AND '), params };
 }
 
-export function visibleStudents(db, session, includeArchived = false) {
+export function requirePrimaryCoach(session, student) {
+  check(session.channel === 'web_coach' && student.gym_id === session.activeGymId &&
+    (session.isSuperadmin || session.gymRole === 'gym_admin' || student.coach_user_id === session.user.id),
+    '仅主责教练或馆长可操作', 403);
+}
+
+export async function visibleStudents(db, session, includeArchived = false) {
   const { where, params } = studentScope(session, includeArchived);
   const now = Date.now();
-  return db.all(
+  const students = await db.all(
     `SELECT s.*, u.display_name AS coach_name,
        (SELECT b.code FROM bind_codes b
         WHERE b.gym_id = s.gym_id AND b.student_id = s.id AND b.used_at IS NULL AND b.expires_at > ?
@@ -35,6 +44,23 @@ export function visibleStudents(db, session, includeArchived = false) {
     now,
     ...params,
   );
+  const assignments = await db.all(
+    `SELECT sc.student_id, u.id, u.display_name FROM students s
+     JOIN student_coaches sc ON sc.student_id=s.id AND sc.gym_id=s.gym_id
+     JOIN users u ON u.id=sc.coach_user_id
+     JOIN gym_staff g ON g.gym_id=s.gym_id AND g.user_id=u.id
+     WHERE ${where} AND g.disabled=0 AND u.disabled=0 ORDER BY u.id`,
+    ...params,
+  );
+  const byStudent = Map.groupBy(assignments, row => row.student_id);
+  return students.map(row => ({
+    ...row,
+    isSubstitute: session.gymRole === 'coach' && row.coach_user_id !== session.user.id,
+    substituteCoaches: (byStudent.get(row.id) ?? []).map(coach => ({
+      id: coach.id,
+      displayName: coach.display_name,
+    })),
+  }));
 }
 
 export async function requireStudent(db, session, id, includeArchived = false) {
@@ -60,6 +86,8 @@ export function studentInfo(row) {
     gymId: row.gym_id,
     coachUserId: row.coach_user_id,
     coachName: row.coach_name,
+    isSubstitute: row.isSubstitute,
+    substituteCoaches: row.substituteCoaches,
     bound: row.user_id != null,
     weeklyGoal: row.weekly_goal,
     profile: decodeJson(row.profile),

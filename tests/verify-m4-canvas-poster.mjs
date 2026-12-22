@@ -132,10 +132,17 @@ function testDrawing(theme) {
     assert.equal(calls.some(call => call.method === 'drawImage'), Boolean(logo));
     for (const text of ['Bodywork · 青峰训练馆', '一起变强', '小青', workout.day, '4567.5', '连续 12 周达标',
       '9 / 10', '7', '硬拉', '1210', '141.2']) assert.ok(labels.includes(text), text);
-    for (const text of ['PR  ·  刷新个人纪录', '深蹲', '最大重量', '95 kg', '+5', '引体向上', '首次']) {
+    for (const text of ['PR  ·  刷新个人纪录', '深蹲', '最大重量', '95 kg', '+5 kg', '引体向上', '首次']) {
       assert.equal(labels.includes(text), Boolean(newPrs.length), text);
     }
   }
+  const bw = recordingContext();
+  drawWorkoutPoster(bw.ctx, 750, 1240, {
+    ...workout, theme, rpe: null, streakWeeks: 0,
+    metrics: { totalVolumeKg: 0 }, newPrs: [], topExercises: [{ name: '正握引体向上', completedSets: 4, volumeKg: 0, bestE1rmKg: null }],
+  });
+  assert.ok(!bw.labels.some(t => t.includes('连续 0 周')));
+  assert.ok(bw.labels.includes('9 / 10') && bw.labels.includes('—'));
   const { ctx, labels } = recordingContext();
   const newPrs = [...Array(PR_PER_PAGE).fill(workout.newPrs[0]), workout.newPrs[1]];
   drawWorkoutPoster(ctx, 750, 1240, { ...workout, theme, newPrs, page: 1 });

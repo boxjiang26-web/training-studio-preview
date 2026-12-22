@@ -72,7 +72,7 @@ export function Calendar({
           <button className="alt" onClick={() => choose(shift(day, 7))}>
             下一周
           </button>
-          <button onClick={postpone}>计划顺延</button>
+          <button onClick={postpone}>计划顺延/回退</button>
         </div>
       </div>
       {error && <aside role="alert">{error}</aside>}

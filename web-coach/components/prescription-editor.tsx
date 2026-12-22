@@ -4,10 +4,14 @@ import type {
   CustomExercise,
   ExerciseItem,
   LoadUnit,
+  PreviousPerformance,
   SetTarget,
   TrainingMethod,
 } from '../../shared/types';
-import { calculateSuggestedLoadFrom1RM } from '../../shared/strength-calc';
+import {
+  calculateSuggestedLoadFrom1RM,
+  resolveDefaultBodyweightLoad,
+} from '../../shared/strength-calc';
 import { defaultLoadUnit, Library, lookup, type LibraryExercise } from '../library';
 import { identify, keyOf } from './draft-session';
 
@@ -85,7 +89,15 @@ interface TargetFieldsProps {
   update: (patch: Partial<SetTarget>) => void;
 }
 
+function parseLoadInput(raw: string): number | null {
+  if (raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return null;
+  return Math.round(num * 100) / 100;
+}
+
 function TargetFields({ target, unit, prefix = '', update }: TargetFieldsProps) {
+  const [qtyDraft, setQtyDraft] = useState<string | null>(null);
   return (
     <>
       <label>
@@ -95,8 +107,16 @@ function TargetFields({ target, unit, prefix = '', update }: TargetFieldsProps) 
           type="number"
           min={1}
           max={3600}
-          value={target.qty || ''}
-          onChange={(event) => update({ qty: Number(event.target.value) })}
+          value={qtyDraft ?? (target.qty || '')}
+          onChange={(event) => {
+            const raw = event.target.value;
+            setQtyDraft(raw);
+            const parsed = Number(raw);
+            if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 3600) {
+              update({ qty: parsed });
+            }
+          }}
+          onBlur={() => setQtyDraft(null)}
         />
       </label>
       {unit !== '自重' && (
@@ -110,8 +130,7 @@ function TargetFields({ target, unit, prefix = '', update }: TargetFieldsProps) 
             step={unit === 'kg' ? 0.5 : 0.01}
             placeholder={unit}
             value={target.load ?? ''}
-            onChange={(event) => update({ load: event.target.value === '' ? null
-              : Number(Number(event.target.value).toFixed(unit === 'kg' ? 1 : 2)) })}
+            onChange={(event) => update({ load: parseLoadInput(event.target.value) })}
           />
         </label>
       )}
@@ -328,6 +347,8 @@ interface PrescriptionProps {
   items: ExerciseItem[];
   exercises: CustomExercise[];
   latestE1rms: Record<string, number>;
+  previousPerformances?: Record<string, PreviousPerformance>;
+  bodyWeightKg?: number | null;
   onCustomChanged: () => Promise<void>;
   onChange: (items: ExerciseItem[]) => void;
   onEmpty?: () => void;
@@ -343,6 +364,8 @@ export function PrescriptionEditor({
   items,
   exercises,
   latestE1rms,
+  previousPerformances,
+  bodyWeightKg,
   onCustomChanged,
   onChange,
   onEmpty,
@@ -360,26 +383,61 @@ export function PrescriptionEditor({
     onChange(items.map((item, i) => i === index ? { ...item, ...patch } : item));
   }
 
+  function applyPrevious(index: number, prev: PreviousPerformance) {
+    const item = items[index];
+    const doneSets = prev.sets.filter((entry) => entry.done);
+    const source = doneSets.length ? doneSets : prev.sets;
+    if (!source.length) return;
+    const sets = Math.min(30, Math.max(1, source.length));
+    const weightedSets = source.filter((entry) => entry.weight != null && entry.weight > 0);
+    const hasWeight = weightedSets.length > 0;
+    const first = source[0];
+    const unit: LoadUnit = hasWeight ? first.unit : '自重';
+    const firstQty = Math.min(3600, Math.max(1, Math.round(first.reps ?? item.qty)));
+    const firstLoad = hasWeight ? (first.weight ?? null) : null;
+    const uniform = source.every((entry) =>
+      Math.round(entry.reps ?? item.qty) === firstQty &&
+      (hasWeight ? (entry.weight ?? null) === firstLoad : true),
+    );
+    update(index, {
+      sets,
+      qty: firstQty,
+      loadUnit: unit,
+      load: firstLoad,
+      setTargets: uniform
+        ? undefined
+        : source.slice(0, sets).map((entry): SetTarget => ({
+            qty: Math.min(3600, Math.max(1, Math.round(entry.reps ?? firstQty))),
+            load: hasWeight ? (entry.weight ?? null) : null,
+          })),
+    });
+  }
+
   function choose(rows: LibraryExercise[]) {
     if (replacing) {
       if (startedItems?.[picker]) return;
       const row = rows[0];
       const item = items[picker];
       if (item.name === row.name) return;
+      const autoBw = resolveDefaultBodyweightLoad(row.name, bodyWeightKg);
       update(picker, {
         name: row.name,
-        loadUnit: defaultLoadUnit(row),
-        load: null,
-        setTargets: item.setTargets?.map((target): SetTarget => ({ ...target, load: null })),
+        loadUnit: autoBw != null ? 'kg' : defaultLoadUnit(row),
+        load: autoBw,
+        setTargets: item.setTargets?.map((target): SetTarget => ({ ...target, load: autoBw })),
       });
     } else if (!locked) {
-      onChange([...items, ...rows.map((row) => identify({
-        name: row.name,
-        sets: 3,
-        qty: 10,
-        unit: '次',
-        loadUnit: defaultLoadUnit(row),
-      }))]);
+      onChange([...items, ...rows.map((row) => {
+        const autoBw = resolveDefaultBodyweightLoad(row.name, bodyWeightKg);
+        return identify({
+          name: row.name,
+          sets: 3,
+          qty: 10,
+          unit: '次',
+          loadUnit: autoBw != null ? 'kg' : defaultLoadUnit(row),
+          ...(autoBw != null ? { load: autoBw } : {}),
+        });
+      })]);
     }
   }
 
@@ -470,6 +528,22 @@ export function PrescriptionEditor({
               )}
             </div>
             <Fields item={item} e1rm={latestE1rms[item.name]} locked={locked} update={updateItem} />
+            {previousPerformances?.[item.name] && (
+              <div className="rx-prev">
+                <small>
+                  上次 {previousPerformances[item.name].day.slice(5)}：{previousPerformances[item.name].summary}
+                </small>
+                {!locked && (
+                  <button
+                    type="button"
+                    className="alt"
+                    onClick={() => applyPrevious(index, previousPerformances[item.name])}
+                  >
+                    沿用上次
+                  </button>
+                )}
+              </div>
+            )}
             {!locked && groupEnd && next && !next.groupId && (
               <button className="alt" onClick={() => update(index + 1, { method: item.method, groupId: group })}>
                 将「{next.name}」加入本组

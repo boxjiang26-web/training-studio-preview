@@ -24,7 +24,7 @@
 
 ## 3. 核心数据表（SQLite & PostgreSQL 双库同步）
 
-- **租户与身份**：`gyms`、`users`、`gym_staff`、`students`（含 `gym_id`, `coach_user_id`, `user_id`, `weekly_goal`, `profile`, `archived`）、`bind_codes`、`sessions`（含 `user_id`, `channel`, `active_gym_id`, `expires`）
+- **租户与身份**：`gyms`、`users`、`gym_staff`、`students`（含 `gym_id`, `coach_user_id`, `user_id`, `weekly_goal`, `profile`, `archived`）、`student_coaches`（同馆显式代课/协管教练授权）、`bind_codes`、`sessions`（含 `user_id`, `channel`, `active_gym_id`, `expires`）
 - **核心训练与日志**包括 `drafts`、`plans`、`workout_progress`、`feedback`、`readiness` 和 `assessments`。反馈保留单向日志与疼痛说明，记录提交时间和来源。
 - **场馆共享资产**：`training_teams`（按 `gym_id` + `coach_user_id`）、`training_templates`（按 `gym_id` 共享）、`custom_exercises`（按 `gym_id` 共享，`UNIQUE(gym_id, name)`）
 - **多周周期与统计报告**：`training_cycles`、`cycle_weeks`、`cycle_reviews`、`cycle_reports`

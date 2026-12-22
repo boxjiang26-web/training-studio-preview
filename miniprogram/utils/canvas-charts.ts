@@ -336,17 +336,32 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
   ctx.globalAlpha = 0.14;
   box(ctx, 320, 352, 276, 54, 27, ring);
   ctx.globalAlpha = 1;
-  label(ctx, '连续 ' + payload.streakWeeks + ' 周达标', 458, 379, 25, text, 'center', 700);
+  label(
+    ctx,
+    payload.streakWeeks > 0
+      ? '连续 ' + payload.streakWeeks + ' 周达标'
+      : '本周 ' + weeklyRing.completedSessions + ' / ' + weeklyRing.weeklyGoal + ' 次',
+    458,
+    379,
+    25,
+    text,
+    'center',
+    700,
+  );
 
   function metric(x: number, w: number, title: string, value: string, color: string): void {
     box(ctx, x, 458, w, 140, 28, card);
     label(ctx, title, x + 22, 498, 23, secondary);
-    const size = Math.min(42, (w - 40) / (value.length * 0.62));
+    const size = Math.min(42, (w - 40) / Math.max(1, value.length * 0.62));
     label(ctx, value, x + 22, 552, size, color, 'left', 700);
   }
-  metric(32, 260, '本场总吨位 · kg', String(payload.metrics.totalVolumeKg), colors.volume);
+  if (payload.metrics.totalVolumeKg > 0) {
+    metric(32, 260, '本场总吨位 · kg', String(payload.metrics.totalVolumeKg), colors.volume);
+  } else {
+    metric(32, 260, '完成动作数', String(topExercises.length), colors.volume);
+  }
   metric(308, 218, '完成组数', payload.completedSets + ' / ' + payload.plannedSets, ring);
-  metric(542, 176, '主观 RPE', String(payload.rpe), orange);
+  metric(542, 176, '主观 RPE', payload.rpe == null ? '—' : String(payload.rpe), orange);
 
   if (newPrs.length) {
     const pages = Math.ceil(newPrs.length / PR_PER_PAGE);
@@ -361,7 +376,7 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
       label(ctx, pr.exercise, 60, y, size, text, 'left', 600, 210);
       label(ctx, PR_NAMES[pr.kind], 282, y, size, secondary);
       label(ctx, pr.value + ' ' + pr.unit, 560, y, size, text, 'right', 700);
-      label(ctx, pr.delta == null ? '首次' : '+' + pr.delta, 688, y, size, orange, 'right', 700);
+      label(ctx, pr.delta == null ? '首次' : '+' + pr.delta + ' ' + pr.unit, 688, y, size, orange, 'right', 700);
     });
   }
 

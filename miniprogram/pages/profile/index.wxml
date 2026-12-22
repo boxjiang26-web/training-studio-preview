@@ -1,5 +1,4 @@
 <view class="screen">
-  <navigator class="coach-entry" url="/pages/coach/index">进入教练工作台 ›</navigator>
   <view wx:if="{{error}}" class="card">
     {{error}}
     <button class="full space" bindtap="refresh">重新加载</button>
@@ -17,7 +16,7 @@
         </view>
       </view>
       <view class="row">
-        <input class="grow" maxlength="6" placeholder="6 位绑定码" value="{{code}}" bindinput="editCode" />
+        <input class="grow" type="number" maxlength="6" placeholder="6 位绑定码" value="{{code}}" bindinput="editCode" />
         <button disabled="{{busy || code.length !== 6}}" bindtap="changeGym">绑定新场馆</button>
       </view>
     </view>
@@ -69,7 +68,7 @@
         <button class="link" disabled="{{busy}}" bindtap="library">动作库 ›</button>
       </view>
       <view wx:if="{{!weeks.length}}" class="muted">暂无已发布训练周</view>
-      <button wx:for="{{weeks}}" class="row jump full space" data-day="{{item.week}}" disabled="{{busy}}" bindtap="week">
+      <button wx:for="{{weeks}}" wx:key="week" class="row jump full space" data-day="{{item.week}}" disabled="{{busy}}" bindtap="week">
         <text class="grow">{{item.goal}} · 第 {{item.number}} 周</text><text class="muted">{{item.week}} ›</text>
       </button>
     </view>
@@ -90,7 +89,7 @@
               <view class="muted">容量 {{week.volumeKg || 0}} kg · RPE {{week.rpe || '—'}}</view>
               <view wx:if="{{week.volumeDeltaPct != null}}" class="muted">容量变化 {{week.volumeDeltaPct}}%</view>
               <view wx:for="{{week.topE1rms}}" wx:key="exercise">{{item.exercise}} · 预估 1RM {{item.e1rmKg}} kg</view>
-              <view wx:for="{{week.tests}}">{{item.day}} · {{item.metric}} {{item.score}} {{item.unit}}</view>
+              <view wx:for="{{week.tests}}" wx:key="index">{{item.day}} · {{item.metric}} {{item.score}} {{item.unit}}</view>
             </block>
           </view>
         </view>
@@ -98,4 +97,5 @@
     </view>
   </block>
   <button class="full red" disabled="{{busy}}" bindtap="signOut">退出登录</button>
+  <navigator class="coach-entry space" url="/pages/coach/index">教练端入口 ›</navigator>
 </view>

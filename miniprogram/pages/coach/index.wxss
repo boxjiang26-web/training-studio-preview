@@ -2,13 +2,31 @@
   padding: 12rpx 0 28rpx;
 }
 button.person {
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
   width: 100%;
-  padding: 28rpx 0;
+  padding: 24rpx 0;
   border-radius: 0;
   background: transparent;
   text-align: left;
   border-bottom: 1rpx solid var(--border-subtle);
+}
+.full-width {
+  width: 100%;
+}
+.injury-row {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+}
+.safety-box {
+  padding: 18rpx 20rpx;
+  border-radius: 20rpx;
+  background: var(--bg-elevated);
+  border-left: 6rpx solid var(--accent-volume);
+}
+.space-sm {
+  margin-top: 8rpx;
 }
 .blue {
   color: var(--accent-strength);
@@ -37,4 +55,6 @@ button.person {
   padding: 18rpx;
   border-radius: 24rpx;
   background: var(--bg-card);
+  border: 1rpx solid var(--border-subtle);
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, .14);
 }

@@ -14,7 +14,8 @@ export default async function verify(api, base) {
     pg.replaceAll('SERIAL', 'INTEGER').replaceAll('JSONB', 'TEXT').replaceAll('BIGINT', 'INTEGER'),
     sqlite,
   );
-  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 20);
+  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 21);
+  assert.match(pg, /idx_student_coaches_gym_coach ON student_coaches\(gym_id, coach_user_id\)/);
   assert.match(pg, /workout_progress\([\s\S]+?set_logs JSONB NOT NULL/);
   assert.match(pg, /rpe INTEGER,\s+source TEXT NOT NULL DEFAULT 'student'/);
   assert.doesNotMatch(pg, /PRAGMA|AUTOINCREMENT|INSERT OR/i);
@@ -24,7 +25,7 @@ export default async function verify(api, base) {
   assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v20 FROM PUBLIC/);
   assert.match(upgrade, /CREATE TABLE bodywork_backup_v20[\s\S]+ALTER TABLE feedback[\s\S]+COMMIT/);
   for (const [, table] of pg.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)) {
-    if (!['workout_progress', 'cycle_templates'].includes(table)) assert.ok(upgrade.includes("'" + table + "'"), table);
+    if (!['workout_progress', 'cycle_templates', 'student_coaches'].includes(table)) assert.ok(upgrade.includes("'" + table + "'"), table);
   }
   const docker = fs.readFileSync('Dockerfile', 'utf8').replaceAll('\r\n', '\n');
   const [build, runtime] = docker.split('\nFROM node:24-bookworm-slim\n');
@@ -47,10 +48,12 @@ export default async function verify(api, base) {
     const source = fs.readFileSync('server/' + file, 'utf8');
     for (const [, dependency] of source.matchAll(/from ['"](\.[^'"]+)['"]/g)) {
       assert.ok(fs.existsSync('server/' + dependency), file + ' -> ' + dependency);
-      assert.match(dependency, /^(?:\.\/[^/]+\.mjs|\.\.\/shared\/[^/]+\.ts)$/);
+      assert.match(dependency, /^(?:\.\/catalog\.json|\.\/[^/]+\.mjs|\.\.\/shared\/[^/]+\.ts)$/);
     }
   }
-  assert.equal((await fetch(base + '/healthz')).headers.get('x-bodywork-api'), '2.2');
+  const version = (await fetch(base + '/healthz')).headers.get('x-bodywork-api');
+  assert.equal(version, '2.3');
+  assert.ok(fs.readFileSync('launcher/launch.mjs', 'utf8').includes("get('x-bodywork-api') !== '" + version + "'"));
   for (const path of ['/', '/theme.css', '/style.css', '/workout.css', '/app.js']) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200);

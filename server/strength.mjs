@@ -221,6 +221,27 @@ export async function listCustomExercises(all, gymId) {
   return rows.map(mapCustomRow);
 }
 
+async function exerciseReference(all, gymId, name) {
+  const matches = items => items.some(item => item.name === name);
+  const drafts = await all(
+    `SELECT d.items FROM drafts d JOIN students s ON s.id=d.owner
+     WHERE s.gym_id=? AND s.archived=0`, gymId,
+  );
+  if (drafts.some(row => matches(parseJson(row.items)))) return '学员训练草稿';
+  const templates = await all('SELECT name,items FROM training_templates WHERE gym_id=?', gymId);
+  const template = templates.find(row => matches(parseJson(row.items)));
+  if (template) return '训练模板「' + template.name + '」';
+  const weeks = await all(
+    `SELECT w.days FROM cycle_weeks w JOIN training_cycles c ON c.id=w.cycle
+     JOIN students s ON s.id=c.student WHERE s.gym_id=? AND s.archived=0 AND w.published=0`, gymId,
+  );
+  for (const week of weeks) {
+    const content = parseJson(week.days);
+    if ((content.days ?? content).some(matches)) return '未发布周期周';
+  }
+  return null;
+}
+
 export async function handleCustomExercises({ one, all, run }, route, body, isPost, builtinNames, session) {
   const gymId = session.activeGymId;
   if (route === '/api/coach/exercises' && !isPost) {
@@ -277,6 +298,12 @@ export async function handleCustomExercises({ one, all, run }, route, body, isPo
   if (route === '/api/coach/exercises/delete' && isPost) {
     const id = String(body.id || '').trim();
     check(Boolean(id), '请选择要删除的自定义动作');
+    if (body.force !== true) {
+      const exercise = await one('SELECT name FROM custom_exercises WHERE gym_id=? AND id=?', gymId, id);
+      check(exercise, '自定义动作不存在', 404);
+      const reference = await exerciseReference(all, gymId, exercise.name);
+      check(!reference, reference + '仍在使用该动作，请先移除引用或确认强制删除', 409);
+    }
     const deleted = await one(
       'DELETE FROM custom_exercises WHERE gym_id = ? AND id = ? RETURNING id',
       gymId,

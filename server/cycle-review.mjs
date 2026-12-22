@@ -14,7 +14,7 @@ export async function reviewWeeks(all, cycle, person) {
   if (cycle.student !== person.id) throw new Error('周期归属错误');
   const end = dayAt(cycle.start_day, cycle.weeks * 7);
   const published = await all(
-    'SELECT idx, days FROM cycle_weeks WHERE cycle = ? AND published = 1',
+    'SELECT idx FROM cycle_weeks WHERE cycle = ? AND published = 1',
     cycle.id,
   );
   const plans = await all(
@@ -54,20 +54,18 @@ export async function reviewWeeks(all, cycle, person) {
 
   for (const row of published) {
     const week = weeks[row.idx];
-    const snapshot = parseJson(row.days);
-    const days = snapshot.days || snapshot;
     const ratings = [];
     const e1rmByExercise = new Map();
     let weekVolumeRaw = 0;
     week.published = true;
 
-    days.forEach((items, dayOffset) => {
-      if (!items.length) return;
+    for (let offset = 0; offset < 7; offset++) {
+      const plan = byDate.get(dayAt(week.start, offset));
+      if (!plan) continue;
       week.sessions += 1;
-      const plan = byDate.get(dayAt(week.start, dayOffset));
-      const effectiveItems = plan ? parseJson(plan.items) : items;
+      const effectiveItems = parseJson(plan.items);
       week.planned += effectiveItems.reduce((total, item) => total + item.sets, 0);
-      if (plan?.sets != null) {
+      if (plan.sets != null) {
         week.reported += 1;
         week.completed += parseJson(plan.sets).flat().filter(Boolean).length;
         if (plan.rpe != null) ratings.push(plan.rpe);
@@ -86,7 +84,7 @@ export async function reviewWeeks(all, cycle, person) {
           });
         }
       }
-    });
+    }
 
     if (ratings.length) {
       week.rpe = Math.round((10 * ratings.reduce((a, b) => a + b, 0)) / ratings.length) / 10;

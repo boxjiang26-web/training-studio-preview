@@ -1,19 +1,23 @@
 import {
-  activeStudent, getDay, getToday, RevisionConflict, saveReadiness, saveWorkout,
+  activeStudent, getDay, getSessionSummary, getToday, RevisionConflict, saveReadiness, saveWorkout,
   submitFeedback,
 } from '../../utils/api';
 import type { TodayIdentity, Readiness, ReadinessRow } from '../../utils/api';
 import { buildWeekDays, errorText, formatLocalDate, notify, PAIN_AREAS, shiftDay } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
 import type { StudioApp, WorkoutCompletion } from '../../utils/navigation';
-import { alignDraft, clearDraft, loadDraftState, saveDraft } from '../../utils/storage';
+import {
+  alignDraft, clearDraft, getSession, loadDraftState, loadPlanCache, saveDraft, savePlanCache,
+} from '../../utils/storage';
 import type { DraftState, WorkoutDraft } from '../../utils/storage';
 import {
-  createInitialSetLogs, getIsoWeekBounds, LB_TO_KG,
+  createInitialSetLogs, getIsoWeekBounds, isFullBodyweightExercise, LB_TO_KG,
 } from '../../utils/strength-calc';
 import { differences, focusDetails, nextTurn, restAfter, workoutSummary } from '../../utils/workout-flow';
 import type { Position, WorkoutView } from '../../utils/workout-flow';
-import type { DayState, PainFlags, PublishedPlan, SessionMetrics, SetLogEntry } from '../../utils/types';
+import type {
+  DayState, ExerciseItem, PainFlags, PreviousPerformance, PublishedPlan, SessionMetrics, SetLogEntry,
+} from '../../utils/types';
 
 type Rating = Exclude<keyof Readiness, 'note'>;
 type Measure = 'weight' | 'reps';
@@ -24,11 +28,31 @@ const ratings: Array<{ key: Rating; label: string; ends: string }> = [
   { key: 'soreness', label: '酸痛', ends: '明显 → 无' },
   { key: 'mood', label: '状态', ends: '低落 → 愉快' },
 ];
+const tiredReasonOptions: Array<{ key: Rating; label: string }> = [
+  { key: 'sleep', label: '没睡好' },
+  { key: 'soreness', label: '肌肉酸痛' },
+  { key: 'fatigue', label: '精力偏低' },
+  { key: 'mood', label: '状态一般' },
+];
+
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const min = Math.floor(s / 60);
+  const rem = s % 60;
+  return min > 0 ? `${min}:${String(rem).padStart(2, '0')}` : `${rem}s`;
+}
 
 function readinessForm(row: ReadinessRow | null): Readiness {
   const { sleep, fatigue, soreness, mood, note } = row ??
     { sleep: 3, fatigue: 3, soreness: 3, mood: 3, note: '' };
   return { sleep, fatigue, soreness, mood, note };
+}
+
+function readinessLevel(row: ReadinessRow | null): '' | 'good' | 'normal' | 'tired' {
+  if (!row) return '';
+  if (row.score >= 4.5) return 'good';
+  if (row.score <= 2.8 || Math.min(row.sleep, row.fatigue, row.soreness) <= 2) return 'tired';
+  return 'normal';
 }
 
 function emptyWorkout(): WorkoutDraft {
@@ -37,6 +61,13 @@ function emptyWorkout(): WorkoutDraft {
 
 function areas(flags: PainFlags | null) {
   return PAIN_AREAS.map(name => ({ name, selected: Boolean(flags?.areas.includes(name)) }));
+}
+
+function shouldShowWeight(item?: ExerciseItem, entry?: SetLogEntry | null): boolean {
+  if (!item) return false;
+  if (entry?.weight != null) return true;
+  if (isFullBodyweightExercise(item.name)) return true;
+  return item.loadUnit !== '自重';
 }
 
 function topExercises(
@@ -63,21 +94,32 @@ function topExercises(
 Page({
   data: {
     me: null as TodayIdentity | null,
+    todayDate: formatLocalDate(),
     day: '',
     week: buildWeekDays(formatLocalDate()),
     loading: true,
+    offline: false,
     error: '',
     busy: false,
     ratings,
     scale: [1, 2, 3, 4, 5],
     scores: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     ready: readinessForm(null),
+    readyLevel: '' as '' | 'good' | 'normal' | 'tired',
+    tiredOpen: false,
+    tiredReasons: tiredReasonOptions.map(item => ({ ...item, selected: false })),
     editingReady: false,
     score: 0,
     low: false,
     plan: null as PublishedPlan | null,
+    previousPerformances: {} as Record<string, PreviousPerformance>,
+    studentBodyWeightKg: null as number | null,
+    latestE1rms: {} as Record<string, number>,
     view: 'home' as WorkoutView,
     focus: focusDetails([], [], { exercise: 0, set: 0 }),
+    weightText: '',
+    showWeightRow: true,
+    prevText: '',
     byCoach: false,
     conflicts: [] as string[],
     status: '',
@@ -91,11 +133,16 @@ Page({
     ...workoutSummary([], []),
     manualRest: [60, 90, 120],
     remaining: 0,
+    remainingText: '',
     paused: false,
+    setTimerRemaining: 0,
+    setTimerText: '',
   },
   requestId: 0,
   timer: 0,
   deadline: 0,
+  setTimer: 0,
+  setDeadline: 0,
   polling: 0,
   reading: false,
   debounce: 0,
@@ -112,14 +159,17 @@ Page({
     if (!owner) return;
     const app = getApp<StudioApp>();
     const sameStudent = activeStudent(this.data.me);
-    const day = app.jumpDay || (sameStudent && this.data.day) || formatLocalDate();
+    const todayDate = formatLocalDate();
+    const day = app.jumpDay || (sameStudent && this.data.day) || todayDate;
     app.jumpDay = '';
+    this.setData({ todayDate });
     clearInterval(this.polling);
     this.polling = setInterval(() => void this.syncDay(), 8000);
     if (!sameStudent || day !== this.data.day || this.data.loading || this.data.error) {
       void this.load(day);
     } else {
       if (this.deadline) this.watchTimer();
+      if (this.setDeadline) this.watchSetTimer();
       void this.syncDay();
     }
   },
@@ -127,6 +177,7 @@ Page({
   onHide() {
     clearInterval(this.polling);
     clearInterval(this.timer);
+    clearInterval(this.setTimer);
     this.readGeneration++;
     if (this.data.loading) this.requestId++;
     void this.flush();
@@ -145,15 +196,20 @@ Page({
     this.readGeneration++;
     clearTimeout(this.debounce);
     this.skip();
-    this.setData({ loading: true, day, error: '', view: 'home', notice: '' });
+    this.stopSetTimer();
+    this.setData({ loading: true, offline: false, day, error: '', view: 'home', notice: '' });
     try {
       const { me, days, state, today: row } = await getToday(day, getIsoWeekBounds(day).weekStart);
       if (id !== this.requestId || !activeStudent(me)) return;
+      savePlanCache(me.activeMembership, day, state);
       this.setData({
         me,
         loading: false,
+        offline: false,
         week: buildWeekDays(day, days),
         ready: readinessForm(row),
+        readyLevel: readinessLevel(row),
+        tiredOpen: false,
         editingReady: false,
         score: row?.score ?? 0,
         low: Boolean(row && (row.score <= 2.5 || Math.min(row.sleep, row.fatigue, row.soreness) <= 1)),
@@ -163,24 +219,74 @@ Page({
       this.applyDay(state, loadDraftState(me.activeMembership, day));
       if (this.dirty && !this.remote) this.scheduleSave();
     } catch (error) {
-      if (id === this.requestId) this.setData({ loading: false, error: errorText(error) });
+      if (id !== this.requestId) return;
+      const session = getSession();
+      const cachedState = session?.activeMembership ? loadPlanCache(session.activeMembership, day) : null;
+      if (session?.activeMembership && cachedState) {
+        const offlineMe: TodayIdentity = this.data.me ?? {
+          user: session.user,
+          memberships: session.memberships,
+          activeMembership: session.activeMembership,
+          gymBrand: {
+            name: session.activeMembership.gym.name,
+            logoUrl: session.activeMembership.gym.logoUrl,
+            slogan: session.activeMembership.gym.slogan,
+          },
+          coachName: session.activeMembership.coachName,
+        };
+        this.setData({
+          me: offlineMe,
+          loading: false,
+          offline: true,
+          error: '',
+          week: buildWeekDays(day),
+          notice: '当前离线，已载入本机缓存课表，组次记录将暂存本机。',
+        });
+        this.applyDay(cachedState, loadDraftState(session.activeMembership, day));
+        return;
+      }
+      this.setData({ loading: false, error: errorText(error) });
     }
+  },
+
+  focusPatch(items: ExerciseItem[], setLogs: SetLogEntry[][], position: Position, forceWeight?: boolean) {
+    const focus = focusDetails(items, setLogs, position);
+    const move = items[focus.exercise];
+    const prev = move ? this.data.previousPerformances[move.name] : undefined;
+    return {
+      focus,
+      weightText: focus.entry?.weight == null ? '' : String(focus.entry.weight),
+      showWeightRow: forceWeight || shouldShowWeight(move, focus.entry),
+      prevText: prev ? `上次 ${prev.day.slice(5)}：${prev.summary}` : '',
+    };
   },
 
   applyDay(state: DayState, cached: DraftState | null, refresh = false) {
     const { me, day, focus, view, plan: previous } = this.data;
     if (!activeStudent(me)) return;
     const { plan, feedback } = state;
+    const loadOptions = {
+      bodyWeightKg: state.studentBodyWeightKg ?? this.data.studentBodyWeightKg,
+      latestE1rms: state.latestE1rms ?? this.data.latestE1rms,
+    };
+    const previousPerformances = state.previousPerformances ?? this.data.previousPerformances;
     const progress = state.workout?.plan === plan?.id ? state.workout : null;
     const items = plan?.items ?? [];
-    const cloud = createInitialSetLogs(items, feedback ? feedback.setLogs : progress?.setLogs, feedback?.sets);
+    const cloud = createInitialSetLogs(
+      items,
+      feedback ? feedback.setLogs : progress?.setLogs,
+      feedback?.sets,
+      loadOptions,
+    );
     const replaced = refresh && previous?.id !== plan?.id;
     const local = alignDraft(me.activeMembership, day, cached, plan?.id, state.dayPlanIds);
     const stale = local && local.draft.plan !== plan?.id;
     const draft = stale || feedback ? null : local?.draft;
-    if (cached && cached.draft.plan !== plan?.id && !feedback) notify('计划已更新，未套用旧记录');
+    if (cached && cached.draft.plan !== plan?.id && local?.draft.plan !== plan?.id && !feedback) {
+      notify('计划已更新，未套用旧记录');
+    }
     const notes = feedback ?? draft ?? (stale && local.draft.setLogs ? local.draft : null);
-    const pending = draft && local?.dirty ? createInitialSetLogs(items, draft.setLogs) : null;
+    const pending = draft && local?.dirty ? createInitialSetLogs(items, draft.setLogs, null, loadOptions) : null;
     const changes = pending ? differences(items, pending, cloud) : [];
     this.revision = progress?.rev ?? 0;
     this.dirty = changes.length > 0;
@@ -199,14 +305,28 @@ Page({
     const keepFocus = refresh && !replaced && !finishedHere && focus.entry;
     const position = keepFocus ? focus : first ?? { exercise: 0, set: 0 };
     const closed = Boolean(feedback);
-    if (closed || replaced || this.remote) this.skip();
+    if (closed || replaced || this.remote) {
+      this.skip();
+      this.stopSetTimer();
+    }
     let nextView = view;
     if (!plan || !summary.planned || (closed && !this.data.submitted)) nextView = 'home';
     else if (view === 'focus' && !first && !keepFocus) nextView = 'review';
+    const nextFocus = focusDetails(items, workout.setLogs, position);
+    const activeMove = items[nextFocus.exercise];
+    const prev = activeMove ? previousPerformances[activeMove.name] : undefined;
     this.setData({
-      plan, workout, ...summary,
+      plan,
+      workout,
+      ...summary,
+      previousPerformances,
+      studentBodyWeightKg: loadOptions.bodyWeightKg ?? null,
+      latestE1rms: loadOptions.latestE1rms ?? {},
       view: nextView,
-      focus: focusDetails(items, workout.setLogs, position),
+      focus: nextFocus,
+      weightText: nextFocus.entry?.weight == null ? '' : String(nextFocus.entry.weight),
+      showWeightRow: shouldShowWeight(activeMove, nextFocus.entry),
+      prevText: prev ? `上次 ${prev.day.slice(5)}：${prev.summary}` : '',
       week: this.data.week.map(entry => entry.day === day
         ? { ...entry, completed: closed, published: Boolean(plan) } : entry),
       submitted: closed,
@@ -232,8 +352,10 @@ Page({
     try {
       const state = await getDay(day);
       if (generation !== this.readGeneration || !activeStudent(me) || this.data.busy) return;
+      savePlanCache(me.activeMembership, day, state);
       const changed = state.plan?.id !== plan?.id || Boolean(state.feedback) !== submitted ||
         (state.workout?.rev ?? 0) !== this.revision;
+      if (this.data.offline) this.setData({ offline: false, notice: '' });
       if (changed || syncError) {
         const local = plan && !submitted
           ? { draft: this.data.workout, rev: this.remote ? this.conflictBase : this.revision, dirty: this.dirty }
@@ -325,7 +447,7 @@ Page({
         this.setData({
           workout: { ...workout, setLogs },
           ...workoutSummary(plan.items, setLogs),
-          focus: focusDetails(plan.items, setLogs, focus),
+          ...this.focusPatch(plan.items, setLogs, focus),
           conflicts: [],
           status: useCloud ? '已同步' : '待同步',
         });
@@ -333,6 +455,10 @@ Page({
         if (!useCloud) void this.flush();
       },
     });
+  },
+
+  dismissNotice() {
+    this.setData({ notice: '' });
   },
 
   reload() {
@@ -348,6 +474,7 @@ Page({
   },
 
   switchView(view: WorkoutView) {
+    this.stopSetTimer();
     this.setData({ view });
     wx.pageScrollTo?.({ scrollTop: 0, duration: 0 });
   },
@@ -367,7 +494,8 @@ Page({
   openSet(position: Position) {
     const { plan, workout } = this.data;
     if (!plan || !workout.setLogs[position.exercise]?.[position.set]) return;
-    this.setData({ focus: focusDetails(plan.items, workout.setLogs, position) });
+    this.stopSetTimer();
+    this.setData(this.focusPatch(plan.items, workout.setLogs, position));
     this.switchView('focus');
   },
 
@@ -383,8 +511,105 @@ Page({
     else this.openSet(first);
   },
 
+  async openPoster() {
+    const { busy, me, day, submitted } = this.data;
+    if (busy || !submitted || !activeStudent(me)) return;
+    this.setData({ busy: true });
+    try {
+      const summary = await getSessionSummary(day);
+      getApp<StudioApp>().completion = {
+        id: summary.id,
+        day: summary.day,
+        studentId: summary.studentId,
+        studentName: summary.studentName,
+        gymBrand: summary.gymBrand,
+        rpe: summary.rpe,
+        painAlert: summary.painAlert,
+        metrics: summary.metrics,
+        newPrs: summary.newPrs,
+        weeklyRing: summary.weeklyRing,
+        streakWeeks: summary.streakWeeks,
+        completedSets: summary.completedSets,
+        plannedSets: summary.plannedSets,
+        topExercises: summary.exercises
+          .filter(ex => ex.completedSets > 0)
+          .sort((a, b) => b.volumeKg - a.volumeKg || b.completedSets - a.completedSets)
+          .slice(0, 4)
+          .map(ex => ({
+            name: ex.name,
+            completedSets: ex.completedSets,
+            volumeKg: ex.volumeKg,
+            bestE1rmKg: ex.bestE1rmKg,
+          })),
+      };
+      wx.navigateTo({ url: '/pages/workout-complete/index' });
+    } catch (error) {
+      notify(errorText(error));
+    } finally {
+      this.setData({ busy: false });
+    }
+  },
+
+  async quickReady(event: WechatMiniprogram.Tap<{ level: 'good' | 'normal' | 'tired' }>) {
+    const { busy, me, day } = this.data;
+    const level = event.currentTarget.dataset.level;
+    if (busy || !me) return;
+    if (level === 'tired') {
+      this.setData({ tiredOpen: !this.data.tiredOpen, readyLevel: 'tired' });
+      return;
+    }
+    this.setData({ busy: true, tiredOpen: false });
+    try {
+      const row = await saveReadiness(me.activeMembership.studentId, day, { level });
+      this.setData({
+        ready: readinessForm(row),
+        readyLevel: level,
+        editingReady: false,
+        score: row.score,
+        low: row.lowAlert,
+      });
+      notify('已记录状态');
+    } catch (error) {
+      notify(errorText(error));
+    } finally {
+      this.setData({ busy: false });
+    }
+  },
+
+  toggleTiredReason(event: WechatMiniprogram.Tap<{ key: Rating }>) {
+    const key = event.currentTarget.dataset.key;
+    this.setData({
+      tiredReasons: this.data.tiredReasons.map(item =>
+        item.key === key ? { ...item, selected: !item.selected } : item,
+      ),
+    });
+  },
+
+  async saveTired() {
+    const { busy, me, day, tiredReasons } = this.data;
+    if (busy || !me) return;
+    const reasons = tiredReasons.filter(item => item.selected).map(item => item.key);
+    this.setData({ busy: true });
+    try {
+      const row = await saveReadiness(me.activeMembership.studentId, day, { level: 'tired', reasons });
+      this.setData({
+        ready: readinessForm(row),
+        readyLevel: 'tired',
+        tiredOpen: false,
+        editingReady: false,
+        score: row.score,
+        low: row.lowAlert,
+      });
+      notify('已记录状态');
+    } catch (error) {
+      notify(errorText(error));
+    } finally {
+      this.setData({ busy: false });
+    }
+  },
+
   toggleReady() {
-    this.setData({ editingReady: !this.data.editingReady });
+    this.setData({ editingReady: !this.data.editingReady, tiredOpen: false });
   },
 
   rate(event: WechatMiniprogram.Tap<{ key: Rating; value: number }>) {
@@ -402,8 +627,14 @@ Page({
     this.setData({ busy: true });
     try {
       const row = await saveReadiness(me.activeMembership.studentId, day, ready);
-      this.setData({ editingReady: false, score: row.score, low: row.lowAlert });
-      notify('已记录晨起状态');
+      this.setData({
+        editingReady: false,
+        tiredOpen: false,
+        readyLevel: readinessLevel(row),
+        score: row.score,
+        low: row.lowAlert,
+      });
+      notify('已记录状态');
     } catch (error) {
       notify(errorText(error));
     } finally {
@@ -416,7 +647,24 @@ Page({
     wx.navigateTo({ url: '/pages/exercise-detail/index?name=' + name });
   },
 
-  updateWorkout(patch: Partial<WorkoutDraft>) {
+  addWeight() {
+    this.setData({ showWeightRow: true });
+  },
+
+  applyToRemaining() {
+    const { plan, workout, focus } = this.data;
+    if (!plan || !focus.entry) return;
+    const { exercise, set } = focus;
+    const current = workout.setLogs[exercise][set];
+    const setLogs = workout.setLogs.slice();
+    setLogs[exercise] = setLogs[exercise].map((entry, idx) =>
+      idx > set && !entry.done ? { ...entry, weight: current.weight, unit: current.unit } : entry,
+    );
+    this.updateWorkout({ setLogs });
+    notify('已套用到后续未完成组');
+  },
+
+  updateWorkout(patch: Partial<WorkoutDraft>, keepWeightText?: string) {
     const { me, plan, submitted, busy, focus } = this.data;
     if (!plan || !activeStudent(me) || submitted || busy || this.remote || this.data.loading) return;
     const workout = { ...this.data.workout, ...patch };
@@ -425,11 +673,15 @@ Page({
       this.edits++;
       this.scheduleSave();
     }
+    const nextFocus = patch.setLogs ? focusDetails(plan.items, patch.setLogs, focus) : focus;
     this.setData({
       workout,
       ...(patch.setLogs ? {
         ...workoutSummary(plan.items, patch.setLogs),
-        focus: focusDetails(plan.items, patch.setLogs, focus),
+        focus: nextFocus,
+        weightText: keepWeightText !== undefined
+          ? keepWeightText
+          : (nextFocus.entry?.weight == null ? '' : String(nextFocus.entry.weight)),
         status: '待同步',
       } : {}),
       ...('painFlags' in patch ? { painAreas: areas(workout.painFlags) } : {}),
@@ -437,12 +689,12 @@ Page({
     this.persist();
   },
 
-  changeSet(position: Position, patch: Partial<SetLogEntry>) {
+  changeSet(position: Position, patch: Partial<SetLogEntry>, keepWeightText?: string) {
     const { exercise, set } = position;
     const setLogs = this.data.workout.setLogs.slice();
     setLogs[exercise] = setLogs[exercise].slice();
     setLogs[exercise][set] = { ...setLogs[exercise][set], ...patch };
-    this.updateWorkout({ setLogs });
+    this.updateWorkout({ setLogs }, keepWeightText);
   },
 
   toggleSet(event: WechatMiniprogram.Tap<Position>) {
@@ -453,12 +705,13 @@ Page({
     const done = !workout.setLogs[exercise][set].done;
     this.changeSet(position, { done });
     this.skip();
+    this.stopSetTimer();
     if (!done) return;
     const logs = this.data.workout.setLogs;
+    const next = nextTurn(plan.items, logs, position);
     const rest = restAfter(plan.items, logs, position);
-    if (rest) this.startTimer(rest);
+    if (next && rest) this.startTimer(rest);
     if (view === 'focus') {
-      const next = nextTurn(plan.items, logs, position);
       if (next) this.openSet(next);
       else this.review();
     }
@@ -482,13 +735,15 @@ Page({
     const value = raw === '' || raw === '.' ? null : Number(raw);
     const valid = field === 'weight'
       ? (this.data.workout.setLogs[exercise][set].unit === 'kg'
-          ? /^\d*(\.\d?)?$/.test(raw)
-          : /^\d*(\.\d{0,2})?$/.test(raw)) && Number(raw) <= 2000
-      : /^\d*$/.test(raw) && Number(raw) <= 3600;
+          ? /^\d*(\.\d{0,2})?$/.test(raw)
+          : /^\d*(\.\d{0,2})?$/.test(raw)) && Number(raw || 0) <= 2000
+      : /^\d*$/.test(raw) && Number(raw || 0) <= 3600;
     if (!valid) {
-      return String(this.data.workout.setLogs[exercise][set][field] ?? '');
+      return field === 'weight'
+        ? this.data.weightText
+        : String(this.data.workout.setLogs[exercise][set][field] ?? '');
     }
-    this.changeSet(position, { [field]: value });
+    this.changeSet(position, { [field]: value }, field === 'weight' ? raw : undefined);
     return raw;
   },
 
@@ -549,9 +804,12 @@ Page({
       this.setData({ painOpen: true });
       return notify('请选择疼痛部位和程度');
     }
+    const content = completed === 0
+      ? '当前尚未勾选任何已完成组，确认以 0 组提交并锁定当天记录吗？'
+      : '已勾选 ' + completed + ' / ' + planned + ' 组，提交后无法修改。';
     wx.showModal({
       title: '提交训练记录？',
-      content: '已勾选 ' + completed + ' / ' + planned + ' 组，提交后无法修改。',
+      content,
       confirmText: '提交',
       success: result => {
         if (!result.confirm) return;
@@ -573,6 +831,7 @@ Page({
       const { studentId } = me.activeMembership;
       const result = await submitFeedback(studentId, day, workout, this.revision);
       this.skip();
+      this.stopSetTimer();
       this.setData({
         submitted: true, view: 'home', byCoach: false, status: '',
         week: this.data.week.map(entry => entry.day === day ? { ...entry, completed: true } : entry),
@@ -600,13 +859,47 @@ Page({
     }
   },
 
+  toggleSetTimer() {
+    if (this.data.setTimerRemaining > 0) {
+      this.stopSetTimer();
+      return;
+    }
+    const seconds = Number(this.data.focus.entry?.reps ?? this.data.plan?.items[this.data.focus.exercise]?.qty ?? 0);
+    if (!(seconds > 0)) return notify('请先填写计时秒数');
+    this.setDeadline = Date.now() + seconds * 1000;
+    this.setData({ setTimerRemaining: seconds, setTimerText: formatClock(seconds) });
+    this.watchSetTimer();
+  },
+
+  watchSetTimer() {
+    clearInterval(this.setTimer);
+    const tick = () => {
+      const rem = Math.ceil((this.setDeadline - Date.now()) / 1000);
+      if (rem <= 0) {
+        this.stopSetTimer();
+        wx.vibrateShort({ type: 'medium' });
+        notify('本组计时结束');
+      } else if (rem !== this.data.setTimerRemaining) {
+        this.setData({ setTimerRemaining: rem, setTimerText: formatClock(rem) });
+      }
+    };
+    this.setTimer = setInterval(tick, 250);
+    tick();
+  },
+
+  stopSetTimer() {
+    clearInterval(this.setTimer);
+    this.setDeadline = 0;
+    if (this.data.setTimerRemaining) this.setData({ setTimerRemaining: 0, setTimerText: '' });
+  },
+
   manualTimer(event: Tap) {
     this.startTimer(Number(event.currentTarget.dataset.seconds));
   },
 
   startTimer(seconds: number) {
     this.deadline = Date.now() + seconds * 1000;
-    this.setData({ paused: false, remaining: seconds });
+    this.setData({ paused: false, remaining: seconds, remainingText: formatClock(seconds) });
     this.watchTimer();
   },
 
@@ -618,7 +911,7 @@ Page({
         this.skip();
         wx.vibrateShort({ type: 'medium' });
       } else if (remaining !== this.data.remaining) {
-        this.setData({ remaining });
+        this.setData({ remaining, remainingText: formatClock(remaining) });
       }
     };
     this.timer = setInterval(tick, 250);
@@ -632,7 +925,7 @@ Page({
       wx.vibrateShort({ type: 'medium' });
       return;
     }
-    if (this.data.paused) this.setData({ remaining: seconds });
+    if (this.data.paused) this.setData({ remaining: seconds, remainingText: formatClock(seconds) });
     else this.startTimer(seconds);
   },
 
@@ -646,6 +939,6 @@ Page({
   skip() {
     clearInterval(this.timer);
     this.deadline = 0;
-    this.setData({ paused: false, remaining: 0 });
+    this.setData({ paused: false, remaining: 0, remainingText: '' });
   },
 });

@@ -36,7 +36,10 @@ export default async function verify(api, base) {
   }
   const plan = await coach.publish(student, day);
   await coach.publish(student, next);
-  assert.deepEqual((await mobile(roster)).students, [{ id: student, name: '甲', status: '待训练' }]);
+  assert.deepEqual((await mobile(roster)).students, [{
+    id: student, name: '甲', status: '待训练', inProgress: false,
+    injuryTags: [], lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true,
+  }]);
   const change = { student, day, offset: 1, following: false };
   await mobile('mp/coach/reschedule', change, 409);
   change.following = true;
@@ -144,9 +147,10 @@ export default async function verify(api, base) {
   globalThis.Page = options => {
     page = { ...options, setData(patch) { Object.assign(this.data, patch); } };
   };
+  const modals = [];
   globalThis.wx = {
     showModal(options) {
-      assert.match(options.content, /保留当天/);
+      modals.push(options.content);
       options.success({ confirm: true });
     },
     showToast() {},
@@ -169,6 +173,22 @@ export default async function verify(api, base) {
     assert.equal(page.data.password, '');
     assert.equal(page.data.roster?.students.length, 1, page.data.error);
     await page.loadDay(page.data.roster.students[0]);
+    page.quickReady({ currentTarget: { dataset: { level: 'tired' } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.readyLevel, 'tired');
+    const { id: unboundId } = await coach('students', { name: '未绑学员' });
+    await page.loadRoster();
+    const unboundLearner = page.data.roster.students.find(s => s.id === unboundId);
+    assert.equal(unboundLearner.bound, false);
+    await page.loadDay(unboundLearner);
+    page.issueBindCode();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.match(page.data.bindCode, /^\d{6}$/);
+    const mainLearner = page.data.roster.students.find(s => s.id === student);
+    await page.loadDay(mainLearner);
+    page.input({ currentTarget: { dataset: { exercise: 0, set: 0, field: 'weight' } }, detail: { value: '20.' } });
+    assert.equal(page.data.weightTexts[0][0], '20.');
+    page.input({ currentTarget: { dataset: { exercise: 0, set: 0, field: 'weight' } }, detail: { value: '' } });
     page.step({ currentTarget: { dataset: { exercise: 0, set: 0, delta: 0.5 } } });
     await page.save();
     assert.equal((await learner('mp/day?day=' + last)).workout.setLogs[0][0].weight, 0.5);
@@ -177,12 +197,99 @@ export default async function verify(api, base) {
     page.postpone();
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(page.data.error, '');
+    assert.match(modals[0], /保留当天，仅顺延后续/);
     assert.equal(page.data.shiftOpen, false);
     assert.equal(page.data.rows[0][0].weight, 0.5);
     assert.ok((await learner('mp/day?day=2026-12-26')).plan);
+    // Test backward shift from miniprogram coach workbench (pull 2026-12-26 back to 2026-12-25).
+    page.toggleShift();
+    page.direction({ currentTarget: { dataset: { dir: -1 } } });
+    assert.equal(page.data.shiftDir, -1);
+    assert.match(page.data.shiftOptions[0], /前移/);
+    page.scope({ detail: { value: '1' } });
+    page.postpone();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.error, '');
+    assert.match(modals[1], /保留当天，仅回退后续/);
+    assert.ok((await learner('mp/day?day=2026-12-25')).plan);
+    assert.equal((await learner('mp/day?day=2026-12-26')).plan, null);
   } finally {
     hooks.deregister();
     delete globalThis.Page;
     delete globalThis.wx;
   }
+
+  // Backward shift (rollback days) invariants on a dedicated student timeline.
+  const { id: studentBack } = await coach('students', { name: '回退测试' });
+  const learnerBack = await api.bind(coach, studentBack, 'mobile-22-back-student');
+  const { token: backToken } = await api('mp/coach/login', login);
+  await coach('reschedule', { student: studentBack, day: '2027-01-12', offset: 0, following: false }, 400);
+  await coach('reschedule', { student: studentBack, day: '2027-01-12', offset: -366, following: false }, 400);
+  const doneBefore = await coach.publish(studentBack, '2027-01-08');
+  const doneLogs = createInitialSetLogs((await learnerBack('mp/day?day=2027-01-08')).plan.items);
+  doneLogs[0][0].done = true;
+  await mobile('mp/coach/feedback', { student: studentBack, day: '2027-01-08', plan: doneBefore, rev: 0, setLogs: doneLogs }, 200, backToken);
+  const keepEarly = await coach.publish(studentBack, '2027-01-10');
+  const pullA = await coach.publish(studentBack, '2027-01-12');
+  const pullB = await coach.publish(studentBack, '2027-01-13');
+  const backAll = { student: studentBack, day: '2027-01-12', offset: -1, following: true, cascade: false };
+  const backAllPreview = await coach('reschedule', backAll);
+  assert.deepEqual(backAllPreview.moves, [
+    { from: '2027-01-12', to: '2027-01-11' },
+    { from: '2027-01-13', to: '2027-01-12' },
+  ]);
+  await coach('reschedule', { ...backAll, version: backAllPreview.version });
+  assert.equal((await learnerBack('mp/day?day=2027-01-10')).plan.id, keepEarly);
+  assert.equal((await learnerBack('mp/day?day=2027-01-11')).plan.id, pullA);
+  assert.equal((await learnerBack('mp/day?day=2027-01-12')).plan.id, pullB);
+  assert.equal((await learnerBack('mp/day?day=2027-01-13')).plan, null);
+  await coach('reschedule', { student: studentBack, day: '2027-01-11', offset: -1, following: true, cascade: false }, 409);
+  const pullALogs = createInitialSetLogs((await learnerBack('mp/day?day=2027-01-11')).plan.items);
+  pullALogs[0][0].done = true;
+  pullALogs[0][0].weight = 22.5;
+  await mobile('mp/coach/workout', { student: studentBack, day: '2027-01-11', plan: pullA, rev: 0, setLogs: pullALogs }, 200, backToken);
+  const backCascade = { student: studentBack, day: '2027-01-12', offset: -1, following: false, cascade: true };
+  const backCascadePreview = await mobile('mp/coach/reschedule', backCascade, 200, backToken);
+  assert.deepEqual(backCascadePreview.moves, [
+    { from: '2027-01-10', to: '2027-01-09', hasProgress: false },
+    { from: '2027-01-11', to: '2027-01-10', hasProgress: true },
+    { from: '2027-01-12', to: '2027-01-11', hasProgress: false },
+  ]);
+  await mobile('mp/coach/reschedule', { ...backCascade, version: backCascadePreview.version }, 200, backToken);
+  assert.equal((await learnerBack('mp/day?day=2027-01-09')).plan.id, keepEarly);
+  const shiftedProgress = await learnerBack('mp/day?day=2027-01-10');
+  assert.equal(shiftedProgress.plan.id, pullA);
+  assert.equal(shiftedProgress.workout.setLogs[0][0].weight, 22.5);
+  assert.equal((await learnerBack('mp/day?day=2027-01-11')).plan.id, pullB);
+  assert.equal((await learnerBack('mp/day?day=2027-01-12')).plan, null);
+  await coach('reschedule', { student: studentBack, day: '2027-01-11', offset: -1, following: false, cascade: true }, 409);
+  assert.equal((await learnerBack('mp/day?day=2027-01-08')).plan.id, doneBefore);
+  assert.equal((await learnerBack('mp/day?day=2027-01-11')).plan.id, pullB);
+  const laterPull = await coach.publish(studentBack, '2027-01-13');
+  const backLater = { student: studentBack, day: '2027-01-11', offset: -1, following: true, afterOnly: true, cascade: false };
+  const backLaterPreview = await coach('reschedule', backLater);
+  assert.deepEqual(backLaterPreview.moves, [{ from: '2027-01-13', to: '2027-01-12' }]);
+  await coach('reschedule', { ...backLater, version: backLaterPreview.version });
+  assert.equal((await learnerBack('mp/day?day=2027-01-11')).plan.id, pullB);
+  assert.equal((await learnerBack('mp/day?day=2027-01-12')).plan.id, laterPull);
+  await coach('reschedule', backLater, 409);
+  // Stale backward preview must be rejected with 409 after plan/draft changes.
+  await coach.publish(studentBack, '2027-01-15');
+  const staleBack = { student: studentBack, day: '2027-01-15', offset: -1, following: false, cascade: false };
+  const staleBackPreview = await coach('reschedule', staleBack);
+  await coach('draft', { student: studentBack, day: '2027-01-15', items: [item], rev: (await coach('day?student=' + studentBack + '&day=2027-01-15')).draft.rev });
+  await coach('reschedule', { ...staleBack, version: staleBackPreview.version }, 409);
+  // Codex P1 regression: rev must remain globally monotonic after backward + forward shifts so stale drafts cannot overwrite.
+  const { id: studentRev } = await coach('students', { name: '版本单调测试' });
+  await coach.publish(studentRev, '2027-02-11'); // rev 1
+  await coach.publish(studentRev, '2027-02-12'); // rev 1
+  await coach('draft', { student: studentRev, day: '2027-02-12', items: [item], rev: 1 }); // rev 2
+  const revBack = { student: studentRev, day: '2027-02-12', offset: -2, following: false, cascade: false };
+  const revBackPreview = await coach('reschedule', revBack);
+  await coach('reschedule', { ...revBack, version: revBackPreview.version }); // moves to 2027-02-10 with rev >= 3
+  const revFwd = { student: studentRev, day: '2027-02-11', offset: 1, following: false, cascade: false };
+  const revFwdPreview = await coach('reschedule', revFwd);
+  await coach('reschedule', { ...revFwd, version: revFwdPreview.version }); // moves to 2027-02-12 with rev > 2
+  await coach('draft', { student: studentRev, day: '2027-02-12', items: [item], rev: 2 }, 409);
+  await mobile('mp/coach/logout', {}, 200, backToken);
 }

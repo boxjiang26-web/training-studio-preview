@@ -28,7 +28,12 @@ function prescribedSet(item: ExerciseItem, index: number): string {
 
 function executionRows(state: DayState): SetLogEntry[][] {
   const { plan, feedback, workout } = state;
-  return createInitialSetLogs(plan?.items ?? [], feedback?.setLogs ?? workout?.setLogs, feedback?.sets);
+  return createInitialSetLogs(
+    plan?.items ?? [],
+    feedback?.setLogs ?? workout?.setLogs,
+    feedback?.sets,
+    { bodyWeightKg: state.studentBodyWeightKg, latestE1rms: state.latestE1rms },
+  );
 }
 
 export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onRefresh }: RecorderProps) {
@@ -240,6 +245,11 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
               <div className="record-toolbar">
                 <strong>{i + 1}. {item.name}</strong>
                 <small>{formatPrescriptionTags(item).join(' · ')}</small>
+                {state.previousPerformances?.[item.name] && (
+                  <small className="record-prev">
+                    上次 {state.previousPerformances[item.name].day.slice(5)}：{state.previousPerformances[item.name].summary}
+                  </small>
+                )}
                 {(lookup.has(item.name) || exercises.some((exercise) => exercise.name === item.name)) && (
                   <button className="alt" onClick={() => setPreview(item.name)}>查看动作示范</button>
                 )}
@@ -261,9 +271,11 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
                     ) : (
                       <div className="record-values">
                         <input type="number" min="0" max="2000" step={entry.unit === 'kg' ? 0.5 : 0.01} disabled={busy}
-                          aria-label={name + '实际重量'} placeholder="自重" value={entry.weight ?? ''}
+                          aria-label={name + '实际重量'}
+                          placeholder={item.loadUnit === '自重' ? '自重' : entry.unit}
+                          value={entry.weight ?? ''}
                           onChange={(e) => edit(i, j, { weight: e.target.value === '' ? null
-                            : Number(Number(e.target.value).toFixed(entry.unit === 'kg' ? 1 : 2)) })} />
+                            : Math.round(Number(e.target.value) * 100) / 100 })} />
                         <button className="alt" disabled={busy} aria-label={name + '换算重量单位'}
                           onClick={() => {
                             const pounds = entry.unit === 'lb';

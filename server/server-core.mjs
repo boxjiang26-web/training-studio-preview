@@ -1,10 +1,13 @@
-import { startedExerciseRows } from '../shared/strength-calc.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { check, mobileCoachSession, resolveSession, rethrowConflict, handleAuthRoute } from './auth.mjs';
 import { handleGymRoute } from './gyms.mjs';
-import { profileRevision, requireStudent, studentInfo, visibleStudents } from './scope.mjs';
-import { computeStudentAnalytics, detectSessionPrs, checkDay, shift } from './analytics.mjs';
+import { profileRevision, requireStudent, studentInfo, studentScope, visibleStudents } from './scope.mjs';
+import {
+  computeStudentAnalytics, detectSessionPrs, checkDay, shift,
+  trainingHistoryFor, latestPerformancesFor, timedSeconds,
+} from './analytics.mjs';
 import http from 'node:http';
+import catalog from './catalog.json' with { type: 'json' };
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -13,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { studentReports } from './cycle-reports.mjs';
 import { publishedWeeks } from './cycles.mjs';
 import { coachTools, saveProfile } from './coach-tools.mjs';
-import { checkWorkoutRevision, publishDay, readWorkout, saveWorkout } from './workout.mjs';
+import { checkWorkoutRevision, hasStartedWorkout, publishDay, readWorkout, saveWorkout } from './workout.mjs';
 import { allowPreview } from './preview-access.mjs';
 import { serveGif } from './exercise-media.mjs';
 import {
@@ -23,7 +26,7 @@ import {
   normalizePlanItems,
   normalizeSetLogs,
 } from './strength.mjs';
-import { handleReadiness } from './readiness.mjs';
+import { handleReadiness, isLowReadiness } from './readiness.mjs';
 import { decodeJson, isPainAlert, normalizePainFlags } from './profile-pain.mjs';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +42,6 @@ const STATIC_FILES = {
   '/favicon.ico': { file: 'icon.png', contentType: 'image/png' },
 };
 
-const catalog = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'catalog.json'), 'utf8'));
 const catalogVersion = sha256(JSON.stringify(catalog));
 const catalogById = new Map(catalog.map((row) => [row.id, row]));
 const catalogNames = new Set(catalog.map((row) => row.name));
@@ -146,6 +148,7 @@ const routeGroups = {
     'feedback',
     'workout',
     'analytics',
+    'session-summary',
     'cycle-weeks',
     'cycle-reports',
     'exercises',
@@ -153,11 +156,12 @@ const routeGroups = {
   'mp/auth': ['wechat-login', 'bind', 'switch-gym', 'logout'],
   'auth/coach': ['me', 'login', 'switch-gym', 'change-password', 'logout'],
   admin: ['gyms', 'gyms/status'],
-  gym: ['settings', 'staff', 'staff/create', 'staff/status', 'staff/reset-password', 'students/reassign'],
+  gym: ['settings', 'staff', 'staff/create', 'staff/attach', 'staff/status', 'staff/reset-password', 'students/reassign'],
   coach: [
     'feedback',
     'workout',
     'gym-join-code',
+    'gym-coaches',
     'overview',
     'exercises',
     'exercises/delete',
@@ -167,7 +171,7 @@ const routeGroups = {
     'personal-report',
     'profile',
   ],
-  'coach/student': ['update', 'archive', 'analytics', 'bind-code', 'unbind'],
+  'coach/student': ['update', 'archive', 'analytics', 'bind-code', 'unbind', 'coaches'],
   'coach/teams': ['', 'create', 'list', 'update', 'delete'],
   'coach/templates': ['', 'create', 'list', 'update', 'delete'],
   'coach/assessments': ['create', 'history', 'update', 'delete'],
@@ -194,6 +198,7 @@ for (const [prefix, actions] of Object.entries(routeGroups)) {
 const mobileRoutes = new Map([
   ['me', 'me'], ['day', 'day'], ['workout', 'coach/workout'], ['feedback', 'coach/feedback'],
   ['replace-exercise', 'replace-exercise'], ['reschedule', 'reschedule'],
+  ['bind-code', 'coach/student/bind-code'], ['readiness', 'readiness'],
   ['logout', 'auth/coach/logout'], ['switch-gym', 'auth/coach/switch-gym'],
 ]);
 routes.add('/api/mp/coach/login');
@@ -262,6 +267,7 @@ async function handleApi(db, url, body, isPost, req, res) {
     check(token, '请先登录教练账号', 401);
     const target = mobileRoutes.get(url.pathname.slice('/api/mp/coach/'.length));
     check(target, '接口不存在', 404);
+    if (target === 'readiness' || target === 'coach/student/bind-code') check(isPost, '仅支持提交', 405);
     url.pathname = '/api/' + target;
     req = { headers: {}, mobileToken: mobileCoachSession(token) };
   }
@@ -280,24 +286,15 @@ async function handleApi(db, url, body, isPost, req, res) {
       check(session.activeGymId && session.activeGym?.status === 'active', '请选择有效场馆', 403);
       if (req.mobileToken && route === '/api/me') {
         check(!isPost, '仅支持读取', 405);
-        const students = await visibleStudents(tx, session, false);
         const day = url.searchParams.get('day');
         checkDay(day);
-        const lessons = await tx.all(
-          `SELECT p.owner, f.id AS completed FROM plans p JOIN students s ON p.owner=s.id
-           LEFT JOIN feedback f ON f.plan=p.id WHERE s.gym_id=? AND p.day=?
-           AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=p.owner AND day=p.day)`,
-          session.activeGymId, day,
-        );
-        const byOwner = new Map(lessons.map(row => [row.owner, row]));
+        const students = await mobileRoster(tx, session, day);
         const custom = await listCustomExercises(tx.all, session.activeGymId);
         return {
           activeGym: session.activeGym,
           memberships: session.memberships,
           moves: [...new Set([...builtinNames, ...custom.map(item => item.name)])],
-          students: students.filter(row => !row.archived).map(({ id, name }) => ({
-            id, name, status: !byOwner.has(id) ? '未排课' : byOwner.get(id).completed ? '已完成' : '待训练',
-          })),
+          students,
         };
       }
       return businessRoute(tx, url, body, isPost, session, mp);
@@ -305,6 +302,36 @@ async function handleApi(db, url, body, isPost, req, res) {
   } catch (error) {
     rethrowConflict(error, '记录已存在，请刷新');
   }
+}
+
+async function mobileRoster(db, session, day) {
+  const { where, params } = studentScope(session);
+  const roster = await db.all(
+    `SELECT s.id,s.name,s.profile,s.user_id,s.coach_user_id,r.score,r.sleep,r.soreness,r.fatigue,
+       p.id AS plan_id,f.id AS completed,w.set_logs,CASE WHEN w.rev IS NOT NULL THEN p.items END AS items
+     FROM students s LEFT JOIN readiness r ON r.student=s.id AND r.day=?
+     LEFT JOIN plans p ON p.owner=s.id AND p.day=?
+       AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=s.id AND day=p.day)
+     LEFT JOIN feedback f ON f.plan=p.id LEFT JOIN workout_progress w ON w.plan=p.id
+     WHERE ${where} ORDER BY s.id DESC`,
+    day, day, ...params,
+  );
+  return Promise.all(roster.map(async row => {
+    const profile = decodeJson(row.profile);
+    const inProgress = Boolean(row.set_logs && !row.completed &&
+      await hasStartedWorkout(db, row, day, row.items, row.set_logs));
+    return {
+      id: row.id,
+      name: row.name,
+      status: !row.plan_id ? '未排课' : row.completed ? '已完成' : inProgress ? '训练中' : '待训练',
+      inProgress,
+      injuryTags: profile?.injuryTags ?? [],
+      lowReadiness: row.score != null && isLowReadiness(row),
+      readinessScore: row.score,
+      isSubstitute: session.gymRole === 'coach' && session.user.id !== row.coach_user_id,
+      bound: row.user_id != null,
+    };
+  }));
 }
 
 async function businessRoute(db, url, body, isPost, session, mp) {
@@ -383,10 +410,13 @@ async function businessRoute(db, url, body, isPost, session, mp) {
   }
   const pathName = mp ? route.replace('/api/mp/', '/api/') : route;
   if (pathName === '/api/readiness') {
-    check(mp || !isPost, '仅学员可提交晨起状态', 403);
+    check(mp || session.mobileCoach || !isPost, '仅学员或现场教练可提交晨起状态', 403);
     return handleReadiness(db, url, body, student, isPost);
   }
   checkDay(day);
+  if (route === '/api/mp/session-summary' && !isPost) {
+    return sessionSummary(db, student, day, gymBrand);
+  }
   if (pathName === '/api/calendar' && !isPost) {
     return calendarFor(db, sid, day, mp, true);
   }
@@ -416,7 +446,18 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     const planItems = plan ? decodeJson(plan.items) : null;
     const setLogs = fb?.set_logs ? decodeJson(fb.set_logs) : null;
     const painFlags = fb?.pain_flags ? decodeJson(fb.pain_flags) : null;
+    const studentProfile = decodeJson(student.profile);
+    const history = mp || session.mobileCoach
+      ? await trainingHistoryFor(db, sid, day, (planItems ?? []).map(item => item.name))
+      : { previousPerformances: await latestPerformancesFor(db, sid, day) };
     return {
+      ...history,
+      studentBodyWeightKg: studentProfile?.weightKg ?? null,
+      ...(session.mobileCoach ? {
+        studentProfile,
+        readiness: (await handleReadiness(db, url, body, student, false, false)).today,
+        isSubstitute: gymRole === 'coach' && user.id !== student.coach_user_id,
+      } : {}),
       ...(mp ? {
         overview,
         dayPlanIds: plan
@@ -464,7 +505,7 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     day,
   );
   if (route === '/api/reschedule') {
-    return reschedule(db, sid, day, body);
+    return reschedule(db, student, day, body);
   }
   if (route === '/api/replace-exercise') {
     check(!completed && plan && plan.id === body.plan && (!draft || draft.rev === plan.rev),
@@ -527,82 +568,167 @@ async function businessRoute(db, url, body, isPost, session, mp) {
   return { rev, items };
 }
 
-async function reschedule(db, student, day, body) {
+async function reschedule(db, person, day, body) {
+  const student = person.id;
   const { offset, following, version } = body;
-  check(Number.isInteger(offset) && offset >= 1 && offset <= 365 && typeof following === 'boolean',
-    '顺延范围为 1–365 天');
-  const rows = await db.all(
-    `SELECT dates.day, d.rev, d.items, p.id AS plan, p.rev AS published,
-      EXISTS(SELECT 1 FROM feedback f WHERE f.plan=p.id) AS completed,
-      w.rev AS progress_rev, w.set_logs, CASE WHEN w.rev IS NOT NULL THEN p.items END AS targets
-     FROM (SELECT day FROM drafts WHERE owner=? AND day>=?
-           UNION SELECT day FROM plans WHERE owner=? AND day>=?) dates
-     LEFT JOIN drafts d ON d.owner=? AND d.day=dates.day
-     LEFT JOIN plans p ON p.owner=? AND p.day=dates.day
-       AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=p.owner AND day=dates.day)
-     LEFT JOIN workout_progress w ON w.plan=p.id
-     ORDER BY dates.day DESC`, student, day, student, day, student, student,
+  check(
+    Number.isInteger(offset) && offset !== 0 && offset >= -365 && offset <= 365 && typeof following === 'boolean',
+    '顺延或回退范围为 1–365 天',
   );
+  const backward = offset < 0;
+  const actionLabel = backward ? '回退' : '顺延';
+  const rows = backward
+    ? await db.all(
+        `SELECT dates.day, d.rev, d.items, p.id AS plan, p.rev AS published,
+          EXISTS(SELECT 1 FROM plans p2 JOIN feedback f ON f.plan=p2.id WHERE p2.owner=? AND p2.day=dates.day) AS completed,
+          w.rev AS progress_rev, w.set_logs, CASE WHEN w.rev IS NOT NULL THEN p.items END AS targets
+         FROM (SELECT day FROM drafts WHERE owner=?
+               UNION SELECT day FROM plans WHERE owner=?) dates
+         LEFT JOIN drafts d ON d.owner=? AND d.day=dates.day
+         LEFT JOIN plans p ON p.owner=? AND p.day=dates.day
+           AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=p.owner AND day=dates.day)
+         LEFT JOIN workout_progress w ON w.plan=p.id
+         ORDER BY dates.day ASC`,
+        student, student, student, student, student,
+      )
+    : await db.all(
+        `SELECT dates.day, d.rev, d.items, p.id AS plan, p.rev AS published,
+          EXISTS(SELECT 1 FROM plans p2 JOIN feedback f ON f.plan=p2.id WHERE p2.owner=? AND p2.day=dates.day) AS completed,
+          w.rev AS progress_rev, w.set_logs, CASE WHEN w.rev IS NOT NULL THEN p.items END AS targets
+         FROM (SELECT day FROM drafts WHERE owner=? AND day>=?
+               UNION SELECT day FROM plans WHERE owner=? AND day>=?) dates
+         LEFT JOIN drafts d ON d.owner=? AND d.day=dates.day
+         LEFT JOIN plans p ON p.owner=? AND p.day=dates.day
+           AND p.rev=(SELECT MAX(rev) FROM plans WHERE owner=p.owner AND day=dates.day)
+         LEFT JOIN workout_progress w ON w.plan=p.id
+         ORDER BY dates.day DESC`,
+        student, student, day, student, day, student, student,
+      );
   for (const row of rows) {
-    row.started = Boolean(row.progress_rev &&
-      startedExerciseRows(decodeJson(row.targets), decodeJson(row.set_logs)).some(Boolean));
+    row.started = Boolean(
+      row.progress_rev &&
+        await hasStartedWorkout(db, person, row.day, row.targets, row.set_logs),
+    );
   }
   const afterOnly = body.afterOnly === true;
-  check(body.afterOnly === undefined || typeof body.afterOnly === 'boolean', '顺延范围无效');
-  check(!afterOnly || following, '仅顺延后续时请选择后续计划');
+  check(body.afterOnly === undefined || typeof body.afterOnly === 'boolean', '调整范围无效');
+  check(!afterOnly || following, `仅${actionLabel}后续时请选择后续计划`);
   const cascade = body.cascade === true;
-  check(body.cascade === undefined || typeof body.cascade === 'boolean', '顺延选项无效');
-  check(!cascade || !following, '请只选择一种顺延方式');
+  check(body.cascade === undefined || typeof body.cascade === 'boolean', '调整选项无效');
+  check(!cascade || !following, '请只选择一种调整方式');
+  const step = backward ? -1 : 1;
   const destinations = new Map();
   if (cascade) {
-    // Displace only consecutive occupied days. The first gap ends the chain.
-    const byDay = new Map(rows.map(row => [row.day, row]));
+    // Displace only consecutive occupied days along the shift direction. The first gap ends the chain.
+    const byDay = new Map(rows.map((row) => [row.day, row]));
     const source = byDay.get(day);
     check(source && !source.completed, '当天没有可移动的计划或已完成训练', 409);
     let target = shift(day, offset);
+    checkDay(target);
     destinations.set(day, target);
     while (byDay.has(target)) {
       check(!byDay.get(target).completed, target + ' 已完成训练，不能挪动。请选择其他目标日期。', 409);
-      const next = shift(target, 1);
+      const next = shift(target, step);
+      checkDay(next);
       destinations.set(target, next);
       target = next;
     }
   }
-  const moving = rows.filter(row => {
+  const moving = rows.filter((row) => {
     if (cascade) return destinations.has(row.day);
+    if (row.day < day) return false;
     if (row.completed || row.started) return false;
     return row.day === day ? !afterOnly : following;
   });
   if (afterOnly) {
-    check(moving.length > 0, '所选日期之后没有未开始的计划可顺延', 409);
+    check(moving.length > 0, `所选日期之后没有未开始的计划可${actionLabel}`, 409);
   } else {
-    check(moving.at(-1)?.day === day, '当天没有可顺延的计划或训练已开始，请刷新', 409);
-    if (body.plan != null) check(moving.at(-1).plan === body.plan, '计划已更新，请刷新', 409);
+    const dayRow = moving.find((row) => row.day === day);
+    check(dayRow, `当天没有可${actionLabel}的计划或训练已开始，请刷新`, 409);
+    if (body.plan != null) check(dayRow.plan === body.plan, '计划已更新，请刷新', 409);
   }
-  const dates = new Set(moving.map(row => row.day));
-  const occupied = new Set(rows.map(row => row.day));
-  const moves = moving.map(row => {
+  const dates = new Set(moving.map((row) => row.day));
+  const occupied = new Set(rows.map((row) => row.day));
+  const moves = moving.map((row) => {
     const to = destinations.get(row.day) ?? shift(row.day, offset);
     checkDay(to);
     check(!occupied.has(to) || dates.has(to), to + ' 已有安排，未移动任何计划', 409);
     return cascade ? { from: row.day, to, hasProgress: Boolean(row.started) } : { from: row.day, to };
   });
-  const digest = createHash('sha256').update(JSON.stringify([student, day, offset, following, afterOnly, cascade, moving])).digest('hex');
-  if (!version) return { version: digest, moves: moves.reverse() };
+  const previewMoves = backward ? moves : [...moves].reverse();
+  const digest = createHash('sha256')
+    .update(JSON.stringify([student, day, offset, following, afterOnly, cascade, moving]))
+    .digest('hex');
+  if (!version) return { version: digest, moves: previewMoves };
   check(version === digest, '计划已变更，请重新预览', 409);
-  // Later dates move first so overlapping ranges never overwrite one another.
-  const next = rows.reduce((max, row) => Math.max(max, row.rev || 0, row.published || 0), 0) + 1;
+  // Forward shifts move later dates first (DESC); backward shifts move earlier dates first (ASC)
+  // so overlapping ranges never overwrite one another.
+  // Use the student's global max rev across all dates so moved days never reuse an old rev.
+  const maxRevRow = await db.one(
+    `SELECT MAX(rev) AS max_rev FROM (
+       SELECT rev FROM drafts WHERE owner=?
+       UNION ALL SELECT rev FROM plans WHERE owner=?
+     ) r`,
+    student, student,
+  );
+  const next = Number(maxRevRow?.max_rev ?? 0) + 1;
   for (const [index, { from, to }] of moves.entries()) {
     const { published, rev } = moving[index];
     await db.run('UPDATE plans SET day=? WHERE owner=? AND day=?', to, student, from);
     if (published) {
-      await db.run('UPDATE plans SET rev=? WHERE owner=? AND day=? AND rev=?',
-        next, student, to, published);
+      await db.run(
+        'UPDATE plans SET rev=? WHERE owner=? AND day=? AND rev=?',
+        next, student, to, published,
+      );
     }
-    await db.run('UPDATE drafts SET day=?, rev=? WHERE owner=? AND day=?',
-      to, rev === published ? next : next + 1, student, from);
+    await db.run(
+      'UPDATE drafts SET day=?, rev=? WHERE owner=? AND day=?',
+      to, rev === published ? next : next + 1, student, from,
+    );
   }
   return { count: moves.length };
+}
+
+async function sessionSummary(db, student, day, gymBrand) {
+  const row = await db.one(
+    `SELECT p.items,f.* FROM plans p JOIN feedback f ON f.plan=p.id
+     WHERE p.owner=? AND p.day=? ORDER BY p.rev DESC LIMIT 1`,
+    student.id, day,
+  );
+  check(row, '该日尚未完成训练', 404);
+  const items = decodeJson(row.items);
+  const logs = decodeJson(row.set_logs) ?? [];
+  const sets = decodeJson(row.sets);
+  const metrics = computeSessionMetrics(items, logs);
+  const exercises = items.map((item, index) => ({
+    name: item.name,
+    unit: item.unit,
+    plannedSets: item.sets,
+    completedSets: sets[index].filter(Boolean).length,
+    durationSec: timedSeconds(item, logs[index] ?? []),
+    ...metrics.exercises[index],
+  }));
+  const newPrs = await detectSessionPrs(db, student.id, row.plan, day, items, logs, sets);
+  const { weeklyRing, streakWeeks } = await computeStudentAnalytics(db, student, 'week', day);
+  return {
+    id: row.id,
+    day,
+    studentId: student.id,
+    studentName: student.name,
+    gymBrand,
+    metrics,
+    totalVolumeKg: metrics.totalVolumeKg,
+    completedSets: exercises.reduce((sum, exercise) => sum + exercise.completedSets, 0),
+    plannedSets: exercises.reduce((sum, exercise) => sum + exercise.plannedSets, 0),
+    totalDurationSec: exercises.reduce((sum, exercise) => sum + exercise.durationSec, 0),
+    isBodyweightOnly: !logs.some(entries => entries.some(entry => entry.done && entry.weight > 0)),
+    rpe: row.rpe,
+    exercises,
+    newPrs,
+    weeklyRing,
+    streakWeeks,
+    painAlert: isPainAlert(decodeJson(row.pain_flags)),
+  };
 }
 
 async function submitFeedback(tx, body, student, day, gymBrand, source, plan) {
@@ -711,7 +837,7 @@ export function startServer(db, options = {}) {
       const url = new URL(req.url, 'http://localhost');
 
       if (url.pathname === '/healthz') {
-        res.setHeader('X-Bodywork-API', '2.2');
+        res.setHeader('X-Bodywork-API', '2.3');
         const commit = process.env.RENDER_GIT_COMMIT;
         if (/^[0-9a-f]{40}$/i.test(commit ?? '')) {
           res.setHeader('X-Bodywork-Revision', commit.slice(0, 12));

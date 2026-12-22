@@ -42,7 +42,7 @@ function verify(db, expected) {
   return counts;
 }
 
-function populate(db, snapshot, options) {
+async function populate(db, snapshot, options) {
   const now = new Date().toISOString();
   db.exec('PRAGMA foreign_keys=ON');
   db.exec(schema());
@@ -54,7 +54,7 @@ function populate(db, snapshot, options) {
   );
   db.prepare('INSERT INTO users(username,password_hash,display_name,created_at) VALUES(?,?,?,?)').run(
     options.adminUser,
-    options.adminPass === undefined ? null : hashPassword(options.adminPass),
+    options.adminPass === undefined ? null : await hashPassword(options.adminPass),
     options.adminUser,
     now,
   );
@@ -155,7 +155,7 @@ export async function migrateV1ToV2(options) {
     const backupPath = path.join(backupDir, `studio-v1-${Date.now()}.sqlite`);
     check(!fs.existsSync(backupPath), '备份文件已存在，请重试');
     await backup(original, backupPath);
-    const report = populate(stage, backupPath, config);
+    const report = await populate(stage, backupPath, config);
     const alreadyMigrated = !inPlace && fs.existsSync(target) && fs.statSync(target).size > 0;
     if (alreadyMigrated) {
       verifyExisting(stage, target, report.counts);

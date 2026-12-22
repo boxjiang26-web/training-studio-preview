@@ -66,9 +66,11 @@ function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
   const [newStudentName, setNewStudentName] = useState('');
   const [panel, setPanel] = useState<'platform' | 'gym' | 'password' | null>(null);
   const [staff, setStaff] = useState<GymStaff[]>([]);
+  const [gymCoaches, setGymCoaches] = useState<Array<{ id: number; displayName: string; role: string }>>([]);
   const [filter, setFilter] = useState(0);
   const [strength, setStrength] = useState<{ id: number; values: Record<string, number> }>();
   const today = formatLocalDate();
@@ -86,10 +88,16 @@ function App() {
 
   async function refreshProfile(preferStudentId?: number) {
     const profile: MeResponse = await api('me');
-    if (profile.isSuperadmin || profile.gymRole === 'gym_admin') {
-      const team = await api<{ staff: GymStaff[] }>('gym/staff');
-      setStaff(team.staff);
-    }
+    const [team, coachesRes] = await Promise.all([
+      profile.isSuperadmin || profile.gymRole === 'gym_admin'
+        ? api<{ staff: GymStaff[] }>('gym/staff')
+        : Promise.resolve(null),
+      api<{ coaches: Array<{ id: number; displayName: string; role: string }> }>('coach/gym-coaches').catch(() => ({
+        coaches: [] as Array<{ id: number; displayName: string; role: string }>,
+      })),
+    ]);
+    if (team) setStaff(team.staff);
+    setGymCoaches(coachesRes.coaches);
     setMe(profile);
     setCalendarVersion((v) => v + 1);
 
@@ -261,6 +269,7 @@ function App() {
         )}
 
         {errorMsg && <aside role="alert">{errorMsg}</aside>}
+        {noticeMsg && <output role="status" className="status-banner">{noticeMsg}</output>}
 
         {me === undefined ? (
           '加载中…'
@@ -303,7 +312,7 @@ function App() {
                   onChange={(event) => setLoginPassword(event.target.value)}
                 />
               </label>
-              <button disabled={loginBusy || !loginPassword}>登录工作台</button>
+              <button disabled={loginBusy}>登录工作台</button>
             </form>
           </section>
         ) : (
@@ -344,6 +353,7 @@ function App() {
                       </span>
                       <span className="pill">每周 {selectedStudent.weeklyGoal} 次</span>
                       <span className="pill">{selectedStudent.coachName}</span>
+                      {selectedStudent.isSubstitute && <span className="pill warn">代课协管</span>}
                     </div>
                     <ProfileSummaryBadge profile={selectedStudent.profile} />
                     <button
@@ -353,17 +363,20 @@ function App() {
                       刷新绑定状态
                     </button>
                     {selectedStudent.bound ? (
-                      <button
-                        className="danger"
-                        onClick={() =>
-                          runAction(async () => {
-                            await api('coach/student/unbind', { student: selectedStudentId });
-                            await refreshProfile();
-                          })
-                        }
-                      >
-                        解绑小程序
-                      </button>
+                      !selectedStudent.isSubstitute && (
+                        <button
+                          className="danger"
+                          onClick={() => {
+                            if (!confirm(`确认解除「${selectedStudent.name}」的小程序绑定？解绑后需重新扫码认领。`)) return;
+                            runAction(async () => {
+                              await api('coach/student/unbind', { student: selectedStudentId });
+                              await refreshProfile();
+                            });
+                          }}
+                        >
+                          解绑小程序
+                        </button>
+                      )
                     ) : (
                       <CodeButton
                         key={selectedStudentId + '-' + selectedStudent.coachUserId}
@@ -453,22 +466,60 @@ function App() {
                         />
                       </label>
                       <button>保存档案</button>
-                      <button
-                        type="button"
-                        className="alt"
-                        onClick={() =>
-                          runAction(async () => {
-                            await api('coach/student/archive', {
-                              student: selectedStudentId,
-                              archived: true,
+                      {!selectedStudent.isSubstitute && (
+                        <button
+                          type="button"
+                          className="alt"
+                          onClick={() => {
+                            if (!confirm(`确认归档「${selectedStudent.name}」？归档后历史记录保留，可随时恢复。`)) return;
+                            runAction(async () => {
+                              await api('coach/student/archive', {
+                                student: selectedStudentId,
+                                archived: true,
+                              });
+                              await refreshProfile(0);
                             });
-                            await refreshProfile(0);
-                          })
-                        }
-                      >
-                        归档当前学员
-                      </button>
+                          }}
+                        >
+                          归档当前学员
+                        </button>
+                      )}
                     </form>
+                  )}
+                  {selectedStudent && !selectedStudent.isSubstitute && gymCoaches.length > 1 && (
+                    <div className="substitute-box">
+                      <small>同馆代课 / 协管教练（可看历史、现场代记与调排期）</small>
+                      <div className="substitute-list">
+                        {gymCoaches
+                          .filter((person) => person.id !== selectedStudent.coachUserId)
+                          .map((person) => {
+                            const currentIds = (selectedStudent.substituteCoaches ?? []).map((c) => c.id);
+                            const checked = currentIds.includes(person.id);
+                            return (
+                              <label key={person.id} className="check">
+                                <input
+                                  type="checkbox"
+                                  aria-label={'代课教练 ' + person.displayName}
+                                  checked={checked}
+                                  onChange={(event) => {
+                                    const nextIds = event.target.checked
+                                      ? [...currentIds, person.id]
+                                      : currentIds.filter((id) => id !== person.id);
+                                    runAction(async () => {
+                                      await api('coach/student/coaches', {
+                                        student: selectedStudentId,
+                                        coachUserIds: nextIds,
+                                      });
+                                      await refreshProfile(selectedStudentId);
+                                    });
+                                  }}
+                                />
+                                {person.displayName}
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
                   )}
                   {(me.archivedStudents || []).length > 0 && (
                     <div className="archived-list">
@@ -483,10 +534,15 @@ function App() {
                             className="alt"
                             onClick={() =>
                               runAction(async () => {
-                                await api('coach/student/archive', {
+                                const res = await api<{ unboundDueToConflict?: boolean }>('coach/student/archive', {
                                   student: archived.id,
                                   archived: false,
                                 });
+                                setNoticeMsg(
+                                  res.unboundDueToConflict
+                                    ? `已恢复「${archived.name}」；原微信号已绑定本馆其他活跃档案，本档案已自动解绑。`
+                                    : '',
+                                );
                                 await refreshProfile(archived.id);
                               })
                             }

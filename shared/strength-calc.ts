@@ -16,14 +16,45 @@ export function calculateEpley1RM(weightKg: number, reps: number): number | null
   return round1(weightKg * (1 + reps / 30));
 }
 
+const fullBodyweightNames = new Set([
+  '正握引体向上', '反握引体向上', '窄握引体向上', '宽握引体向上', '对握引体向上',
+  '负重引体向上', '双杠宽距臂屈伸', '双杠窄距臂屈伸', '双力臂',
+]);
+
+export function isFullBodyweightExercise(name: string): boolean {
+  return fullBodyweightNames.has(name) || (
+    /引体向上|双杠臂屈伸|双力臂/.test(name) &&
+    !/辅助|器械|坐姿|绳索|龙门架|弹力带|肩胛/.test(name)
+  );
+}
+
+export function resolveDefaultBodyweightLoad(name: string, bodyWeightKg?: number | null): number | null {
+  return bodyWeightKg != null && Number.isFinite(bodyWeightKg) && bodyWeightKg > 0 && isFullBodyweightExercise(name)
+    ? round1(bodyWeightKg)
+    : null;
+}
+
+export interface InitialLoadOptions {
+  bodyWeightKg?: number | null;
+  latestE1rms?: Record<string, number>;
+}
+
 // A saved revision can contain only a cancelled tap. Keep the revision for
 // concurrent writes, but do not treat untouched targets as performed sets.
-export function startedExerciseRows(items: ExerciseItem[], logs: SetLogEntry[][]): boolean[] {
+export function startedExerciseRows(
+  items: ExerciseItem[],
+  logs: SetLogEntry[][],
+  options?: InitialLoadOptions,
+): boolean[] {
   const initial = createInitialSetLogs(items);
+  const suggested = options && createInitialSetLogs(items, null, null, options);
   return logs.map((row, index) => row.some((entry, set) => {
     const target = initial[index]?.[set];
-    return !target || entry.done || entry.rpe != null || entry.weight !== target.weight ||
-      entry.reps !== target.reps || entry.unit !== target.unit;
+    const suggestion = suggested?.[index]?.[set];
+    const defaultLoad = target && entry.weight === target.weight && entry.unit === target.unit;
+    const suggestedLoad = suggestion && entry.weight === suggestion.weight && entry.unit === suggestion.unit;
+    return !target || entry.done || entry.rpe != null || entry.reps !== target.reps ||
+      (!defaultLoad && !suggestedLoad);
   }));
 }
 
@@ -31,6 +62,7 @@ export function createInitialSetLogs(
   items: ExerciseItem[],
   existing?: SetLogEntry[][] | null,
   fallbackSets?: boolean[][] | null,
+  options?: InitialLoadOptions,
 ): SetLogEntry[][] {
   return items.map((item, itemIndex) => {
     const existingRow = existing?.[itemIndex];
@@ -61,10 +93,16 @@ export function createInitialSetLogs(
       }
       const target = item.setTargets?.[setIndex];
       const load = target?.load === undefined ? item.load : target.load;
+      let weight = weighted ? load ?? null : null;
+      if (item.loadUnit === '%1RM' && load != null) {
+        const latest = options?.latestE1rms?.[item.name];
+        if (latest != null) weight = calculateSuggestedLoadFrom1RM(latest, load);
+      }
+      const bodyWeight = weight == null ? resolveDefaultBodyweightLoad(item.name, options?.bodyWeightKg) : null;
       return {
         done: false,
-        weight: weighted ? load ?? null : null,
-        unit: defaultUnit,
+        weight: weight ?? bodyWeight,
+        unit: bodyWeight != null ? 'kg' : defaultUnit,
         reps: target?.qty ?? item.qty,
         rpe: null,
       };

@@ -107,6 +107,26 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
           </label>
           <button disabled={busy}>创建账号</button>
         </form>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            save('staff/attach', Object.fromEntries(new FormData(form)), form);
+          }}
+        >
+          <label>
+            关联已有教练账号或手机号
+            <input name="identifier" required placeholder="输入已存在账号或手机号" />
+          </label>
+          <label>
+            本馆角色
+            <select name="role">
+              <option value="coach">教练</option>
+              <option value="gym_admin">馆长</option>
+            </select>
+          </label>
+          <button className="alt" disabled={busy}>关联至本馆</button>
+        </form>
         {staff.map((person) => (
           <article key={person.userId}>
             <div className="management-row">
@@ -124,9 +144,10 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
                   <button
                     className="alt"
                     disabled={busy}
-                    onClick={() =>
-                      save('staff/status', { userId: person.userId, disabled: !person.disabled })
-                    }
+                    onClick={() => {
+                      if (!person.disabled && !confirm(`确认停用「${person.displayName}」的本馆权限？`)) return;
+                      save('staff/status', { userId: person.userId, disabled: !person.disabled });
+                    }}
                   >
                     {person.disabled ? '启用' : '停用'}
                   </button>

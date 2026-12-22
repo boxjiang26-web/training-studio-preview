@@ -138,7 +138,7 @@ async function training(page, service, storage) {
   page.resume();
   for (const [exercise, set, rest] of [
     [0, 1, 60], [1, 0, 0], [2, 0, 80], [1, 1, 60],
-    [3, 0, 0], [4, 0, 70], [4, 1, 70], [5, 0, 0], [5, 1, 60],
+    [3, 0, 0], [4, 0, 70], [4, 1, 70], [5, 0, 0], [5, 1, 0],
   ]) {
     assert.equal(page.data.focus.exercise, exercise);
     assert.equal(page.data.focus.set, set);

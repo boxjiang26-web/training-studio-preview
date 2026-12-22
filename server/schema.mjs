@@ -49,6 +49,14 @@ CREATE TABLE IF NOT EXISTS students(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS students_active_user ON students(gym_id, user_id)
   WHERE user_id IS NOT NULL AND archived = 0;
+CREATE TABLE IF NOT EXISTS student_coaches(
+  student_id INTEGER NOT NULL REFERENCES students(id),
+  coach_user_id INTEGER NOT NULL REFERENCES users(id),
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(student_id, coach_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_student_coaches_gym_coach ON student_coaches(gym_id, coach_user_id);
 CREATE TABLE IF NOT EXISTS bind_codes(
   code TEXT PRIMARY KEY NOT NULL,
   gym_id INTEGER NOT NULL REFERENCES gyms(id),

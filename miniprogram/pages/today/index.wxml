@@ -20,6 +20,7 @@
         <text class="muted">{{row.count}} / {{move.sets}} 组完成</text>
       </view>
       <view class="blue">{{row.sets[j].target}}</view>
+      <view wx:if="{{prevText}}" class="muted space-sm">{{prevText}}</view>
     </view>
     <view wx:if="{{submitted}}" class="heading center space">
       {{entry.done ? '已完成' : '未完成'}} ·
@@ -27,12 +28,26 @@
       {{entry.reps == null ? '—' : entry.reps}} {{move.unit}}
     </view>
     <block wx:else>
-      <view class="row stepper">
-        <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="-0.5" bindtap="step">−0.5</button>
-        <input class="grow" type="digit" value="{{entry.weight == null ? '' : entry.weight}}" placeholder="自重"
-          aria-label="实际重量" data-exercise="{{i}}" data-set="{{j}}" data-field="weight" bindinput="inputSet" />
-        <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="0.5" bindtap="step">+0.5</button>
-        <button class="link" aria-label="切换重量单位" data-exercise="{{i}}" data-set="{{j}}" bindtap="toggleUnit">{{entry.unit}} ⇄</button>
+      <block wx:if="{{showWeightRow}}">
+        <view class="row stepper">
+          <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="-0.5" bindtap="step">−0.5</button>
+          <input class="grow" type="digit" value="{{weightText}}"
+            placeholder="{{move.loadUnit === '自重' ? '自重' : entry.unit}}"
+            aria-label="实际重量" data-exercise="{{i}}" data-set="{{j}}" data-field="weight" bindinput="inputSet" />
+          <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="0.5" bindtap="step">+0.5</button>
+          <button class="link" aria-label="切换重量单位" data-exercise="{{i}}" data-set="{{j}}" bindtap="toggleUnit">{{entry.unit}} ⇄</button>
+        </view>
+        <view class="row quick-steps">
+          <button class="quick-btn" data-exercise="{{i}}" data-set="{{j}}" data-field="weight"
+            data-delta="{{entry.unit === 'lb' ? -5 : -2.5}}" bindtap="step">{{entry.unit === 'lb' ? '−5' : '−2.5'}}</button>
+          <button class="quick-btn" data-exercise="{{i}}" data-set="{{j}}" data-field="weight"
+            data-delta="{{entry.unit === 'lb' ? 5 : 2.5}}" bindtap="step">{{entry.unit === 'lb' ? '+5' : '+2.5'}}</button>
+          <button wx:if="{{j + 1 < move.sets}}" class="link grow" bindtap="applyToRemaining">套用到后续组</button>
+        </view>
+      </block>
+      <view wx:else class="spread muted">
+        <text>自重动作</text>
+        <button class="link" bindtap="addWeight">＋添加负重</button>
       </view>
       <view class="row stepper">
         <button data-exercise="{{i}}" data-set="{{j}}" data-field="reps" data-delta="-1" bindtap="step">−1</button>
@@ -41,6 +56,9 @@
         <button data-exercise="{{i}}" data-set="{{j}}" data-field="reps" data-delta="1" bindtap="step">+1</button>
         <text class="center muted">{{move.unit}}</text>
       </view>
+      <button wx:if="{{move.unit === '秒'}}" class="full space" bindtap="toggleSetTimer">
+        {{setTimerRemaining > 0 ? '停止组内计时 · ' + setTimerText : '开始本组倒计时（' + (entry.reps || move.qty) + ' 秒）'}}
+      </button>
       <button class="full action {{entry.done ? 'checked' : 'primary'}}" data-exercise="{{i}}" data-set="{{j}}"
         disabled="{{busy}}" bindtap="toggleSet">{{entry.done ? '✓ 已完成 · 撤销' : '完成本组'}}</button>
       <button wx:if="{{entry.done}}" class="full link" bindtap="resume">继续训练 ›</button>
@@ -48,7 +66,8 @@
     </block>
   </view>
   <view class="spread muted">
-    <text>动作容量 {{metric.volumeKg}} kg</text>
+    <text wx:if="{{metric.volumeKg > 0}}">动作容量 {{metric.volumeKg}} kg</text>
+    <text wx:else>已完成 {{row.count}} / {{move.sets}} 组</text>
     <text wx:if="{{metric.bestE1rmKg}}" class="blue">预估 1RM {{metric.bestE1rmKg}} kg</text>
   </view>
 </template>
@@ -59,7 +78,10 @@
     <button class="full space" bindtap="reload">重新加载</button>
   </view>
   <block wx:else>
-    <view wx:if="{{notice}}" class="card muted">{{notice}}</view>
+    <view wx:if="{{notice}}" class="card spread muted">
+      <text class="grow">{{notice}}</text>
+      <button class="link" bindtap="dismissNotice">关闭</button>
+    </view>
     <view wx:if="{{localError}}" class="card orange">{{localError}}</view>
     <view wx:if="{{syncError}}" class="card spread">
       <text class="grow">{{syncError}}</text>
@@ -116,31 +138,47 @@
         <view class="row stats">
           <view class="grow"><view class="metric">{{plan.items.length}}</view><text class="muted">动作</text></view>
           <view class="grow"><view class="metric">{{completed}}<text class="muted"> / {{planned}}</text></view><text class="muted">已完成组数</text></view>
-          <view class="grow"><view class="volume">{{metrics.totalVolumeKg}}</view><text class="muted">容量 kg</text></view>
+          <view wx:if="{{metrics.totalVolumeKg > 0}}" class="grow"><view class="volume">{{metrics.totalVolumeKg}}</view><text class="muted">容量 kg</text></view>
+          <view wx:else class="grow"><view class="metric">{{percent}}%</view><text class="muted">完成率</text></view>
         </view>
         <view class="track"><view class="fill" style="width: {{percent}}%"></view></view>
         <button class="full primary action" disabled="{{busy}}" bindtap="resume">
           {{submitted ? '查看记录' : completed === planned ? '核对并结课' : (completed || status) ? '继续训练' : '开始训练'}}
         </button>
+        <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练战报 / 保存长图</button>
         <view wx:if="{{status && !submitted}}" class="muted center space">{{status}}</view>
       </view>
-      <view class="card">
+
+      <view wx:if="{{day <= todayDate && (planned || score)}}" class="card">
         <view class="spread">
-          <view class="heading purple">晨起状态</view>
-          <text wx:if="{{score}}">{{score}} / 5</text>
-          <button class="link" bindtap="toggleReady">{{editingReady ? '收起' : score ? '修改' : '打卡'}}</button>
+          <view class="heading purple">课前状态</view>
+          <text wx:if="{{score}}" class="muted">{{score}} / 5</text>
+          <button class="link" bindtap="toggleReady">{{editingReady ? '收起细分' : '详细打分'}}</button>
         </view>
-        <view wx:if="{{low}}" class="orange">状态偏低，训练前请告知教练。</view>
+        <view class="row space">
+          <button class="grow {{readyLevel === 'good' ? 'primary' : ''}}" disabled="{{busy}}" data-level="good" bindtap="quickReady">满电</button>
+          <button class="grow {{readyLevel === 'normal' ? 'primary' : ''}}" disabled="{{busy}}" data-level="normal" bindtap="quickReady">正常</button>
+          <button class="grow {{readyLevel === 'tired' ? 'primary' : ''}}" disabled="{{busy}}" data-level="tired" bindtap="quickReady">偏累</button>
+        </view>
+        <view wx:if="{{tiredOpen}}" class="space">
+          <view class="muted">主要原因（可选）</view>
+          <view class="wrap space-sm">
+            <button wx:for="{{tiredReasons}}" wx:key="key" data-key="{{item.key}}"
+              class="{{item.selected ? 'selected' : ''}}" bindtap="toggleTiredReason">{{item.label}}</button>
+          </view>
+          <button class="full primary space" disabled="{{busy}}" bindtap="saveTired">保存状态</button>
+        </view>
+        <view wx:if="{{low}}" class="orange space">按计划先热身，看前 2 组实际完成度再由教练决定是否调重。</view>
         <block wx:if="{{editingReady}}">
           <block wx:for="{{ratings}}" wx:key="key" wx:for-item="rating">
-            <view class="spread">{{rating.label}}<text class="muted">{{rating.ends}}</text></view>
+            <view class="spread space">{{rating.label}}<text class="muted">{{rating.ends}}</text></view>
             <view class="choices">
               <button wx:for="{{scale}}" wx:key="*this" data-key="{{rating.key}}" data-value="{{item}}"
                 class="{{ready[rating.key] === item ? 'selected' : ''}}" bindtap="rate">{{item}}</button>
             </view>
           </block>
-          <textarea value="{{ready.note}}" bindinput="readyNote" maxlength="300" placeholder="今天感觉如何？（选填）" />
-          <button class="full primary space" disabled="{{busy}}" bindtap="checkIn">保存晨起状态</button>
+          <textarea value="{{ready.note}}" bindinput="readyNote" maxlength="300" placeholder="备注（选填）" />
+          <button class="full primary space" disabled="{{busy}}" bindtap="checkIn">保存详细状态</button>
         </block>
       </view>
 
@@ -159,7 +197,7 @@
         <button wx:elif="{{!submitted && completed < planned}}" class="link" bindtap="resume">继续训练 ›</button>
       </view>
       <template wx:if="{{view === 'focus'}}" is="focused-set"
-        data="{{move: plan.items[focus.exercise], row: directory[focus.exercise], i: focus.exercise, j: focus.set, entry: focus.entry, submitted: submitted, busy: busy, metric: metrics.exercises[focus.exercise], nextLabel: focus.nextLabel}}" />
+        data="{{move: plan.items[focus.exercise], row: directory[focus.exercise], i: focus.exercise, j: focus.set, entry: focus.entry, weightText: weightText, showWeightRow: showWeightRow, prevText: prevText, setTimerRemaining: setTimerRemaining, setTimerText: setTimerText, submitted: submitted, busy: busy, metric: metrics.exercises[focus.exercise], nextLabel: focus.nextLabel}}" />
       <view wx:elif="{{view === 'directory'}}" class="card">
         <view class="heading">动作目录</view>
         <view wx:for="{{plan.items}}" wx:key="index" wx:for-item="move" wx:for-index="i" class="line space">
@@ -182,9 +220,11 @@
         <view class="card">
           <view class="spread">
             <text class="heading">{{completed}} / {{planned}} 组</text>
-            <text class="heading red">{{metrics.totalVolumeKg}} kg</text>
+            <text wx:if="{{metrics.totalVolumeKg > 0}}" class="heading red">{{metrics.totalVolumeKg}} kg</text>
+            <text wx:else class="heading green">{{percent}}%</text>
           </view>
           <view class="muted space">{{submitted ? '从目录查看每组记录' : '结课前可从目录回看和修改每一组'}}</view>
+          <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练战报 / 保存长图</button>
         </view>
         <view wx:if="{{submitted}}" class="card">
           <view class="heading">{{byCoach ? '教练代结课' : '训练日志'}} · {{workout.rpe ? 'RPE ' + workout.rpe : '未报告 RPE'}}</view>
@@ -227,7 +267,7 @@
     </block>
     <view wx:if="{{plan && !submitted && !conflicts.length && (view === 'focus' || remaining)}}" class="timer spread">
       <block wx:if="{{remaining}}">
-        <text class="heading blue">{{remaining}}s</text>
+        <text class="heading blue">{{remainingText}}</text>
         <button data-delta="-15" bindtap="adjustTimer">−15s</button>
         <button data-delta="15" bindtap="adjustTimer">+15s</button>
         <button bindtap="pauseTimer">{{paused ? '继续' : '暂停'}}</button>

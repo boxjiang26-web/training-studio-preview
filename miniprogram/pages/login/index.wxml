@@ -25,7 +25,7 @@
   <view wx:else class="card">
     <view class="heading">绑定训练档案</view>
     <view class="muted">输入教练提供的 6 位绑定码或场馆入馆码</view>
-    <input class="code space" value="{{code}}" data-key="code" bindinput="edit" maxlength="6" placeholder="绑定码" />
+    <input class="code space" type="number" value="{{code}}" data-key="code" bindinput="edit" maxlength="6" placeholder="绑定码" />
     <input class="space" value="{{name}}" data-key="name" bindinput="edit" placeholder="入馆时使用的姓名（选填）" maxlength="32" />
     <button class="primary full space" disabled="{{busy || code.length !== 6}}" bindtap="bind">确认绑定</button>
     <button wx:if="{{hasGym}}" class="link full" disabled="{{busy}}" bindtap="showToday">返回当前场馆</button>

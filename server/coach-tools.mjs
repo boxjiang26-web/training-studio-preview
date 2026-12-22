@@ -11,7 +11,7 @@ import {
   revokeUserSessions,
 } from './auth.mjs';
 import { normalizeStudentProfile, decodeJson as decode } from './profile-pain.mjs';
-import { profileRevision, requireStudent, visibleStudents } from './scope.mjs';
+import { profileRevision, requirePrimaryCoach, requireStudent, visibleStudents } from './scope.mjs';
 import { checkDay, computeStudentAnalytics, computeCoachOverview } from './analytics.mjs';
 
 function cleanName(value) {
@@ -88,15 +88,51 @@ export async function coachTools(db, route, body, url, post, session) {
     return { id };
   }
   if (route === '/api/coach/gym-join-code' && post) return issueGymJoinCode(db, session, body.coachUserId);
-  if (route === '/api/coach/student/bind-code' && post)
+  if (route === '/api/coach/gym-coaches' && !post) {
+    const rows = await all(
+      `SELECT u.id, u.display_name, g.role FROM gym_staff g JOIN users u ON u.id=g.user_id
+       WHERE g.gym_id=? AND g.disabled=0 AND u.disabled=0 ORDER BY u.id`,
+      gymId,
+    );
+    return { coaches: rows.map(row => ({ id: row.id, displayName: row.display_name, role: row.role })) };
+  }
+  if (route === '/api/coach/student/coaches' && post) {
+    const student = await requireStudent(db, session, body.student);
+    requirePrimaryCoach(session, student);
+    requireValue(Array.isArray(body.coachUserIds) && body.coachUserIds.every(Number.isSafeInteger),
+      '教练列表无效');
+    const ids = [...new Set(body.coachUserIds)].filter(id => id !== student.coach_user_id);
+    for (const id of ids) await requireActiveCoach(db, gymId, id);
+    await run('DELETE FROM student_coaches WHERE gym_id=? AND student_id=?', gymId, student.id);
+    const created = new Date().toISOString();
+    for (const id of ids) {
+      await run(
+        'INSERT INTO student_coaches(student_id,coach_user_id,gym_id,created_at) VALUES(?,?,?,?)',
+        student.id, id, gymId, created,
+      );
+    }
+    return { student: student.id, coachUserIds: ids };
+  }
+  if (route === '/api/coach/student/bind-code' && post) {
+    await requireStudent(db, session, body.student);
     return issueStudentBindCode(db, session, body.student);
-  if (route === '/api/coach/student/unbind' && post) return unbindStudentAccount(db, session, body.student);
+  }
+  if (route === '/api/coach/student/unbind' && post) {
+    requirePrimaryCoach(session, await requireStudent(db, session, body.student));
+    return unbindStudentAccount(db, session, body.student);
+  }
   if (route === '/api/coach/student/archive' && post) {
     requireValue(typeof body.archived === 'boolean', '归档状态无效');
     const student = await requireStudent(db, session, body.student, true);
+    requirePrimaryCoach(session, student);
+    const conflict = !body.archived && student.archived && student.user_id != null && await one(
+      'SELECT id FROM students WHERE gym_id=? AND user_id=? AND archived=0 AND id<>?',
+      gymId, student.user_id, student.id,
+    );
     await run(
-      'UPDATE students SET archived=? WHERE gym_id=? AND id=?',
+      'UPDATE students SET archived=?,user_id=? WHERE gym_id=? AND id=?',
       Number(body.archived),
+      conflict ? null : student.user_id,
       gymId,
       student.id,
     );
@@ -106,9 +142,16 @@ export async function coachTools(db, route, body, url, post, session) {
         gymId,
         student.id,
       );
-      if (student.user_id != null) await revokeUserSessions(db, student.user_id, 'mp_student', gymId);
+      if (student.user_id != null) {
+        const other = await one(
+          `SELECT s.id FROM students s JOIN gyms g ON s.gym_id=g.id
+           WHERE s.user_id=? AND s.archived=0 AND g.status='active' LIMIT 1`,
+          student.user_id,
+        );
+        if (!other) await revokeUserSessions(db, student.user_id, 'mp_student', gymId);
+      }
     }
-    return { id: student.id, archived: body.archived };
+    return { id: student.id, archived: body.archived, unboundDueToConflict: Boolean(conflict) };
   }
   if (route === '/api/coach/student/update' && post) {
     const student = await requireStudent(db, session, body.student);

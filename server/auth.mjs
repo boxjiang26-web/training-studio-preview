@@ -1,4 +1,41 @@
-import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
+
+// Queue async scrypt operations so peak native libcrypto heap stays bounded (~16 MB) under concurrency.
+let scryptQueue = Promise.resolve();
+function deriveKey(password, salt, keylen) {
+  const run = () => new Promise((resolve, reject) =>
+    scrypt(password, salt, keylen, (err, key) => (err ? reject(err) : resolve(key))),
+  );
+  const task = scryptQueue.then(run, run);
+  scryptQueue = task.then(() => undefined, () => undefined);
+  return task;
+}
+const failureWindow = 15 * 60 * 1000;
+const failures = new Map();
+
+async function limitFailures(req, identity, attempt) {
+  const key = tokenHash(JSON.stringify([req.socket?.remoteAddress, identity]));
+  const cutoff = Date.now() - failureWindow;
+  const recent = (failures.get(key) ?? []).filter(time => time > cutoff);
+  check(recent.length < 20, '尝试过于频繁，请稍后再试', 429);
+  try {
+    const result = await attempt();
+    failures.delete(key);
+    return result;
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) {
+      const times = failures.get(key) ?? [];
+      failures.delete(key);
+      failures.set(key, [...times.filter(time => time > cutoff), Date.now()].slice(-20));
+      // Entries are ordered by last failure. Bound memory even for arbitrary identifiers.
+      for (const [id, entries] of failures) {
+        if (entries.at(-1) > cutoff && failures.size <= 10000) break;
+        failures.delete(id);
+      }
+    }
+    throw error;
+  }
+}
 
 export const SESSION_COOKIE_NAME = 'studio_session';
 const WEEK_MS = 7 * 86400000;
@@ -9,18 +46,18 @@ export function check(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
 }
 
-export function hashPassword(password) {
+export async function hashPassword(password) {
   check(typeof password === 'string' && password.trim(), '密码不能为空');
   const salt = randomBytes(16);
-  const key = scryptSync(password, salt, 64);
+  const key = await deriveKey(password, salt, 64);
   return ['scrypt', salt.toString('hex'), key.toString('hex')].join('$');
 }
 
-export function verifyPassword(password, storedHash) {
+export async function verifyPassword(password, storedHash) {
   if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
   const match = /^scrypt\$([a-f0-9]{32})\$([a-f0-9]{128})$/.exec(storedHash);
   if (!match) return false;
-  const key = scryptSync(password, Buffer.from(match[1], 'hex'), 64);
+  const key = await deriveKey(password, Buffer.from(match[1], 'hex'), 64);
   return timingSafeEqual(key, Buffer.from(match[2], 'hex'));
 }
 
@@ -36,7 +73,7 @@ export async function ensureBootstrapSuperadmin(db) {
        VALUES(?,?,?,1,?) ON CONFLICT(username) DO UPDATE
        SET is_superadmin = 1, password_hash = excluded.password_hash
        WHERE users.is_superadmin = 0 RETURNING id`,
-      username, hashPassword(password), username, new Date().toISOString()
+      username, await hashPassword(password), username, new Date().toISOString()
     );
     if (updated) await revokeUserSessions(tx, updated.id);
   });
@@ -153,9 +190,9 @@ export async function resolveSession(db, req) {
   check(!row.disabled, '账号已停用', 403);
   const user = publicUser(row);
   const isSuperadmin = !req.mobileToken && channel === 'web_coach' && user.isSuperadmin;
-  const activeGymId = row.active_gym_id;
   const list = await memberships(db, user.id, channel);
-  const member = list.find(item => item.gymId === activeGymId);
+  const member = list.find(item => item.gymId === row.active_gym_id) ?? (isSuperadmin ? null : list[0]);
+  const activeGymId = member?.gymId ?? row.active_gym_id;
   let activeGym = member?.gym ?? null;
   if (activeGymId != null && !member) {
     check(isSuperadmin, '场馆已停用或无权访问', 403);
@@ -164,6 +201,7 @@ export async function resolveSession(db, req) {
   check(channel === 'mp_student' || isSuperadmin || member, '没有有效场馆', 403);
   return {
     token, user, channel, activeGymId, activeGym, isSuperadmin,
+    mobileCoach: Boolean(req.mobileToken),
     gymRole: member?.role ?? null,
     memberships: list,
     activeMembership: member ?? null
@@ -214,7 +252,7 @@ async function coachLogin(tx, body, mobile = false) {
   const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
   const rows = await tx.all('SELECT * FROM users WHERE username = ? OR phone = ?', identifier, identifier);
   const row = rows[0];
-  check(rows.length === 1 && !row.disabled && verifyPassword(body.password, row.password_hash),
+  check(rows.length === 1 && !row.disabled && await verifyPassword(body.password, row.password_hash),
     '账号或密码错误', 401);
   const list = await memberships(tx, row.id, 'web_coach');
   check(list.length || row.is_superadmin, '没有有效场馆', 401);
@@ -270,8 +308,7 @@ async function lockStudent(tx, session, studentId, graceMs = 0) {
     `UPDATE students SET name = name WHERE gym_id = ? AND id = ? AND archived = 0
      RETURNING id, user_id, coach_user_id`, session.activeGymId, studentId
   );
-  check(student && (session.isSuperadmin || session.gymRole === 'gym_admin' ||
-    student.coach_user_id === session.user.id), '无法访问该学员', 403);
+  check(student, '无法访问该学员', 403);
   await invalidateCodes(tx, session.activeGymId, studentId, graceMs);
   return student;
 }
@@ -371,10 +408,10 @@ async function switchGym(tx, session, gymId) {
 async function changePassword(tx, session, body) {
   const userId = session.user.id;
   const row = await tx.one('SELECT password_hash FROM users WHERE id = ?', userId);
-  check(verifyPassword(body.currentPassword, row.password_hash), '当前密码错误', 401);
+  check(await verifyPassword(body.currentPassword, row.password_hash), '当前密码错误', 401);
   const updated = await tx.one(
     'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? RETURNING id',
-    hashPassword(body.newPassword), userId, row.password_hash
+    await hashPassword(body.newPassword), userId, row.password_hash
   );
   check(updated, '密码已更改，请重新登录', 409);
   await tx.run("DELETE FROM sessions WHERE user_id = ? AND channel = 'web_coach' AND token <> ?",
@@ -397,12 +434,12 @@ export async function handleAuthRoute(db, route, body, isPost, req, res) {
     return { authenticated: true, user, memberships, activeGym, isSuperadmin };
   }
   check(isPost, '接口不存在', 404);
-  if (route === '/api/mp/coach/login') {
-    const { token, result } = await db.transaction(true, tx => coachLogin(tx, body, true));
-    return { token, ...result };
-  }
-  if (route === '/api/auth/coach/login') {
-    const { token, result } = await db.transaction(true, tx => coachLogin(tx, body));
+  if (route === '/api/mp/coach/login' || route === '/api/auth/coach/login') {
+    const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
+    const { token, result } = await db.transaction(true, tx =>
+      limitFailures(req, 'login:' + identifier, () => coachLogin(tx, body, !web))
+    );
+    if (!web) return { token, ...result };
     sessionCookie(req, res, token);
     return result;
   }
@@ -429,7 +466,7 @@ export async function handleAuthRoute(db, route, body, isPost, req, res) {
         case '/api/mp/auth/switch-gym':
           return switchGym(tx, session, body.gymId);
         case '/api/mp/auth/bind':
-          return bind(tx, session, body);
+          return limitFailures(req, 'bind:' + session.user.id, () => bind(tx, session, body));
         default:
           check(false, '接口不存在', 404);
       }

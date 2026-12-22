@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from './config';
-import type { AuthResponses, PainFlags, SetLogEntry, StudentMembership } from './types';
+import type { AuthResponses, DayState, PainFlags, SetLogEntry, StudentMembership } from './types';
 
 export type Session = AuthResponses['wechatLogin'];
 export type Owner = Pick<StudentMembership, 'gymId' | 'studentId'>;
@@ -87,4 +87,35 @@ export function loadDraft(owner: Owner, day: string): WorkoutDraft | null {
 
 export function clearDraft(owner: Owner, day: string): void {
   wx.removeStorageSync(draftKey(owner, day));
+}
+
+function planCacheKey(owner: Owner, day: string): string {
+  const account = getSession()?.user.id;
+  if (!account) throw new Error('请先登录');
+  return ['studio.plan-cache', getApiBaseUrl(), account, owner.gymId, owner.studentId, day].join(':');
+}
+
+export function savePlanCache(owner: Owner, day: string, state: DayState): void {
+  if (!state.plan) return;
+  try {
+    wx.setStorageSync(planCacheKey(owner, day), {
+      plan: state.plan,
+      workout: state.workout ?? null,
+      feedback: state.feedback ?? null,
+      studentBodyWeightKg: state.studentBodyWeightKg ?? null,
+      latestE1rms: state.latestE1rms ?? {},
+      previousPerformances: state.previousPerformances ?? {},
+    });
+  } catch {
+    // Storage quota full: keep recording in memory without interrupting workout.
+  }
+}
+
+export function loadPlanCache(owner: Owner, day: string): DayState | null {
+  try {
+    const cached = wx.getStorageSync<DayState>(planCacheKey(owner, day));
+    return cached && typeof cached === 'object' && cached.plan ? cached : null;
+  } catch {
+    return null;
+  }
 }

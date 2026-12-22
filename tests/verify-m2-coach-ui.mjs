@@ -66,6 +66,7 @@ async function createGym(page) {
   await page.getByLabel('馆长密码').fill(password);
   await button(page, '创建场馆').click();
   const gym = page.getByRole('article').filter({ hasText: gymName });
+  page.once('dialog', (dialog) => dialog.accept());
   await button(gym, '停用场馆').click();
   await expect(button(gym, '进入场馆')).toBeDisabled();
   await button(gym, '启用场馆').click();
@@ -95,6 +96,7 @@ async function manageGym(page) {
     await expect(dialog.getByRole('article').filter({ hasText: name })).toContainText('在职');
   }
   const temp = dialog.getByRole('article').filter({ hasText: '教练C' });
+  page.once('dialog', (dialog) => dialog.accept());
   await button(temp, '停用').click();
   await expect(temp).toContainText('已停用');
   await temp.getByLabel('教练C的新密码').fill('Synthetic!newC');
@@ -224,8 +226,8 @@ async function verifyOverview(page) {
   const wall = overview.getByRole('region', { name: '近期破 PR 学员喜报墙' });
   await expect(overview.locator('.kpi-card')).toHaveCount(4);
   await expect(overview.getByRole('img', { name: '本周闭环率 50%' })).toBeVisible();
-  await expect(overview.locator('.kpi-progress')).toHaveText('1 / 0');
-  await expect(overview.locator('.kpi-risk')).toHaveText('4');
+  await expect(overview.locator('.kpi-progress')).toHaveText('1 · 待练 0');
+  await expect(overview.locator('.kpi-risk')).toHaveText('5');
   await expect(overview.locator('.kpi-pr')).toHaveText('8');
   await expect(wall.locator('.record-wall button')).toHaveCount(4);
   await wall.getByRole('button', { name: '查看全部 8 项纪录' }).click();
@@ -246,7 +248,7 @@ async function verifyOverview(page) {
     } else {
       await expect(alerts).toContainText('暂无断练满 ' + days + ' 天的学员');
       await expect(idleChip).toHaveCount(0);
-      await expect(overview.locator('.kpi-risk')).toHaveText('3');
+      await expect(overview.locator('.kpi-risk')).toHaveText('4');
     }
   }
   await idleChip.click();
@@ -258,6 +260,7 @@ async function verifyOverview(page) {
     ['高 RPE', 'RPE 9', previous],
     ['疼痛 ≥4/10', '左膝 4/10', today],
     ['今日低状态', '恢复 2/5', today],
+    ['主客观偏差', '实绩稳定', today],
   ]) {
     const strip = alerts.locator('.alert-strip').filter({ hasText: title });
     await strip.getByRole('button').filter({ hasText: value }).click();
@@ -292,10 +295,17 @@ async function verifyAnalytics(page, student) {
     else await button(page, '表现趋势').click();
     assert.equal((await response).status(), 200);
     await expect(button(panel, period)).toHaveAttribute('aria-pressed', 'true');
-    await expect(panel.locator('.health-card')).toHaveCount(4);
+    await expect(panel.locator('.health-card')).toHaveCount(5);
+    await expect(panel.getByRole('region', { name: '肌群横向对比' })).toBeVisible();
     await expect(panel.locator('svg[role="slider"]')).toHaveCount(4);
     await expect(panel.getByRole('img', { name: '课次 100%，组数 100%' })).toBeVisible();
     if (range === 'month') {
+      const muscleCard = panel.getByRole('region', { name: '肌群横向对比' });
+      await button(muscleCard, '总容量 (kg)').click();
+      await expect(muscleCard).toContainText('kg');
+      await muscleCard.locator('.muscle-toggle').first().click();
+      await expect(muscleCard.locator('.muscle-detail')).toBeVisible();
+      await button(muscleCard, '有效组数').click();
       // Compare two progress values in the same browser task, independent of machine speed.
       const samples = await panel.evaluate(root => {
         const ring = root.querySelector('.activity-ring circle[pathLength]');
@@ -364,7 +374,7 @@ async function verifyAnalytics(page, student) {
       ),
     ),
   );
-  await expect(panel.getByRole('slider', { name: '晨起恢复分' })).toHaveAttribute(
+  await expect(panel.getByRole('slider', { name: '课前状态分' })).toHaveAttribute(
     'aria-valuetext',
     today + ' · 2 分',
   );
@@ -450,8 +460,15 @@ async function verifySharedTraining(page, coach, student) {
   await first.getByLabel('第 1 组热身').check();
   await first.getByLabel('训练方式').selectOption('superset');
   await button(page, '发布计划').click();
-  const shiftDialog = page.getByRole('dialog', { name: '计划顺延' });
-  await button(page, '计划顺延').click();
+  const shiftDialog = page.getByRole('dialog', { name: '计划顺延或回退' });
+  await button(page, '计划顺延/回退').click();
+  await expect(shiftDialog.getByLabel('顺延范围')).toBeVisible();
+  await button(shiftDialog, '向前回退').click();
+  await expect(shiftDialog.getByLabel('回退范围')).toBeVisible();
+  await expect(shiftDialog).toContainText('前移一天');
+  await expect(shiftDialog).toContainText('当天将移至');
+  await expect(button(shiftDialog, '预览回退')).toBeVisible();
+  await button(shiftDialog, '向后顺延').click();
   await expect(shiftDialog.getByLabel('顺延范围')).toBeVisible();
   await button(shiftDialog, '取消').click();
   await button(page, '教练代记').click();
@@ -460,7 +477,7 @@ async function verifySharedTraining(page, coach, student) {
   await expect(weight).toHaveValue('20');
   await recorder.getByLabel('哑铃卧推 第1组完成').check();
   await expect(first).toContainText('已开始');
-  await button(page, '顺延').click();
+  await button(page, '顺延/回退').click();
   await expect(shiftDialog.getByLabel('顺延范围')).toHaveValue('cascade');
   await expect(shiftDialog).toContainText('组次随计划移动');
   await shiftDialog.getByLabel('顺延范围').selectOption('later');
@@ -539,6 +556,7 @@ export default async function verify(api, base) {
     await verifyTheme(page, '浅色', 'light', 'rgb(242, 242, 247)', 'rgb(255, 255, 255)');
     await verifyProgramming(page, coach, student);
     await verifySharedTraining(page, coach, student);
+    page.once('dialog', (dialog) => dialog.accept());
     await button(page, '解绑小程序').click();
     await expect(page.getByText('待扫码认领', { exact: true })).toBeVisible();
     await logout(page);
