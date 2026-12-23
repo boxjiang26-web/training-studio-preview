@@ -107,9 +107,10 @@ export function DayEditor({
     return () => window.removeEventListener('studio:cycle-library-changed', refreshLibrary);
   }, [refreshProfile]);
 
-  const hasChanges = dirty || Boolean(state?.draft && state.draft.rev !== state.plan?.rev);
+  const isAdhoc = state?.plan?.kind === 'adhoc';
+  const hasChanges = !isAdhoc && (dirty || Boolean(state?.draft && state.draft.rev !== state.plan?.rev));
   const started = state && startedExercises(state);
-  const locked = Boolean(state?.feedback || started);
+  const locked = Boolean(state?.feedback || started || isAdhoc);
 
   function submit(
     route: 'publish' | 'draft/copy' | 'draft/import-template' | 'draft/delete',
@@ -197,8 +198,8 @@ export function DayEditor({
         <div>
           <small>{day}</small>
           <h2>
-            日计划 · {!state ? '正在读取' : state.feedback ? '已反馈' : started ? '训练中'
-              : hasChanges ? '草稿' : state.plan ? '已发布' : '待编排'}
+            {isAdhoc ? '临场记录' : '日计划'} · {!state ? '正在读取' : state.feedback ? '已反馈' : started ? '训练中'
+              : hasChanges ? '草稿' : state.plan ? (isAdhoc ? '进行中（无预设目标）' : '已发布') : '待编排'}
           </h2>
         </div>
         <button className="alt" onClick={() => shiftDialog.current?.showModal()}>顺延/回退</button>
@@ -269,68 +270,74 @@ export function DayEditor({
       </dialog>
       {state && (
         <>
-          {state.feedback && <p>训练已反馈，处方只读。</p>}
-          {started && <p>训练中仅可原位替换未开始的动作，更新发布后生效。</p>}
-          <fieldset disabled={busy} className="day-controls">
-            {!locked && (
-              <div className="editor-row tools">
-                <label>
-                  复制历史日课表
-                  <input type="date" value={sourceDay} onChange={(event) => setSourceDay(event.target.value)} />
-                </label>
-                <button
-                  className="alt"
-                  disabled={!sourceDay || sourceDay === day}
-                  onClick={() => submit('draft/copy', { sourceDay }, '已复制到草稿')}
-                >
-                  复制该日课表
-                </button>
-                <label>
-                  导入本馆训练模板
-                  <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-                    <option value="">{templates.length ? '选择模板' : '暂无模板'}</option>
-                    {templates.map((template) => (
-                      <option key={template.id} value={template.id}>{template.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  className="alt"
-                  disabled={!templateId}
-                  onClick={() => submit('draft/import-template', { templateId }, '模板已导入草稿')}
-                >
-                  导入模板
-                </button>
-                {templateError && <small role="alert">{templateError}</small>}
-              </div>
-            )}
-            <PrescriptionEditor
-              key={locked ? 'locked' : 'editable'}
-              api={api}
-              scope={scope}
-              exercises={me.customExercises}
-              latestE1rms={state.latestE1rms ?? latestE1rms}
-              previousPerformances={state.previousPerformances}
-              bodyWeightKg={state.studentBodyWeightKg}
-              onCustomChanged={refreshProfile}
-              items={draft.days[0]}
-              onChange={(items) => session.edit([items])}
-              onEmpty={hasChanges ? clearDraft : () => window.alert('已发布的单动作计划可直接换动作。')}
-              readOnly={Boolean(state.feedback)}
-              startedItems={started}
-              library={library}
-              closeLibrary={() => toggleLibrary(false)}
-            />
-            {!state.feedback && (
-              <div className="publish-row">
-                <button className="danger" disabled={!hasChanges} onClick={clearDraft}>清空未发布草稿</button>
-                <button disabled={!hasChanges} onClick={() => submit('publish', {}, '计划已发布')}>
-                  {state.plan ? '更新发布' : '发布计划'}
-                </button>
-              </div>
-            )}
-          </fieldset>
-          <hr />
+          {isAdhoc ? (
+            <p>当天为临场直接记录（无预设处方目标），不混入计划组数。</p>
+          ) : (
+            <>
+              {state.feedback && <p>训练已反馈，处方只读。</p>}
+              {started && <p>训练中仅可原位替换未开始的动作，更新发布后生效。</p>}
+              <fieldset disabled={busy} className="day-controls">
+                {!locked && (
+                  <div className="editor-row tools">
+                    <label>
+                      复制历史日课表
+                      <input type="date" value={sourceDay} onChange={(event) => setSourceDay(event.target.value)} />
+                    </label>
+                    <button
+                      className="alt"
+                      disabled={!sourceDay || sourceDay === day}
+                      onClick={() => submit('draft/copy', { sourceDay }, '已复制到草稿')}
+                    >
+                      复制该日课表
+                    </button>
+                    <label>
+                      导入本馆训练模板
+                      <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+                        <option value="">{templates.length ? '选择模板' : '暂无模板'}</option>
+                        {templates.map((template) => (
+                          <option key={template.id} value={template.id}>{template.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      className="alt"
+                      disabled={!templateId}
+                      onClick={() => submit('draft/import-template', { templateId }, '模板已导入草稿')}
+                    >
+                      导入模板
+                    </button>
+                    {templateError && <small role="alert">{templateError}</small>}
+                  </div>
+                )}
+                <PrescriptionEditor
+                  key={locked ? 'locked' : 'editable'}
+                  api={api}
+                  scope={scope}
+                  exercises={me.customExercises}
+                  latestE1rms={state.latestE1rms ?? latestE1rms}
+                  previousPerformances={state.previousPerformances}
+                  bodyWeightKg={state.studentBodyWeightKg}
+                  onCustomChanged={refreshProfile}
+                  items={draft.days[0]}
+                  onChange={(items) => session.edit([items])}
+                  onEmpty={hasChanges ? clearDraft : () => window.alert('已发布的单动作计划可直接换动作。')}
+                  readOnly={Boolean(state.feedback)}
+                  startedItems={started}
+                  library={library}
+                  closeLibrary={() => toggleLibrary(false)}
+                />
+                {!state.feedback && (
+                  <div className="publish-row">
+                    <button className="danger" disabled={!hasChanges} onClick={clearDraft}>清空未发布草稿</button>
+                    <button disabled={!hasChanges} onClick={() => submit('publish', {}, '计划已发布')}>
+                      {state.plan ? '更新发布' : '发布计划'}
+                    </button>
+                  </div>
+                )}
+              </fieldset>
+              <hr />
+            </>
+          )}
           <WorkoutRecorder
             ref={recorder}
             disabled={busy}
@@ -339,7 +346,10 @@ export function DayEditor({
             exercises={me.customExercises}
             sid={sid}
             day={day}
-            onRefresh={() => session.refreshDay()}
+            onRefresh={async () => {
+              await session.refreshDay();
+              changed();
+            }}
           />
         </>
       )}

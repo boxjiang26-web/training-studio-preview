@@ -2,7 +2,7 @@
   <view class="center hero">
     <view class="seal">✓</view>
     <view class="title">训练已完成</view>
-    <view class="muted">{{result.day}} · {{result.completedSets}} / {{result.plannedSets}} 组{{result.rpe ? ' · RPE ' + result.rpe : ''}}</view>
+    <view class="muted">{{result.day}} · {{result.plannedSets > 0 ? result.completedSets + ' / ' + result.plannedSets : result.completedSets}} 组{{result.rpe ? ' · RPE ' + result.rpe : ''}}</view>
     <block wx:if="{{result.metrics.totalVolumeKg > 0}}">
       <view class="metric red space">{{result.metrics.totalVolumeKg}} <text class="heading">kg</text></view>
       <view class="muted">本场总吨位</view>
@@ -44,8 +44,8 @@
     </view>
   </view>
   <view class="card">
-    <view class="heading">场馆战报长图</view>
-    <view class="muted">切换配色即可生成战报，保存到相册或转发给好友。</view>
+    <view class="heading">训练记录卡</view>
+    <view class="muted">{{result.isMinor ? '未成年学员默认关闭对外分享，可切换配色保存至本地留档。' : '切换配色即可生成训练记录卡，保存到相册或按需转发。'}}</view>
     <share-poster payload="{{result}}" />
   </view>
   <button class="primary full" bindtap="progress">查看训练成果</button>

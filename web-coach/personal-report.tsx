@@ -81,16 +81,20 @@ function buildLines(report: PersonalReportResponse): Array<[string, string]> {
     }
   }
 
-  result.push(['测评成绩', '按同项目、同单位比较区间内相邻两次成绩']);
+  result.push(['测评成绩', '按同项目、同单位、同测试条件比较区间内相邻两次成绩']);
   let previous: AssessmentRow | null = null;
   for (const score of report.scores) {
-    const delta =
-      previous && previous.metric === score.metric && previous.unit === score.unit
-        ? Number((score.score - previous.score).toPrecision(10))
-        : null;
+    const sameSeries =
+      previous &&
+      previous.metric === score.metric &&
+      previous.unit === score.unit &&
+      (previous.condition || '') === (score.condition || '');
+    const delta = sameSeries ? Number((score.score - previous!.score).toPrecision(10)) : null;
+    const condText = score.condition ? `（${score.condition}）` : '';
+    const noteText = score.note ? ` · ${score.note}` : '';
     result.push([
       score.day,
-      `${score.metric} · ${score.score} ${score.unit} · ${delta == null ? '区间首次' : '较上次 ' + (delta > 0 ? '+' : '') + delta}`,
+      `${score.metric}${condText} · ${score.score} ${score.unit} · ${delta == null ? '区间首次' : '较上次 ' + (delta > 0 ? '+' : '') + delta}${noteText}`,
     ]);
     previous = score;
   }
@@ -104,7 +108,8 @@ function buildLines(report: PersonalReportResponse): Array<[string, string]> {
 function buildTrendCharts(report: PersonalReportResponse) {
   const groups = new Map<string, Array<[string, number]>>();
   for (const score of report.scores) {
-    const label = `${score.metric} ${score.unit}`;
+    const cond = score.condition ? `（${score.condition}）` : '';
+    const label = `${score.metric}${cond} ${score.unit}`;
     const list = groups.get(label) || [];
     list.push([score.day, score.score]);
     groups.set(label, list);

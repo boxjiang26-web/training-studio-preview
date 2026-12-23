@@ -85,6 +85,12 @@ async function populate(db, snapshot, options) {
       } else if (key === 'user_id') continue;
       else if (fields.includes(key)) values.set(key, 'src.' + key);
     }
+    if (table === 'plans') values.set('kind', "'scheduled'");
+    if (table === 'assessments') {
+      for (const key of ['condition', 'note']) {
+        values.set(key, fields.includes(key) ? `COALESCE(src.${key}, '')` : "''");
+      }
+    }
     if (table === 'students' && !fields.includes('created_at')) values.set('created_at', "datetime('now')");
     const sql = `INSERT INTO main.${table}(${[...values.keys()].join(',')})
       SELECT ${[...values.values()].join(',')}${source}`;

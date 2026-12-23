@@ -30,6 +30,7 @@ export interface SetTarget {
 
 export interface ExerciseItem {
   id?: string;
+  adHoc?: boolean;
   name: string;
   sets: number;
   qty: number;
@@ -64,6 +65,8 @@ export interface SessionMetrics {
 }
 
 export interface StudentProfile {
+  isMinor?: boolean;
+  reportRecipient?: '' | ReportRecipient;
   gender: string;
   birthYear: number | null;
   heightCm: number | null;
@@ -181,6 +184,7 @@ export interface DraftSnapshot {
 
 export interface PublishedPlan {
   id: number;
+  kind: 'scheduled' | 'adhoc';
   rev: number;
   items: ExerciseItem[];
 }
@@ -206,6 +210,8 @@ export interface SessionFeedback {
 }
 
 export interface PreviousPerformance {
+  rawName: string;
+  unit: ExerciseUnit;
   day: string;
   sets: SetLogEntry[];
   summary: string;
@@ -228,9 +234,22 @@ export interface QuickReadiness {
   note?: string;
 }
 
+export interface RecentRecords {
+  recentHighlights: {
+    day: string | null;
+    exercises: Array<{ name: string; unit: ExerciseUnit; summary: string }>;
+    assessments: AssessmentRow[];
+  };
+  recentExerciseNames: string[];
+  recentAssessmentMetrics: Array<Pick<AssessmentRow, 'metric' | 'unit' | 'condition'> & {
+    lastScore: number;
+    lastDay: string;
+  }>;
+}
+
 export interface MobileCoachRosterResponse extends Pick<CoachIdentity, 'activeGym' | 'memberships'> {
   moves: string[];
-  students: Array<StudentLabel & {
+  students: Array<StudentLabel & RecentRecords & {
     status: '训练中' | '待训练' | '已完成' | '未排课';
     inProgress: boolean;
     injuryTags: string[];
@@ -241,7 +260,7 @@ export interface MobileCoachRosterResponse extends Pick<CoachIdentity, 'activeGy
   }>;
 }
 
-export interface DayState {
+export interface DayState extends Partial<RecentRecords> {
   previousPerformances?: Record<string, PreviousPerformance>;
   studentBodyWeightKg?: number | null;
   latestE1rms?: Record<string, number>;
@@ -297,6 +316,9 @@ export interface AssessmentRow {
   day: string;
   metric: string;
   unit: string;
+  condition: string;
+  note: string;
+  rawName?: string;
   score: number;
   delta?: number | null;
 }
@@ -335,6 +357,7 @@ export interface WeeklyRing {
   completedSessions: number;
   weeklyGoal: number;
   completedSets: number;
+  completedTargets?: number;
   plannedSets: number;
   sessionRatio: number;
   setRatio: number;
@@ -342,6 +365,7 @@ export interface WeeklyRing {
 
 export interface SessionPr {
   exercise: string;
+  rawName?: string;
   kind: 'e1rm' | 'max_weight' | 'max_reps' | 'max_duration';
   unit: 'kg' | '次' | '秒';
   delta: number | null;
@@ -361,6 +385,7 @@ export interface TrendPoint {
 
 export interface SessionSummaryResponse {
   id: string;
+  isMinor: boolean;
   day: string;
   studentId: number;
   studentName: string;
@@ -399,7 +424,7 @@ export interface ComparisonTotals {
 
 export interface MuscleComparison extends ComparisonTotals {
   group: MuscleGroup;
-  exercises: Array<ComparisonTotals & { name: string }>;
+  exercises: Array<ComparisonTotals & { name: string; unit: ExerciseUnit; rawNames: string[] }>;
 }
 
 export interface DivergenceAlert extends StudentLabel {
@@ -422,7 +447,7 @@ export interface AnalyticsResponse {
   streakWeeks: number;
   volumeSeries: TrendPoint[];
   rpeSeries: TrendPoint[];
-  e1rmSeries: Array<TrendPoint & { exercise: string }>;
+  e1rmSeries: Array<TrendPoint & { exercise: string; rawName?: string }>;
   latestE1rms: Record<string, number>;
   personalRecords: PRRecord[];
   readinessSeries: TrendPoint[];
@@ -432,6 +457,132 @@ export interface AnalyticsResponse {
 }
 
 type StudentLabel = Pick<Student, 'id' | 'name'>;
+
+export interface AdHocEntry {
+  name: string;
+  unit?: ExerciseUnit;
+  loadUnit?: Exclude<LoadUnit, '%1RM'>;
+  load?: number | null;
+  reps?: number | null;
+  note?: string;
+  setLogs?: SetLogEntry[];
+}
+
+export interface FloorDayRequest {
+  student: number;
+  day: string;
+  plan?: number | null;
+  rev?: number;
+  workoutRev?: number;
+}
+
+export interface AdHocSaveRequest extends FloorDayRequest {
+  entries: AdHocEntry[];
+  rpe?: number | null;
+  note?: string;
+  confirm?: boolean;
+}
+
+export interface FloorAppendRequest extends FloorDayRequest {
+  entry: AdHocEntry;
+}
+
+export interface FloorProgressResponse {
+  plan: PublishedPlan;
+  workout: WorkoutProgress;
+  feedback: null;
+}
+
+export interface AdHocConfirmedResponse {
+  plan: PublishedPlan;
+  feedback: SessionFeedback;
+  workout: null;
+  newPrs: SessionPr[];
+  weeklyRing: AnalyticsResponse['weeklyRing'];
+  streakWeeks: number;
+}
+
+export type AdHocSaveResponse = FloorProgressResponse | AdHocConfirmedResponse;
+export type AliasScope = 'exercise' | 'assessment';
+
+export interface AliasBinding {
+  scope: AliasScope;
+  aliasName: string;
+  canonicalName: string;
+  createdAt: string;
+  createdBy: number;
+}
+
+export interface AliasPerformance {
+  rawName: string;
+  day: string;
+  unit: string;
+  display: string;
+  condition?: string;
+  score?: number;
+}
+
+export interface AliasPreviewSide {
+  name: string;
+  units: string[];
+  latest: AliasPerformance | null;
+  gymLatest: AliasPerformance | null;
+}
+
+export interface AliasPreview {
+  scope: AliasScope;
+  alias: AliasPreviewSide;
+  canonical: AliasPreviewSide;
+  compatible: boolean;
+  reason: string;
+}
+
+export type ReportRecipient = 'student' | 'guardian';
+
+export interface StageSummaryPoint extends TrendPoint {
+  display: string;
+  rawName: string;
+  note: string;
+}
+
+export interface StageSummaryCandidate {
+  key: string;
+  kind: AliasScope;
+  name: string;
+  unit: string;
+  condition: string;
+  points: StageSummaryPoint[];
+  count: number;
+  comparable: boolean;
+  comparisonText: string;
+}
+
+export interface StageSummaryRequest {
+  student: number;
+  startDay: string;
+  endDay: string;
+  recipient: ReportRecipient;
+  selectedKeys: string[];
+  explanation: string;
+  nextStep: string;
+}
+
+export interface StageSummary extends Omit<StageSummaryRequest, 'selectedKeys'> {
+  id: string;
+  gymId: number;
+  createdBy: number;
+  createdAt: string;
+  items: StageSummaryCandidate[];
+  summaryText: string;
+}
+
+export interface StageSummaryCandidatesResponse {
+  student: StudentLabel;
+  isMinor: boolean;
+  defaultRecipient: ReportRecipient;
+  candidates: StageSummaryCandidate[];
+  summaries: StageSummary[];
+}
 
 export interface CoachOverviewResponse {
   divergenceAlerts?: DivergenceAlert[];

@@ -1,4 +1,6 @@
 import { computeSessionMetrics } from './strength.mjs';
+import { plannedSetsFor } from './analytics.mjs';
+import { aliasMaps, canonicalItems, canonicalTests } from './aliases.mjs';
 
 function parseJson(value) {
   return typeof value === 'string' ? JSON.parse(value) : value;
@@ -13,12 +15,13 @@ function dayAt(start, offsetDays) {
 export async function reviewWeeks(all, cycle, person) {
   if (cycle.student !== person.id) throw new Error('周期归属错误');
   const end = dayAt(cycle.start_day, cycle.weeks * 7);
+  const aliases = await aliasMaps({ all }, person.gym_id);
   const published = await all(
     'SELECT idx FROM cycle_weeks WHERE cycle = ? AND published = 1',
     cycle.id,
   );
   const plans = await all(
-    `SELECT p.day, p.items, f.sets, f.set_logs, f.rpe
+    `SELECT p.day, p.kind, p.items, f.sets, f.set_logs, f.rpe
      FROM plans p JOIN students s ON s.id = p.owner
      LEFT JOIN feedback f ON f.plan = p.id
      WHERE s.gym_id = ? AND p.owner = ? AND p.day >= ? AND p.day < ?
@@ -33,7 +36,8 @@ export async function reviewWeeks(all, cycle, person) {
   );
   const byDate = new Map(plans.map((plan) => [plan.day, plan]));
   const tests = await all(
-    'SELECT day, metric, unit, score FROM assessments WHERE student = ? AND day < ? ORDER BY day, metric, unit',
+    `SELECT day, metric, unit, score, condition, note FROM assessments
+     WHERE student = ? AND day < ? ORDER BY day, metric, unit, condition`,
     cycle.student,
     end,
   );
@@ -63,8 +67,8 @@ export async function reviewWeeks(all, cycle, person) {
       const plan = byDate.get(dayAt(week.start, offset));
       if (!plan) continue;
       week.sessions += 1;
-      const effectiveItems = parseJson(plan.items);
-      week.planned += effectiveItems.reduce((total, item) => total + item.sets, 0);
+      const effectiveItems = canonicalItems(parseJson(plan.items), aliases.exercise);
+      week.planned += plannedSetsFor(plan.kind, effectiveItems);
       if (plan.sets != null) {
         week.reported += 1;
         week.completed += parseJson(plan.sets).flat().filter(Boolean).length;
@@ -108,8 +112,8 @@ export async function reviewWeeks(all, cycle, person) {
   }
 
   const priorByMetric = new Map();
-  for (const test of tests) {
-    const key = JSON.stringify([test.metric, test.unit]);
+  for (const test of canonicalTests(tests, aliases.assessment)) {
+    const key = JSON.stringify([test.metric, test.unit, test.condition]);
     const previous = priorByMetric.get(key);
     priorByMetric.set(key, test);
     if (test.day < cycle.start_day) continue;

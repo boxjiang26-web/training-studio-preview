@@ -39,6 +39,9 @@ export default async function verify(api, base) {
   assert.deepEqual((await mobile(roster)).students, [{
     id: student, name: '甲', status: '待训练', inProgress: false,
     injuryTags: [], lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true,
+    recentHighlights: { day: null, exercises: [], assessments: [] },
+    recentExerciseNames: [],
+    recentAssessmentMetrics: [],
   }]);
   const change = { student, day, offset: 1, following: false };
   await mobile('mp/coach/reschedule', change, 409);
@@ -213,6 +216,32 @@ export default async function verify(api, base) {
     assert.match(modals[1], /保留当天，仅回退后续/);
     assert.ok((await learner('mp/day?day=2026-12-25')).plan);
     assert.equal((await learner('mp/day?day=2026-12-26')).plan, null);
+    // V2.4 mobile coach: semi-private pin/switch, unplanned ad-hoc save, conditioned test, and stage summary.
+    page.togglePin({ currentTarget: { dataset: { id: student } } });
+    page.togglePin({ currentTarget: { dataset: { id: unboundId } } });
+    assert.equal(page.data.pinnedStudents.length, 2);
+    page.switchPinned({ currentTarget: { dataset: { id: unboundId } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.learner.id, unboundId);
+    assert.equal(page.data.state.plan, null);
+    page.toggleAdhoc();
+    page.setData({ adhocName: '箱式深蹲', adhocLoadUnit: 'kg', adhocLoad: '65', adhocReps: '6', adhocUnit: '次', adhocNote: '稳' });
+    page.saveAdhoc({ currentTarget: { dataset: { confirm: '1' } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.state.plan.kind, 'adhoc');
+    assert.equal(page.data.state.feedback.source, 'coach');
+    page.toggleTest();
+    page.setData({ testMetric: '纵跳', testUnit: 'cm', testCondition: '无摆臂', testScore: '44', testNote: '首测' });
+    page.saveTest();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(page.data.state.recentAssessmentMetrics.some(m => m.metric === '纵跳' && m.condition === '无摆臂'));
+    page.toggleSummary();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    page.setData({ summaryExplanation: '动作稳定', summaryNextStep: '观察落地' });
+    page.createSummary();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(page.data.summaryResult?.summaryText.includes('纵跳'));
+    assert.ok(page.data.summaryResult?.summaryText.includes('观察落地'));
   } finally {
     hooks.deregister();
     delete globalThis.Page;

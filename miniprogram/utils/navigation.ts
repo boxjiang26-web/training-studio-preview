@@ -5,6 +5,7 @@ import type { ExerciseMetrics, StudentMembership } from './types';
 export interface WorkoutCompletion extends Completion {
   studentId: number;
   studentName: string;
+  isMinor?: boolean;
   day: string;
   rpe: number | null;
   completedSets: number;

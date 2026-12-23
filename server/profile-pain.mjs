@@ -70,8 +70,13 @@ export function normalizeStudentProfile(raw) {
 
   const injuryNotes = raw.injuryNotes == null ? '' : String(raw.injuryNotes).trim();
   check(injuryNotes.length <= 500, '伤病与禁忌说明最多 500 字');
+  const { isMinor, reportRecipient } = raw;
+  check(isMinor === undefined || typeof isMinor === 'boolean', '未成年标记无效');
+  check(reportRecipient === undefined || ['', 'student', 'guardian'].includes(reportRecipient), '摘要接收对象无效');
 
   const hasContent =
+    isMinor !== undefined ||
+    Boolean(reportRecipient) ||
     Boolean(gender) ||
     birthYear !== null ||
     heightCm !== null ||
@@ -84,6 +89,8 @@ export function normalizeStudentProfile(raw) {
   if (!hasContent) return null;
 
   return {
+    ...(isMinor !== undefined ? { isMinor } : {}),
+    ...(reportRecipient !== undefined ? { reportRecipient } : {}),
     gender,
     birthYear,
     heightCm,

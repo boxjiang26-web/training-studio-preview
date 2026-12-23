@@ -48,9 +48,9 @@ export async function saveWorkout(db, plan, body, source) {
   return { plan: plan.id, rev, setLogs, source };
 }
 
-async function initialOptions(db, student, day, items) {
-  const names = items.filter(item => item.loadUnit === '%1RM').map(item => item.name);
-  const { latestE1rms } = await trainingHistoryFor(db, student.id, day, names);
+export async function initialOptions(db, student, day, items) {
+  const relativeLoads = items.filter(item => item.loadUnit === '%1RM');
+  const { latestE1rms } = await trainingHistoryFor(db, student, day, relativeLoads);
   return { bodyWeightKg: decodeJson(student.profile)?.weightKg, latestE1rms };
 }
 
@@ -85,6 +85,7 @@ export function rebaseWorkout(plan, progress, nextItems, options) {
 
 export async function publishDay(db, student, day, draft, plan) {
   const items = decodeJson(draft.items);
+  check(!plan || (plan.kind === 'scheduled' && draft.rev >= plan.rev), '临场记录已更新，请刷新', 409);
   if (plan?.rev === draft.rev) return;
   const current = plan && await readWorkout(db, plan);
   const options = current && await initialOptions(db, student, day, [...decodeJson(plan.items), ...items]);

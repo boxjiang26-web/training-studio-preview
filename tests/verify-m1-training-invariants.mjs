@@ -93,7 +93,7 @@ export default async function verify(api) {
   assert.equal(added.created, true);
   assert.equal((await coach(create, assessment)).created, false);
   await coach(create, { ...assessment, score: 160 }, 409);
-  const original = [{ day, metric: '跳高', unit: 'cm', score: 155.5 }];
+  const original = [{ day, metric: '跳高', unit: 'cm', score: 155.5, condition: '', note: '' }];
   assert.deepEqual((await coach(history)).rows, original);
   const analytics = 'mp/analytics?range=week&day=' + day;
   assert.deepEqual((await mp(analytics)).assessments, original);

@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS plans(
   day TEXT NOT NULL,
   rev INTEGER NOT NULL,
   items ${json} NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'scheduled' CHECK(kind IN ('scheduled','adhoc')),
   UNIQUE(owner, day, rev)
 );
 CREATE TABLE IF NOT EXISTS workout_progress(
@@ -126,8 +127,35 @@ CREATE TABLE IF NOT EXISTS assessments(
   metric TEXT NOT NULL,
   unit TEXT NOT NULL,
   score DOUBLE PRECISION NOT NULL,
-  PRIMARY KEY(student, metric, unit, day)
+  condition TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(student, metric, unit, condition, day)
 );
+CREATE TABLE IF NOT EXISTS exercise_aliases(
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  scope TEXT NOT NULL CHECK(scope IN ('exercise','assessment')),
+  alias_name TEXT NOT NULL,
+  canonical_name TEXT NOT NULL,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(gym_id, scope, alias_name)
+);
+CREATE INDEX IF NOT EXISTS idx_exercise_aliases_canonical ON exercise_aliases(gym_id, scope, canonical_name);
+CREATE TABLE IF NOT EXISTS stage_summaries(
+  id TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  student_id INTEGER NOT NULL REFERENCES students(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  start_day TEXT NOT NULL,
+  end_day TEXT NOT NULL,
+  recipient TEXT NOT NULL CHECK(recipient IN ('student','guardian')),
+  items_json TEXT NOT NULL,
+  explanation TEXT NOT NULL,
+  next_step TEXT NOT NULL,
+  summary_text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stage_summaries_student ON stage_summaries(student_id, created_at);
 CREATE TABLE IF NOT EXISTS training_teams(
   id TEXT PRIMARY KEY NOT NULL,
   gym_id INTEGER NOT NULL REFERENCES gyms(id),

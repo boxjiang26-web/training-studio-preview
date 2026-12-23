@@ -322,7 +322,7 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
     label(ctx, Array.from(gymBrand.name)[0] || 'B', 85, 80, 48, '#FFFFFF', 'center', 700);
   }
   label(ctx, gymBrand.name, 158, 60, 36, text, 'left', 700, 546);
-  label(ctx, gymBrand.slogan || '训练战报', 158, 108, 24, secondary, 'left', 500, 546);
+  label(ctx, gymBrand.slogan || '训练记录卡', 158, 108, 24, secondary, 'left', 500, 546);
 
   box(ctx, 32, 158, 686, 280, 36, card);
   ctx.save();

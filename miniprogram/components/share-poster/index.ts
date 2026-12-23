@@ -26,7 +26,7 @@ function save(filePath: string): void {
           }
           wx.showModal({
             title: '允许保存到相册',
-            content: '请在设置中开启保存到相册权限，返回后将再次保存战报。',
+            content: '请在设置中开启保存到相册权限，返回后将再次保存训练记录卡。',
             confirmText: '去设置',
             success({ confirm }) {
               if (!confirm) return;
@@ -175,7 +175,7 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
         fail: () => {
           if (!states.has(this)) return;
           this.setData({ exporting: false });
-          notify('生成战报失败，请重试');
+          notify('生成记录卡失败，请重试');
         },
       }, this);
     },

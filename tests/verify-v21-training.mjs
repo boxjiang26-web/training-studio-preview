@@ -19,7 +19,7 @@ async function verifyUpgrade(dir) {
     INSERT INTO gyms(id, slug, name, created_at) VALUES(1,'v20','旧馆','2026-12-01');
     INSERT INTO users(id, display_name, created_at) VALUES(1,'教练','2026-12-01');
     INSERT INTO students(id, gym_id, coach_user_id, name, created_at) VALUES(1,1,1,'学员','2026-12-02');
-    INSERT INTO plans VALUES(1,1,'2026-12-03',1,'[]');
+    INSERT INTO plans(id,owner,day,rev,items) VALUES(1,1,'2026-12-03',1,'[]');
     INSERT INTO feedback VALUES('old',1,7,'旧反馈','[]',NULL,NULL,'2026-12-03');
   `);
   before.close();

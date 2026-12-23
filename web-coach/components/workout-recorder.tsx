@@ -1,5 +1,13 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import type { CustomExercise, DayState, ExerciseItem, SetLogEntry, WorkoutProgress } from '../../shared/types';
+import type {
+  AdHocEntry,
+  CustomExercise,
+  DayState,
+  ExerciseItem,
+  ExerciseUnit,
+  SetLogEntry,
+  WorkoutProgress,
+} from '../../shared/types';
 import {
   computeSessionMetrics,
   createInitialSetLogs,
@@ -48,6 +56,14 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [syncError, setSyncError] = useState('');
+  const [adhocOpen, setAdhocOpen] = useState(false);
+  const [adhocName, setAdhocName] = useState('');
+  const [adhocLoad, setAdhocLoad] = useState('');
+  const [adhocLoadUnit, setAdhocLoadUnit] = useState<'kg' | 'lb' | '自重'>('kg');
+  const [adhocReps, setAdhocReps] = useState('5');
+  const [adhocUnit, setAdhocUnit] = useState<ExerciseUnit>('次');
+  const [adhocNote, setAdhocNote] = useState('');
+  const [adhocDrafts, setAdhocDrafts] = useState<AdHocEntry[]>([]);
   const container = useRef<HTMLDivElement>(null);
   const revision = useRef(state.workout?.rev ?? 0);
   const pending = useRef<SetLogEntry[][] | null>(null);
@@ -182,7 +198,221 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
     }
   }
 
-  if (!plan) return <p>发布计划后，可在这里为学员记录训练。</p>;
+  const suggestionNames = Array.from(
+    new Set([
+      ...(state.recentExerciseNames ?? []),
+      ...Object.keys(state.previousPerformances ?? {}),
+      ...exercises.map((item) => item.name),
+    ]),
+  );
+
+  function buildAdHocEntry(): AdHocEntry | null {
+    const name = adhocName.trim();
+    if (!name) return null;
+    const loadVal = adhocLoadUnit === '自重' || adhocLoad === '' ? null : Number(adhocLoad);
+    const repsVal = adhocReps === '' ? null : Number(adhocReps);
+    return {
+      name,
+      unit: adhocUnit,
+      loadUnit: adhocLoadUnit,
+      load: loadVal != null && Number.isFinite(loadVal) ? loadVal : null,
+      reps: repsVal != null && Number.isFinite(repsVal) ? repsVal : null,
+      note: adhocNote.trim(),
+    };
+  }
+
+  function resetAdHocInputs() {
+    setAdhocName('');
+    setAdhocLoad('');
+    setAdhocReps('5');
+    setAdhocNote('');
+  }
+
+  async function saveAdHoc(confirmNow: boolean) {
+    const current = buildAdHocEntry();
+    const entries = current ? [...adhocDrafts, current] : adhocDrafts;
+    if (!entries.length) {
+      setError('请先填写至少一个临场动作');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      await api('coach/adhoc/save', {
+        student: sid,
+        day,
+        plan: null,
+        rev: 0,
+        workoutRev: 0,
+        entries,
+        rpe: confirmNow && rating ? Number(rating) : null,
+        confirm: confirmNow,
+      });
+      setAdhocDrafts([]);
+      resetAdHocInputs();
+      setAdhocOpen(false);
+      await refresh.current();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function appendFloorExercise() {
+    const entry = buildAdHocEntry();
+    if (!entry || !plan) {
+      setError('请填写要加记的动作名称');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      if (!(await flush())) return;
+      await api('coach/floor/append', {
+        student: sid,
+        day,
+        plan: plan.id,
+        rev: plan.rev,
+        workoutRev: revision.current,
+        entry,
+      });
+      resetAdHocInputs();
+      setAdhocOpen(false);
+      await refresh.current();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (!plan) {
+    return (
+      <div className="workout-recorder" ref={container}>
+        <div className="record-toolbar">
+          <h2>现场临场记录</h2>
+          <button type="button" className={adhocOpen ? 'alt' : ''} disabled={busy} onClick={() => setAdhocOpen(!adhocOpen)}>
+            {adhocOpen ? '收起临场记录' : '+ 无计划直接记录'}
+          </button>
+        </div>
+        <p>当天尚未发布处方计划。可直接临场记录实际表现（不写入草稿、不混入计划目标），也可先在上方编排并发布计划。</p>
+        {error && <aside role="alert">{error}</aside>}
+        {adhocOpen && (
+          <div className="adhoc-box">
+            <div className="editor-row">
+              <label>
+                动作名称（优先历史名）
+                <input
+                  aria-label="临场动作名称"
+                  list="floor-recent-exercises"
+                  maxLength={60}
+                  placeholder="如 箱式深蹲"
+                  value={adhocName}
+                  onChange={(e) => setAdhocName(e.target.value)}
+                />
+                <datalist id="floor-recent-exercises">
+                  {suggestionNames.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </label>
+              <label>
+                负重方式
+                <select value={adhocLoadUnit} onChange={(e) => setAdhocLoadUnit(e.target.value as 'kg' | 'lb' | '自重')}>
+                  <option value="kg">kg</option>
+                  <option value="lb">lb</option>
+                  <option value="自重">自重</option>
+                </select>
+              </label>
+              {adhocLoadUnit !== '自重' && (
+                <label>
+                  实际负重
+                  <input
+                    aria-label="临场实际负重"
+                    type="number"
+                    min="0"
+                    max="2000"
+                    step="0.5"
+                    placeholder={adhocLoadUnit}
+                    value={adhocLoad}
+                    onChange={(e) => setAdhocLoad(e.target.value)}
+                  />
+                </label>
+              )}
+              <label>
+                次数 / 秒数
+                <input
+                  aria-label="临场次数或秒数"
+                  type="number"
+                  min="1"
+                  max="3600"
+                  value={adhocReps}
+                  onChange={(e) => setAdhocReps(e.target.value)}
+                />
+              </label>
+              <label>
+                单位
+                <select value={adhocUnit} onChange={(e) => setAdhocUnit(e.target.value as ExerciseUnit)}>
+                  <option value="次">次</option>
+                  <option value="秒">秒</option>
+                </select>
+              </label>
+              <label>
+                单条备注
+                <input
+                  aria-label="临场备注"
+                  maxLength={120}
+                  placeholder="如 离心更稳"
+                  value={adhocNote}
+                  onChange={(e) => setAdhocNote(e.target.value)}
+                />
+              </label>
+            </div>
+            {adhocDrafts.length > 0 && (
+              <ul className="adhoc-preview-list">
+                {adhocDrafts.map((item, idx) => (
+                  <li key={idx}>
+                    {item.name} · {item.load != null ? `${item.load}${item.loadUnit}` : '自重'} × {item.reps ?? 1}
+                    {item.unit}
+                    {item.note ? `（${item.note}）` : ''}
+                    <button
+                      type="button"
+                      className="alt"
+                      onClick={() => setAdhocDrafts((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      移除
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="record-toolbar" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="alt"
+                disabled={busy || !adhocName.trim()}
+                onClick={() => {
+                  const next = buildAdHocEntry();
+                  if (!next) return;
+                  setAdhocDrafts((prev) => [...prev, next]);
+                  resetAdHocInputs();
+                }}
+              >
+                加入下一项
+              </button>
+              <button type="button" className="alt" disabled={busy} onClick={() => void saveAdHoc(false)}>
+                暂存练中记录
+              </button>
+              <button type="button" disabled={busy} onClick={() => void saveAdHoc(true)}>
+                确认记录并生效
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
   const metrics = computeSessionMetrics(plan.items, logs);
   const total = logs.flat().length;
   const done = logs.flat().filter((set) => set.done).length;
@@ -244,7 +474,9 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
             <article key={item.id || i}>
               <div className="record-toolbar">
                 <strong>{i + 1}. {item.name}</strong>
+                {item.adHoc && <span className="pill warn">临场记录</span>}
                 <small>{formatPrescriptionTags(item).join(' · ')}</small>
+                {item.adHoc && item.cue && <small>备注：{item.cue}</small>}
                 {state.previousPerformances?.[item.name] && (
                   <small className="record-prev">
                     上次 {state.previousPerformances[item.name].day.slice(5)}：{state.previousPerformances[item.name].summary}
@@ -260,7 +492,7 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
                 return (
                   <div key={j} className={`record-set${entry.done ? ' is-done' : ''}`}>
                     <span className="record-ordinal">{warmup ? '热身' : j + 1}</span>
-                    <small>目标 {prescribedSet(item, j)}</small>
+                    <small>{item.adHoc ? '临场实际（无预设目标）' : '目标 ' + prescribedSet(item, j)}</small>
                     {feedback ? (
                       <span>
                         {entry.done ? '已完成' : '未完成'}
@@ -314,15 +546,84 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
               )}
             </output>
           ) : (
-            <div className="record-toolbar">
-              <label>学员报告的全课 RPE
-                <select value={rating} disabled={busy} onChange={(e) => setRating(e.target.value)}>
-                  <option value="">未报告</option>
-                  {Array.from({ length: 10 }, (_, i) => <option key={i}>{i + 1}</option>)}
-                </select>
-              </label>
-              <button disabled={!done || busy || !!error} onClick={finish}>确认代为结课</button>
-            </div>
+            <>
+              <div className="record-toolbar">
+                <button type="button" className="alt" disabled={busy} onClick={() => setAdhocOpen(!adhocOpen)}>
+                  {adhocOpen ? '收起临场加记' : '+ 临场加记动作'}
+                </button>
+                <label>学员报告的全课 RPE
+                  <select value={rating} disabled={busy} onChange={(e) => setRating(e.target.value)}>
+                    <option value="">未报告</option>
+                    {Array.from({ length: 10 }, (_, i) => <option key={i}>{i + 1}</option>)}
+                  </select>
+                </label>
+                <button disabled={!done || busy || !!error} onClick={finish}>确认代为结课</button>
+              </div>
+              {adhocOpen && (
+                <div className="adhoc-box">
+                  <div className="editor-row">
+                    <label>
+                      加记动作名
+                      <input
+                        aria-label="加记动作名称"
+                        list="floor-append-exercises"
+                        maxLength={60}
+                        placeholder="如 单腿臀桥"
+                        value={adhocName}
+                        onChange={(e) => setAdhocName(e.target.value)}
+                      />
+                      <datalist id="floor-append-exercises">
+                        {suggestionNames.map((name) => (
+                          <option key={name} value={name} />
+                        ))}
+                      </datalist>
+                    </label>
+                    <label>
+                      负重
+                      <input
+                        aria-label="加记实际负重"
+                        type="number"
+                        min="0"
+                        max="2000"
+                        step="0.5"
+                        value={adhocLoad}
+                        onChange={(e) => setAdhocLoad(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      次数 / 秒
+                      <input
+                        aria-label="加记次数或秒数"
+                        type="number"
+                        min="1"
+                        max="3600"
+                        value={adhocReps}
+                        onChange={(e) => setAdhocReps(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      单位
+                      <select value={adhocUnit} onChange={(e) => setAdhocUnit(e.target.value as ExerciseUnit)}>
+                        <option value="次">次</option>
+                        <option value="秒">秒</option>
+                      </select>
+                    </label>
+                    <label>
+                      备注
+                      <input
+                        aria-label="加记备注"
+                        maxLength={120}
+                        value={adhocNote}
+                        onChange={(e) => setAdhocNote(e.target.value)}
+                      />
+                    </label>
+                    <button type="button" disabled={busy || !adhocName.trim()} onClick={() => void appendFloorExercise()}>
+                      追加到本次记录
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

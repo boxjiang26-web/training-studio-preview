@@ -5,22 +5,48 @@ import { randomUUID } from 'node:crypto';
 import { schema, databaseOps } from './schema.mjs';
 
 function initializeSchema(db, dataDir) {
-  const columns = db.prepare('PRAGMA table_info(feedback)').all();
-  const upgrade = columns.length > 0 && !columns.some((field) => field.name === 'source');
-  if (upgrade) {
+  const missing = (table, field) => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+    return columns.length > 0 && !columns.some(column => column.name === field);
+  };
+  const assessments = db.prepare('PRAGMA table_info(assessments)').all();
+  const rebuildTests = assessments.length > 0 && (
+    !assessments.some(column => column.name === 'condition' && column.pk === 4) ||
+    !assessments.some(column => column.name === 'note')
+  );
+  const rebuildFeedback = missing('feedback', 'source');
+  const addKind = missing('plans', 'kind');
+  if (rebuildFeedback || rebuildTests || addKind) {
     // VACUUM INTO includes committed WAL data and never overwrites a backup.
     const backups = path.join(dataDir, 'backups');
     fs.mkdirSync(backups, { recursive: true });
     db.prepare('VACUUM INTO ?').run(path.join(backups, `studio-v2-${randomUUID()}.sqlite`));
   }
   db.exec('BEGIN IMMEDIATE');
-  if (upgrade) db.exec('ALTER TABLE feedback RENAME TO feedback_v20');
+  if (rebuildFeedback) db.exec('ALTER TABLE feedback RENAME TO feedback_v20');
+  if (addKind) {
+    db.exec(`ALTER TABLE plans ADD COLUMN kind TEXT NOT NULL DEFAULT 'scheduled'
+      CHECK(kind IN ('scheduled','adhoc'))`);
+  }
+  if (rebuildTests) {
+    db.exec('ALTER TABLE assessments RENAME TO assessments_v23');
+    db.exec('DROP INDEX IF EXISTS assessments_student_day');
+  }
   db.exec(schema(false));
-  if (upgrade) {
+  if (rebuildTests) {
+    const fields = assessments.map(column => column.name)
+      .filter(name => ['student', 'day', 'metric', 'unit', 'score', 'condition', 'note'].includes(name))
+      .join(',');
+    db.exec(`INSERT INTO assessments(${fields}) SELECT ${fields} FROM assessments_v23`);
+    db.exec('DROP TABLE assessments_v23');
+  }
+  if (rebuildFeedback) {
     const fields = 'id, plan, rpe, note, sets, set_logs, pain_flags, submitted_at';
     db.exec(`INSERT INTO feedback(${fields}) SELECT ${fields} FROM feedback_v20`);
-    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('升级反馈表时数据关联检查失败');
     db.exec('DROP TABLE feedback_v20');
+  }
+  if ((rebuildTests || rebuildFeedback || addKind) && db.prepare('PRAGMA foreign_key_check').get()) {
+    throw new Error('升级后数据关联检查失败');
   }
   db.exec('COMMIT');
 }

@@ -19,6 +19,8 @@ import { api } from './api';
 import { AdminPanel, switchGym } from './components/admin-panel';
 import { GymPanel } from './components/gym-panel';
 import { DayEditor } from './components/day-editor';
+import { AliasManager } from './components/alias-manager';
+import { StageSummaryDialog } from './components/stage-summary-dialog';
 import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
 
 function ThemeSwitch() {
@@ -199,6 +201,15 @@ function App() {
               >
                 动作库
               </button>
+              <AliasManager
+                api={api}
+                studentId={selectedStudentId || undefined}
+                knownExercises={[...me.moves, ...me.customExercises.map((item) => item.name)]}
+                onChanged={() => {
+                  setCalendarVersion((v) => v + 1);
+                  setAssessmentVersion((v) => v + 1);
+                }}
+              />
             </>
           )}
         </nav>
@@ -576,6 +587,13 @@ function App() {
                     }}
                   />
                   <CoachReports key={'report-' + selectedStudentId} api={api} student={selectedStudentId} />
+                  <StageSummaryDialog
+                    key={'summary-' + selectedStudentId}
+                    api={api}
+                    studentId={selectedStudentId}
+                    studentName={selectedStudentName}
+                    day={day}
+                  />
                   <PersonalReport api={api} students={me.students} sid={selectedStudentId} day={day} />
                   <CoachReadiness
                     key={'readiness-' + selectedStudentId}

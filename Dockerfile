@@ -11,7 +11,8 @@ FROM node:24-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/package.json ./
-COPY --from=build /app/server/*.mjs /app/server/catalog.json ./server/
+COPY --from=build /app/server/*.mjs ./server/
+COPY --from=build /app/server/catalog.json ./server/
 COPY --from=build /app/shared/ ./shared/
 COPY --from=build /app/web-coach/index.html /app/web-coach/style.css /app/web-coach/theme.css /app/web-coach/workout.css /app/web-coach/icon.png ./web-coach/
 COPY --from=build /app/web-coach/dist/app.js ./web-coach/dist/app.js

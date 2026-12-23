@@ -10,6 +10,7 @@ import catalog from './catalog.json' with { type: 'json' };
 import { check } from './auth.mjs';
 import { decodeJson, isPainAlert } from './profile-pain.mjs';
 import { isLowReadiness } from './readiness.mjs';
+import { aliasMaps, canonicalItems, canonicalTests, summarizeSets } from './aliases.mjs';
 import { studentScope } from './scope.mjs';
 
 export function shift(day, days) {
@@ -43,14 +44,20 @@ const metrics = {
   max_duration: ['秒', 'seconds'],
 };
 
+export function plannedSetsFor(kind, items) {
+  if (kind === 'adhoc') return 0;
+  return items.reduce((sum, item) => sum + (item.adHoc ? 0 : item.sets), 0);
+}
+
 function sessionBests(items, logs, sets) {
   const bests = new Map();
-  function update(exercise, kind, value) {
+  function update(item, kind, value) {
+    const exercise = item.name;
     if (!(value > 0)) return;
     const key = JSON.stringify([exercise, kind]);
     const [unit, metric] = metrics[kind];
     if (value > (bests.get(key)?.value ?? 0)) {
-      bests.set(key, { exercise, kind, value, unit, metric });
+      bests.set(key, { exercise, rawName: item.rawName ?? exercise, kind, value, unit, metric });
     }
   }
   items.forEach((item, i) => {
@@ -58,15 +65,15 @@ function sessionBests(items, logs, sets) {
     for (const [index, entry] of row.entries()) {
       if (!entry.done) continue;
       if (item.unit === '秒') {
-        update(item.name, 'max_duration', entry.reps ?? item.setTargets?.[index]?.qty ?? item.qty);
+        update(item, 'max_duration', entry.reps ?? (item.adHoc ? null : item.setTargets?.[index]?.qty ?? item.qty));
       } else if (entry.weight > 0) {
-        if (item.unit !== '次' || !(entry.reps > 0)) continue;
+        if (item.unit !== '次' || (!(entry.reps > 0) && !(item.adHoc && entry.reps == null))) continue;
         const kg = entry.weight * (entry.unit === 'lb' ? LB_TO_KG : 1);
-        update(item.name, 'e1rm', calculateEpley1RM(kg, entry.reps));
-        update(item.name, 'max_weight', Number(kg.toFixed(2)));
+        update(item, 'e1rm', calculateEpley1RM(kg, entry.reps));
+        update(item, 'max_weight', Number(kg.toFixed(2)));
       } else {
-        const reps = entry.reps ?? item.setTargets?.[index]?.qty ?? item.qty;
-        update(item.name, 'max_reps', reps);
+        const reps = entry.reps ?? (item.adHoc ? null : item.setTargets?.[index]?.qty ?? item.qty);
+        update(item, 'max_reps', reps);
       }
     }
   });
@@ -89,80 +96,78 @@ function recordChanges(records, bests, day) {
   return changes;
 }
 
-function decodeSession(row) {
+function decodeSession(row, aliases) {
   return {
     ...row,
-    items: decodeJson(row.items),
+    items: canonicalItems(decodeJson(row.items), aliases),
     logs: decodeJson(row.set_logs) ?? [],
     sets: decodeJson(row.sets),
   };
 }
 
-export async function detectSessionPrs(db, studentId, currentPlanId, currentDay, items, setLogs, sets) {
+export async function detectSessionPrs(db, student, currentPlanId, currentDay, items, setLogs, sets) {
+  const { exercise: aliases } = await aliasMaps(db, student.gym_id);
   const history = await db.all(
     `SELECT p.day,p.items,f.set_logs,f.sets FROM plans p JOIN feedback f ON f.plan=p.id
      WHERE p.owner=? AND p.id<>? AND p.day<=? ORDER BY p.day,p.id`,
-    studentId,
+    student.id,
     currentPlanId,
     currentDay,
   );
   const records = new Map();
   for (const row of history) {
-    const previous = decodeSession(row);
+    const previous = decodeSession(row, aliases);
     recordChanges(records, sessionBests(previous.items, previous.logs, previous.sets), row.day);
   }
-  return recordChanges(records, sessionBests(items, setLogs, sets), currentDay).map(
-    ({ exercise, kind, value, previous, delta, unit }) => ({ exercise, kind, value, previous, delta, unit }),
+  const current = canonicalItems(items, aliases);
+  return recordChanges(records, sessionBests(current, setLogs, sets), currentDay).map(
+    ({ exercise, rawName, kind, value, previous, delta, unit }) => ({ exercise, rawName, kind, value, previous, delta, unit }),
   );
 }
 
-function summarizeSets(sets, unit) {
-  const first = sets[0];
-  const reps = sets.map(entry => entry.reps).join('/');
-  if (sets.every(entry => !entry.weight)) return reps + unit;
-  if (sets.every(entry => entry.weight === first.weight && entry.unit === first.unit)) {
-    return first.weight + first.unit + ' × ' + reps + (unit === '秒' ? unit : '');
+// The caller has resolved this student through the active membership.
+export async function trainingHistoryFor(db, student, beforeDay, filterItems, currentItems = filterItems) {
+  if (filterItems?.length === 0) return { previousPerformances: {}, latestE1rms: {} };
+  const { exercise: aliases } = await aliasMaps(db, student.gym_id);
+  const requested = new Map();
+  for (const item of currentItems ?? []) {
+    const name = aliases.get(item.name) ?? item.name;
+    if (!requested.has(name)) requested.set(name, new Map());
+    requested.get(name).set(item.name, item.unit);
   }
-  return sets.map(entry => {
-    const weight = entry.weight ? entry.weight + entry.unit + ' × ' : '';
-    return weight + entry.reps + unit;
-  }).join(' / ');
-}
-
-// Callers resolve the student through the current membership before loading history.
-export async function trainingHistoryFor(db, studentId, beforeDay, filterNames) {
-  const names = filterNames && new Set(filterNames);
   const performances = new Map();
   const latest = new Map();
-  if (!names || names.size) {
-    const rows = await db.all(
-      `SELECT p.day,p.items,f.set_logs FROM plans p JOIN feedback f ON f.plan=p.id
-       WHERE p.owner=? AND p.day<? AND f.set_logs IS NOT NULL ORDER BY p.day DESC,p.id DESC`,
-      studentId, beforeDay,
-    );
-    for (const row of rows) {
-      const items = decodeJson(row.items);
-      const logs = decodeJson(row.set_logs);
-      const daily = new Map();
-      items.forEach(({ name, unit }, index) => {
-        if (names && !names.has(name)) return;
-        const completed = (logs[index] ?? []).filter(entry => entry.done && entry.reps > 0);
-        if (!completed.length) return;
-        if (!performances.has(name)) {
-          const sets = daily.get(name)?.sets ?? [];
-          sets.push(...completed);
-          daily.set(name, { sets, unit });
-        }
-      });
-      for (const [name, { sets, unit }] of daily) {
-        performances.set(name, { day: row.day, sets, summary: summarizeSets(sets, unit) });
+  const rows = await db.all(
+    `SELECT p.day,p.items,f.set_logs FROM plans p JOIN feedback f ON f.plan=p.id
+     WHERE p.owner=? AND p.day<? AND f.set_logs IS NOT NULL ORDER BY p.day DESC,p.id DESC`,
+    student.id, beforeDay,
+  );
+  for (const row of rows) {
+    const items = canonicalItems(decodeJson(row.items), aliases);
+    const logs = decodeJson(row.set_logs);
+    const daily = new Map();
+    items.forEach(({ name, rawName = name, unit }, index) => {
+      if (filterItems && !requested.has(name)) return;
+      const completed = (logs[index] ?? []).filter(entry => entry.done && (entry.reps > 0 || entry.weight > 0));
+      if (!completed.length) return;
+      const targets = new Map(requested.get(name));
+      if (!filterItems && !targets.has(name)) targets.set(name, unit);
+      for (const [target, expectedUnit] of targets) {
+        if (unit !== expectedUnit || performances.has(target)) continue;
+        const data = daily.get(target) ?? { rawName, unit, sets: [] };
+        if (data.unit === unit) data.sets.push(...completed);
+        daily.set(target, data);
       }
-      for (const { exercise, kind, value } of sessionBests(items, logs).values()) {
-        if (kind === 'e1rm' && !latest.has(exercise) && (!names || names.has(exercise))) {
-          latest.set(exercise, value);
-        }
+    });
+    for (const [name, data] of daily) {
+      performances.set(name, { day: row.day, ...data, summary: summarizeSets(data.sets, data.unit) });
+    }
+    for (const { exercise, kind, value } of sessionBests(items, logs).values()) {
+      if (kind !== 'e1rm') continue;
+      if (!filterItems && !latest.has(exercise)) latest.set(exercise, value);
+      for (const [name, unit] of requested.get(exercise) ?? []) {
+        if (unit === '次' && !latest.has(name)) latest.set(name, value);
       }
-      if (names && latest.size === names.size && performances.size === names.size) break;
     }
   }
   return {
@@ -171,11 +176,63 @@ export async function trainingHistoryFor(db, studentId, beforeDay, filterNames) 
   };
 }
 
-export async function latestPerformancesFor(db, studentId, beforeDay, filterNames) {
-  return (await trainingHistoryFor(db, studentId, beforeDay, filterNames)).previousPerformances;
+export async function latestPerformancesFor(db, student, beforeDay, currentItems) {
+  return (await trainingHistoryFor(db, student, beforeDay, undefined, currentItems)).previousPerformances;
 }
 
 const builtinMuscles = new Map(catalog.map(item => [item.name, item.muscles]));
+
+// Batch both histories for the roster. A day detail uses the same scope plus the chosen student.
+export async function recentRecords(db, session, day, studentId) {
+  const { where, params } = studentScope(session);
+  const scope = studentId == null ? where : where + ' AND s.id=?';
+  if (studentId != null) params.push(studentId);
+  const sessions = await db.all(
+    `SELECT p.owner,p.day,p.items,f.sets,
+       CASE WHEN ROW_NUMBER() OVER (PARTITION BY p.owner ORDER BY p.day DESC,p.id DESC)=1
+            THEN f.set_logs END AS set_logs
+     FROM students s
+     JOIN plans p ON p.owner=s.id JOIN feedback f ON f.plan=p.id
+     WHERE ${scope} AND p.day<=? ORDER BY p.day DESC,p.id DESC`,
+    ...params, day,
+  );
+  const tests = await db.all(
+    `SELECT a.student,a.day,a.metric,a.unit,a.condition,a.score,a.note
+     FROM students s JOIN assessments a ON a.student=s.id
+     WHERE ${scope} AND a.day<=? ORDER BY a.day DESC,a.metric,a.unit,a.condition`,
+    ...params, day,
+  );
+  const byStudent = Map.groupBy(sessions, row => row.owner);
+  const byMetric = Map.groupBy(tests, row => row.student);
+  return id => {
+    const history = byStudent.get(id) ?? [];
+    const names = new Set();
+    const exercises = [];
+    for (const row of history) {
+      const sets = decodeJson(row.sets);
+      const logs = row === history[0] ? decodeJson(row.set_logs) : null;
+      decodeJson(row.items).forEach(({ name, unit }, index) => {
+        if (!sets[index]?.some(Boolean)) return;
+        names.add(name);
+        if (exercises.length >= 3) return;
+        const done = logs?.[index]?.filter(set => set.done && (set.reps != null || set.weight > 0));
+        if (done?.length) exercises.push({ name, unit, summary: summarizeSets(done, unit) });
+      });
+    }
+    const assessments = [];
+    const metrics = new Map();
+    for (const { metric, unit, condition, score, day, note } of byMetric.get(id) ?? []) {
+      if (assessments.length < 3) assessments.push({ day, metric, unit, condition, score, note });
+      const key = JSON.stringify([metric, unit, condition]);
+      if (!metrics.has(key)) metrics.set(key, { metric, unit, condition, lastScore: score, lastDay: day });
+    }
+    return {
+      recentHighlights: { day: history[0]?.day ?? null, exercises, assessments },
+      recentExerciseNames: [...names],
+      recentAssessmentMetrics: [...metrics.values()],
+    };
+  };
+}
 
 function emptyTotals() {
   return { sets: 0, prevSets: 0, volumeKg: 0, prevVolumeKg: 0, durationSec: 0, prevDurationSec: 0 };
@@ -203,11 +260,13 @@ function accumulateMuscles(totals, { items, sets, logs }, metrics, previous) {
   items.forEach((item, index) => {
     const done = sets[index].filter(Boolean).length;
     if (!done) return;
-    const exercise = totals.get(item.name) ?? emptyTotals();
+    const key = JSON.stringify([item.name, item.unit]);
+    const exercise = totals.get(key) ?? { ...emptyTotals(), name: item.name, unit: item.unit, rawNames: new Set() };
+    exercise.rawNames.add(item.rawName ?? item.name);
     exercise[previous ? 'prevSets' : 'sets'] += done;
     exercise[previous ? 'prevVolumeKg' : 'volumeKg'] += metrics.exercises[index].volumeKg;
     exercise[previous ? 'prevDurationSec' : 'durationSec'] += timedSeconds(item, logs[index] ?? []);
-    totals.set(item.name, exercise);
+    totals.set(key, exercise);
   });
 }
 
@@ -215,10 +274,10 @@ async function compareMuscles(db, gymId, totals) {
   const customRows = await db.all('SELECT name,muscles FROM custom_exercises WHERE gym_id=?', gymId);
   const custom = new Map(customRows.map(row => [row.name, decodeJson(row.muscles)]));
   const groups = new Map(MACRO_MUSCLE_GROUPS.map(group => [group, []]));
-  for (const [name, stats] of totals) {
+  for (const { name, unit, rawNames, ...stats } of totals.values()) {
     const group = muscleGroupFor(name, custom.get(name) ?? builtinMuscles.get(name));
     if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push({ name, ...compareTotals(stats) });
+    groups.get(group).push({ name, unit, rawNames: [...rawNames], ...compareTotals(stats) });
   }
   return Array.from(groups, ([group, exercises]) => {
     const total = emptyTotals();
@@ -278,6 +337,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
   const prior = periodStart(shift(start, -1), range);
   const { weekStart, weekEnd } = getIsoWeekBounds(referenceDay);
   const id = studentRow.id;
+  const aliases = await aliasMaps(db, studentRow.gym_id);
   const since = shift(referenceDay, -6);
   const elapsedDays = (Date.parse(referenceDay) - Date.parse(start)) / 86400000 + 1;
   const comparisonStart = shift(start, -elapsedDays);
@@ -290,7 +350,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
   const track = divergenceTracker(studentRow, readiness.filter(row => row.day >= since), divergenceAlerts);
   const goal = studentRow.weekly_goal;
   const rows = await db.all(
-    `SELECT p.day,p.items,f.sets,f.set_logs,f.rpe,f.pain_flags FROM plans p
+    `SELECT p.day,p.kind,p.items,f.sets,f.set_logs,f.rpe,f.pain_flags FROM plans p
      LEFT JOIN feedback f ON f.plan=p.id
      WHERE p.owner=? AND p.day<=? AND (p.day>=? OR f.plan IS NOT NULL)
        AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day)
@@ -308,24 +368,35 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     painHistory = [],
     highlights = [];
   let plannedSets = 0,
+    completedTargets = 0,
     completedSets = 0,
     volume = 0,
     priorVolume = 0;
   for (const row of rows) {
     const { day, rpe } = row;
-    const session = decodeSession(row);
+    const session = decodeSession(row, aliases.exercise);
     const { items, logs, sets } = session;
-    if (day >= weekStart) plannedSets += items.reduce((sum, item) => sum + item.sets, 0);
+    if (day >= weekStart) plannedSets += plannedSetsFor(row.kind, items);
     if (day > referenceDay || row.sets == null) continue;
     const week = getIsoWeekBounds(day).weekStart;
     weeks.set(week, (weeks.get(week) ?? 0) + 1);
-    if (day >= weekStart) completedSets += sets.flat().filter(Boolean).length;
+    if (day >= weekStart) {
+      sets.forEach((entries, index) => {
+        const count = entries.filter(Boolean).length;
+        completedSets += count;
+        if (row.kind === 'scheduled' && !items[index].adHoc) completedTargets += count;
+      });
+    }
     const bests = sessionBests(items, logs, sets);
     track(session, recordChanges(records, bests, day));
-    for (const { exercise, kind, value } of bests.values()) {
+    for (const { exercise, rawName, kind, value } of bests.values()) {
       if (kind !== 'e1rm') continue;
       latest.set(exercise, value);
-      if (day >= start) e1rmSeries.push({ exercise, day, value });
+      if (day >= start) {
+        const point = { exercise, day, value };
+        if (rawName !== exercise) point.rawName = rawName;
+        e1rmSeries.push(point);
+      }
     }
     if (day < prior && day < comparisonStart) continue;
     const metrics = computeSessionMetrics(items, logs);
@@ -342,9 +413,11 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     const pain = decodeJson(row.pain_flags);
     if (pain) painHistory.push({ day, ...pain });
   }
-  const ring = computeWeeklyRing(weeks.get(weekStart) ?? 0, goal, completedSets, plannedSets);
+  const ring = computeWeeklyRing(weeks.get(weekStart) ?? 0, goal, completedTargets, plannedSets);
   const weeklyRing = {
     ...ring,
+    completedSets,
+    completedTargets,
     weekStart,
     weekEnd,
     sessionPct: Math.round(ring.sessionRatio * 100),
@@ -370,7 +443,8 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
   const readinessSeries = readiness.filter(row => row.day >= start).map(({ day, score }) => ({ day, value: score }));
   const muscleComparison = await compareMuscles(db, studentRow.gym_id, muscleTotals);
   const assessments = await db.all(
-    'SELECT day,metric,unit,score FROM assessments WHERE student=? AND day BETWEEN ? AND ? ORDER BY day,metric,unit',
+    `SELECT day,metric,unit,score,condition,note FROM assessments
+     WHERE student=? AND day BETWEEN ? AND ? ORDER BY day,metric,unit,condition`,
     id,
     start,
     referenceDay,
@@ -389,7 +463,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     personalRecords,
     readinessSeries,
     painHistory,
-    assessments,
+    assessments: canonicalTests(assessments, aliases.assessment),
     highlights,
   };
 }
@@ -399,6 +473,7 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
   check(Number.isInteger(churnDays), '断练天数无效');
   churnDays = Math.max(1, Math.min(90, churnDays));
   const { where, params } = studentScope(session);
+  const aliases = await aliasMaps(db, session.activeGymId);
   const { weekStart } = getIsoWeekBounds(day);
   const since = shift(day, -6);
   const cutoff = shift(day, -churnDays);
@@ -419,7 +494,7 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     ...params,
   );
   const history = await db.all(
-    `SELECT p.owner,p.day,p.items,f.rpe,f.sets,f.set_logs,f.pain_flags
+    `SELECT p.owner,p.day,p.kind,p.items,f.rpe,f.sets,f.set_logs,f.pain_flags
      FROM students s JOIN plans p ON p.owner=s.id JOIN feedback f ON f.plan=p.id
      WHERE ${where} AND p.day<=?
        AND EXISTS (SELECT 1 FROM plans q JOIN feedback r ON r.plan=q.id
@@ -466,7 +541,7 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     const records = new Map();
     const track = divergenceTracker(student, scoresByStudent.get(id) ?? [], divergenceAlerts);
     for (const row of rows) {
-      const completed = decodeSession(row);
+      const completed = decodeSession(row, aliases.exercise);
       const changes = recordChanges(records, sessionBests(completed.items, completed.logs, completed.sets), row.day);
       track(completed, changes);
       if (row.day < since) continue;

@@ -4,7 +4,7 @@ import { handleGymRoute } from './gyms.mjs';
 import { profileRevision, requireStudent, studentInfo, studentScope, visibleStudents } from './scope.mjs';
 import {
   computeStudentAnalytics, detectSessionPrs, checkDay, shift,
-  trainingHistoryFor, latestPerformancesFor, timedSeconds,
+  trainingHistoryFor, latestPerformancesFor, timedSeconds, recentRecords,
 } from './analytics.mjs';
 import http from 'node:http';
 import catalog from './catalog.json' with { type: 'json' };
@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { studentReports } from './cycle-reports.mjs';
 import { publishedWeeks } from './cycles.mjs';
 import { coachTools, saveProfile } from './coach-tools.mjs';
+import { recordFloor } from './floor.mjs';
 import { checkWorkoutRevision, hasStartedWorkout, publishDay, readWorkout, saveWorkout } from './workout.mjs';
 import { allowPreview } from './preview-access.mjs';
 import { serveGif } from './exercise-media.mjs';
@@ -107,7 +108,8 @@ function serveStaticAsset(pathname, req, res) {
 
 async function readJsonBody(req, pathname) {
   check(isJsonContentType(req.headers['content-type']), '请求格式无效', 415);
-  const training = pathname.endsWith('/feedback') || pathname.endsWith('/workout') || pathname === '/api/draft';
+  const training = pathname.endsWith('/feedback') || pathname.endsWith('/workout') ||
+    pathname.endsWith('/adhoc/save') || pathname === '/api/draft';
   const maxBytes = pathname.startsWith('/api/coach/cycle/') ? 2097152 : training ? 524288 : 65536;
   const parts = [];
   let size = 0;
@@ -174,7 +176,6 @@ const routeGroups = {
   'coach/student': ['update', 'archive', 'analytics', 'bind-code', 'unbind', 'coaches'],
   'coach/teams': ['', 'create', 'list', 'update', 'delete'],
   'coach/templates': ['', 'create', 'list', 'update', 'delete'],
-  'coach/assessments': ['create', 'history', 'update', 'delete'],
   'coach/cycle': [
     'templates',
     'save-template',
@@ -201,6 +202,16 @@ const mobileRoutes = new Map([
   ['bind-code', 'coach/student/bind-code'], ['readiness', 'readiness'],
   ['logout', 'auth/coach/logout'], ['switch-gym', 'auth/coach/switch-gym'],
 ]);
+const sharedCoachRoutes = [
+  'adhoc/save', 'floor/append',
+  'assessments/history', 'assessments/create', 'assessments/update', 'assessments/delete',
+  'aliases', 'aliases/preview', 'aliases/set', 'aliases/delete',
+  'stage-summary/candidates', 'stage-summary/create', 'stage-summary/list', 'stage-summary/delete',
+];
+for (const action of sharedCoachRoutes) {
+  routes.add('/api/coach/' + action);
+  mobileRoutes.set(action, 'coach/' + action);
+}
 routes.add('/api/mp/coach/login');
 for (const key of mobileRoutes.keys()) routes.add('/api/mp/coach/' + key);
 
@@ -239,7 +250,7 @@ async function calendarFor(db, sid, day, mp, includeHistory) {
     );
     for (const draftRow of drafts) {
       const entry = days.get(draftRow.day) || { day: draftRow.day, published: false };
-      if (!entry.completed && entry.revision !== draftRow.rev) {
+      if (!entry.completed && (entry.revision ?? 0) < draftRow.rev) {
         days.set(draftRow.day, { ...entry, dirty: true, names: extractNames(draftRow) });
       }
     }
@@ -307,7 +318,7 @@ async function handleApi(db, url, body, isPost, req, res) {
 async function mobileRoster(db, session, day) {
   const { where, params } = studentScope(session);
   const roster = await db.all(
-    `SELECT s.id,s.name,s.profile,s.user_id,s.coach_user_id,r.score,r.sleep,r.soreness,r.fatigue,
+    `SELECT s.id,s.gym_id,s.name,s.profile,s.user_id,s.coach_user_id,r.score,r.sleep,r.soreness,r.fatigue,
        p.id AS plan_id,f.id AS completed,w.set_logs,CASE WHEN w.rev IS NOT NULL THEN p.items END AS items
      FROM students s LEFT JOIN readiness r ON r.student=s.id AND r.day=?
      LEFT JOIN plans p ON p.owner=s.id AND p.day=?
@@ -316,6 +327,7 @@ async function mobileRoster(db, session, day) {
      WHERE ${where} ORDER BY s.id DESC`,
     day, day, ...params,
   );
+  const recent = await recentRecords(db, session, day);
   return Promise.all(roster.map(async row => {
     const profile = decodeJson(row.profile);
     const inProgress = Boolean(row.set_logs && !row.completed &&
@@ -330,6 +342,7 @@ async function mobileRoster(db, session, day) {
       readinessScore: row.score,
       isSubstitute: session.gymRole === 'coach' && session.user.id !== row.coach_user_id,
       bound: row.user_id != null,
+      ...recent(row.id),
     };
   }));
 }
@@ -357,7 +370,8 @@ async function businessRoute(db, url, body, isPost, session, mp) {
   if (route === '/api/coach/exercises' || route === '/api/coach/exercises/delete') {
     return handleCustomExercises(db, route, body, isPost, builtinNames, session);
   }
-  const coachRecording = route === '/api/coach/workout' || route === '/api/coach/feedback';
+  const floor = route === '/api/coach/adhoc/save' || route === '/api/coach/floor/append';
+  const coachRecording = floor || route === '/api/coach/workout' || route === '/api/coach/feedback';
   if ((route.startsWith('/api/coach/') && !coachRecording) || route === '/api/students')
     return coachTools(db, route, body, url, isPost, session);
 
@@ -372,19 +386,22 @@ async function businessRoute(db, url, body, isPost, session, mp) {
       : body.day
     : url.searchParams.get('day');
   if (mp) {
-    if (route === '/api/mp/me' && !isPost)
+    if (route === '/api/mp/me' && !isPost) {
+      const profile = decodeJson(student.profile);
       return {
         user,
         memberships,
         activeMembership,
         gymBrand,
         coachName: activeMembership.coachName,
-        profile: decodeJson(student.profile),
+        profile,
+        isMinor: Boolean(profile?.isMinor),
         weeklyGoal: student.weekly_goal,
         profileRev: profileRevision(student),
         moves: DEFAULT_MOVES,
         customExercises: await listCustomExercises(db.all, activeGymId),
       };
+    }
     if (route === '/api/mp/profile' && isPost) return saveProfile(db, student, body);
     if (route === '/api/mp/exercises' && !isPost) {
       const name = url.searchParams.get('name');
@@ -431,7 +448,14 @@ async function businessRoute(db, url, body, isPost, session, mp) {
         handleReadiness(db, url, body, student, false, false),
       ]);
       overview = {
-        me: { user, memberships, activeMembership, gymBrand, coachName: activeMembership.coachName },
+        me: {
+          user,
+          memberships,
+          activeMembership,
+          gymBrand,
+          coachName: activeMembership.coachName,
+          isMinor: Boolean(decodeJson(student.profile)?.isMinor),
+        },
         days: calendar.days,
         today: readiness.today,
       };
@@ -448,12 +472,13 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     const painFlags = fb?.pain_flags ? decodeJson(fb.pain_flags) : null;
     const studentProfile = decodeJson(student.profile);
     const history = mp || session.mobileCoach
-      ? await trainingHistoryFor(db, sid, day, (planItems ?? []).map(item => item.name))
-      : { previousPerformances: await latestPerformancesFor(db, sid, day) };
+      ? await trainingHistoryFor(db, student, day, planItems ?? [])
+      : { previousPerformances: await latestPerformancesFor(db, student, day, planItems) };
     return {
       ...history,
       studentBodyWeightKg: studentProfile?.weightKg ?? null,
       ...(session.mobileCoach ? {
+        ...(await recentRecords(db, session, day, sid))(sid),
         studentProfile,
         readiness: (await handleReadiness(db, url, body, student, false, false)).today,
         isSubstitute: gymRole === 'coach' && user.id !== student.coach_user_id,
@@ -465,7 +490,7 @@ async function businessRoute(db, url, body, isPost, session, mp) {
           : [],
       } : {}),
       draft: !mp && draft ? { rev: draft.rev, items: decodeJson(draft.items) } : null,
-      plan: plan ? { id: plan.id, rev: plan.rev, items: planItems } : null,
+      plan: plan ? { id: plan.id, rev: plan.rev, kind: plan.kind, items: planItems } : null,
       workout: plan && !fb ? await readWorkout(db, plan) : null,
       feedback: fb
         ? {
@@ -484,6 +509,7 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     };
   }
 
+  if (floor) check(isPost, '临场记录仅支持 POST', 405);
   check(isPost, '接口不存在', 404);
   const plan = await db.one(
     'SELECT * FROM plans WHERE owner=? AND day=? ORDER BY rev DESC LIMIT 1',
@@ -504,11 +530,32 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     sid,
     day,
   );
+  if (floor) {
+    check(!completed, '本次训练已提交，不能覆盖记录', 409);
+    const append = route === '/api/coach/floor/append';
+    const result = await recordFloor(db, session, student, day, body, plan, draft, append, builtinNames);
+    if (!result.setLogs) return result;
+    const input = {
+      plan: result.plan.id, setLogs: result.setLogs, rpe: body.rpe, note: body.note,
+    };
+    const saved = await submitFeedback(db, input, student, day, gymBrand, 'coach', result.plan);
+    const feedback = await db.one('SELECT * FROM feedback WHERE plan=?', result.plan.id);
+    return {
+      ...saved,
+      plan: result.plan,
+      workout: null,
+      feedback: {
+        id: saved.id, plan: result.plan.id, source: 'coach', note: feedback.note,
+        rpe: feedback.rpe, submittedAt: feedback.submitted_at, sets: decodeJson(feedback.sets),
+        setLogs: result.setLogs, metrics: saved.metrics,
+      },
+    };
+  }
   if (route === '/api/reschedule') {
     return reschedule(db, student, day, body);
   }
   if (route === '/api/replace-exercise') {
-    check(!completed && plan && plan.id === body.plan && (!draft || draft.rev === plan.rev),
+    check(!completed && plan?.kind === 'scheduled' && plan.id === body.plan && (!draft || draft.rev === plan.rev),
       '请先处理草稿或刷新计划', 409);
     const items = decodeJson(plan.items);
     check(Number.isInteger(body.index) && items[body.index], '动作位置无效');
@@ -691,7 +738,7 @@ async function reschedule(db, person, day, body) {
 
 async function sessionSummary(db, student, day, gymBrand) {
   const row = await db.one(
-    `SELECT p.items,f.* FROM plans p JOIN feedback f ON f.plan=p.id
+    `SELECT p.items,p.kind,f.* FROM plans p JOIN feedback f ON f.plan=p.id
      WHERE p.owner=? AND p.day=? ORDER BY p.rev DESC LIMIT 1`,
     student.id, day,
   );
@@ -703,18 +750,19 @@ async function sessionSummary(db, student, day, gymBrand) {
   const exercises = items.map((item, index) => ({
     name: item.name,
     unit: item.unit,
-    plannedSets: item.sets,
+    plannedSets: row.kind === 'adhoc' || item.adHoc ? 0 : item.sets,
     completedSets: sets[index].filter(Boolean).length,
     durationSec: timedSeconds(item, logs[index] ?? []),
     ...metrics.exercises[index],
   }));
-  const newPrs = await detectSessionPrs(db, student.id, row.plan, day, items, logs, sets);
+  const newPrs = await detectSessionPrs(db, student, row.plan, day, items, logs, sets);
   const { weeklyRing, streakWeeks } = await computeStudentAnalytics(db, student, 'week', day);
   return {
     id: row.id,
     day,
     studentId: student.id,
     studentName: student.name,
+    isMinor: Boolean(decodeJson(student.profile)?.isMinor),
     gymBrand,
     metrics,
     totalVolumeKg: metrics.totalVolumeKg,
@@ -732,19 +780,18 @@ async function sessionSummary(db, student, day, gymBrand) {
 }
 
 async function submitFeedback(tx, body, student, day, gymBrand, source, plan) {
-  const sid = student.id;
   check(plan && plan.id === body.plan, '计划已更新，请刷新', 409);
   const fb = await tx.one('SELECT * FROM feedback WHERE plan = ?', plan.id);
   const coach = source === 'coach';
   const rpe = body.rpe ?? null;
-  const note = coach ? '' : body.note;
+  const note = coach ? (body.note ?? '') : body.note;
   check(
     ((coach && rpe === null) || (Number.isInteger(rpe) && rpe >= 1 && rpe <= 10)) &&
       typeof note === 'string' && note.length <= 1000,
     '反馈格式无效',
   );
   if (coach) {
-    check(!body.note && !body.painFlags, '教练不能代填学员日志或疼痛说明');
+    check((plan.kind === 'adhoc' || !body.note) && !body.painFlags, '教练不能代填学员日志或疼痛说明');
     check(Array.isArray(body.setLogs), '请填写逐组执行记录');
   }
   const items = decodeJson(plan.items);
@@ -814,7 +861,7 @@ async function submitFeedback(tx, body, student, day, gymBrand, source, plan) {
     );
     if (progress) await tx.run('DELETE FROM workout_progress WHERE plan=?', plan.id);
   }
-  const newPrs = await detectSessionPrs(tx, sid, plan.id, day, items, normalizedSetLogs, effectiveSets);
+  const newPrs = await detectSessionPrs(tx, student, plan.id, day, items, normalizedSetLogs, effectiveSets);
   const { weeklyRing, streakWeeks } = await computeStudentAnalytics(tx, student, 'week', day);
   return {
     id,
@@ -837,7 +884,7 @@ export function startServer(db, options = {}) {
       const url = new URL(req.url, 'http://localhost');
 
       if (url.pathname === '/healthz') {
-        res.setHeader('X-Bodywork-API', '2.3');
+        res.setHeader('X-Bodywork-API', '2.4');
         const commit = process.env.RENDER_GIT_COMMIT;
         if (/^[0-9a-f]{40}$/i.test(commit ?? '')) {
           res.setHeader('X-Bodywork-Revision', commit.slice(0, 12));

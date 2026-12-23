@@ -132,7 +132,7 @@
       </view>
       <view wx:else class="card summary">
         <view class="spread">
-          <view class="heading">{{submitted ? (byCoach ? '教练已代结课' : '已完成训练') : '本次训练'}}</view>
+          <view class="heading">{{submitted ? (byCoach ? (plan.kind === 'adhoc' ? '教练临场记录' : '教练已代结课') : '已完成训练') : (plan.kind === 'adhoc' ? '临场训练记录' : '本次训练')}}</view>
           <button class="link" bindtap="directory">动作目录 ›</button>
         </view>
         <view class="row stats">
@@ -145,7 +145,7 @@
         <button class="full primary action" disabled="{{busy}}" bindtap="resume">
           {{submitted ? '查看记录' : completed === planned ? '核对并结课' : (completed || status) ? '继续训练' : '开始训练'}}
         </button>
-        <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练战报 / 保存长图</button>
+        <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练总结 / 记录卡</button>
         <view wx:if="{{status && !submitted}}" class="muted center space">{{status}}</view>
       </view>
 
@@ -224,7 +224,7 @@
             <text wx:else class="heading green">{{percent}}%</text>
           </view>
           <view class="muted space">{{submitted ? '从目录查看每组记录' : '结课前可从目录回看和修改每一组'}}</view>
-          <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练战报 / 保存长图</button>
+          <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练总结 / 记录卡</button>
         </view>
         <view wx:if="{{submitted}}" class="card">
           <view class="heading">{{byCoach ? '教练代结课' : '训练日志'}} · {{workout.rpe ? 'RPE ' + workout.rpe : '未报告 RPE'}}</view>

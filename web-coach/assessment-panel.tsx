@@ -10,15 +10,16 @@ function History({
   onDelete,
 }: {
   rows: AssessmentRow[];
-  onUpdate: (row: AssessmentRow, score: number) => Promise<void>;
+  onUpdate: (row: AssessmentRow, score: number, note: string) => Promise<void>;
   onDelete: (row: AssessmentRow) => Promise<void>;
 }) {
   const groups = new Map<string, AssessmentRow[]>();
   const { busy, notice, run } = useAction();
   const [editing, setEditing] = useState<string>('');
   const [draftScore, setDraftScore] = useState<string>('');
+  const [draftNote, setDraftNote] = useState<string>('');
   for (const r of rows) {
-    const key = JSON.stringify([r.metric, r.unit]);
+    const key = JSON.stringify([r.metric, r.unit, r.condition || '']);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(r);
   }
@@ -31,6 +32,7 @@ function History({
           <h4>
             {series[0].metric}
             {series[0].unit ? '（' + series[0].unit + '）' : ''}
+            {series[0].condition ? ' · 条件：' + series[0].condition : ''}
           </h4>
           <table>
             <thead>
@@ -38,17 +40,18 @@ function History({
                 <th>测评日期</th>
                 <th>成绩</th>
                 <th>较上次</th>
+                <th>备注</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {series
                 .map((r, i) => {
-                  const rowKey = JSON.stringify([r.day, r.metric, r.unit]);
+                  const rowKey = JSON.stringify([r.day, r.metric, r.unit, r.condition || '']);
                   const delta = i ? Number((r.score - series[i - 1].score).toPrecision(10)) : null;
                   const isEditing = editing === rowKey;
                   return (
-                    <tr key={r.day}>
+                    <tr key={r.day + ':' + (r.condition || '')}>
                       <td>{r.day}</td>
                       <td>
                         {isEditing ? (
@@ -70,13 +73,25 @@ function History({
                       </td>
                       <td>
                         {isEditing ? (
+                          <input
+                            aria-label={'修改备注 ' + r.day}
+                            maxLength={120}
+                            value={draftNote}
+                            onChange={(e) => setDraftNote(e.target.value)}
+                          />
+                        ) : (
+                          r.note || '—'
+                        )}
+                      </td>
+                      <td>
+                        {isEditing ? (
                           <>
                             <button
                               type="button"
                               disabled={busy || !draftScore || Math.abs(Number(draftScore)) > scoreLimit}
                               onClick={() =>
                                 run(async () => {
-                                  await onUpdate(r, Number(draftScore));
+                                  await onUpdate(r, Number(draftScore), draftNote.trim());
                                   setEditing('');
                                 })
                               }
@@ -101,6 +116,7 @@ function History({
                               onClick={() => {
                                 setEditing(rowKey);
                                 setDraftScore(String(r.score));
+                                setDraftNote(r.note || '');
                               }}
                             >
                               修正
@@ -111,7 +127,8 @@ function History({
                               disabled={busy}
                               onClick={() => {
                                 const value = [r.score, r.unit].filter(String).join(' ');
-                                if (window.confirm(`删除 ${r.day} 的${r.metric}成绩（${value}）？`)) {
+                                const cond = r.condition ? `（${r.condition}）` : '';
+                                if (window.confirm(`删除 ${r.day} 的${r.metric}${cond}成绩（${value}）？`)) {
                                   run(() => onDelete(r));
                                 }
                               }}
@@ -185,6 +202,8 @@ export function AssessmentPanel({ api, sid, studentName, day, version, onChanged
         day: data.get('day'),
         metric: data.get('metric'),
         unit: data.get('unit'),
+        condition: data.get('condition') || '',
+        note: data.get('note') || '',
         score: Number(data.get('score')),
       });
       setEntryOpen(false);
@@ -198,7 +217,7 @@ export function AssessmentPanel({ api, sid, studentName, day, version, onChanged
     }
   }
 
-  async function changeAssessment(row: AssessmentRow, score?: number): Promise<void> {
+  async function changeAssessment(row: AssessmentRow, score?: number, note?: string): Promise<void> {
     const action = score === undefined ? 'delete' : 'update';
     setMessage('');
     await api('coach/assessments/' + action, {
@@ -206,8 +225,11 @@ export function AssessmentPanel({ api, sid, studentName, day, version, onChanged
       day: row.day,
       metric: row.metric,
       unit: row.unit,
+      condition: row.condition || '',
       expectedScore: row.score,
+      expectedNote: row.note || '',
       score,
+      ...(note !== undefined ? { note } : {}),
     });
     onChanged();
   }
@@ -276,6 +298,25 @@ export function AssessmentPanel({ api, sid, studentName, day, version, onChanged
             <label>
               单位（选填）
               <input name="unit" size={7} maxLength={24} placeholder="如 cm" disabled={busy} />
+            </label>
+            <label>
+              测试条件（选填，不同条件不合并）
+              <input
+                name="condition"
+                list="assessment-conditions"
+                maxLength={40}
+                placeholder="如 无摆臂原地"
+                disabled={busy}
+              />
+              <datalist id="assessment-conditions">
+                {Array.from(new Set(rows?.map((row) => row.condition).filter(Boolean)), (cond) => (
+                  <option key={cond} value={cond} />
+                ))}
+              </datalist>
+            </label>
+            <label>
+              备注（选填）
+              <input name="note" maxLength={120} placeholder="如 落地稳定" disabled={busy} />
             </label>
           </div>
           <button type="submit" disabled={busy}>

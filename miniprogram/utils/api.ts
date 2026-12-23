@@ -18,8 +18,10 @@ export type TodayIdentity = Memberships & {
   user: User;
   gymBrand: GymBrand;
   coachName: string;
+  isMinor?: boolean;
 };
 export type Me = TodayIdentity & Profile & {
+  isMinor: boolean;
   moves: string[];
   customExercises: CustomExercise[];
 };

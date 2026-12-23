@@ -32,6 +32,7 @@ export function ProfileSummaryBadge({ profile }: ProfileSummaryBadgeProps) {
   if (profile?.heightCm) metaParts.push(`${profile.heightCm}cm`);
   if (profile?.weightKg) metaParts.push(`${profile.weightKg}kg`);
   if (profile?.trainingLevel) metaParts.push(profile.trainingLevel);
+  if (profile?.isMinor) metaParts.push('未成年');
 
   return (
     <div className="profile-summary" aria-label="学员档案摘要">
@@ -80,6 +81,8 @@ export function StudentProfilePanel({
   const [primaryGoal, setPrimaryGoal] = useState('');
   const [injuryTags, setInjuryTags] = useState<string[]>([]);
   const [injuryNotes, setInjuryNotes] = useState('');
+  const [isMinor, setIsMinor] = useState(false);
+  const [reportRecipient, setReportRecipient] = useState<'' | 'student' | 'guardian'>('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -93,6 +96,8 @@ export function StudentProfilePanel({
     setPrimaryGoal(profile?.primaryGoal || '');
     setInjuryTags(profile?.injuryTags || []);
     setInjuryNotes(profile?.injuryNotes || '');
+    setIsMinor(Boolean(profile?.isMinor));
+    setReportRecipient(profile?.reportRecipient || '');
   }, [studentId, profile, open]);
 
   useEffect(() => {
@@ -127,6 +132,8 @@ export function StudentProfilePanel({
           primaryGoal,
           injuryTags,
           injuryNotes,
+          isMinor,
+          reportRecipient,
         },
       });
       await onSaved();
@@ -267,6 +274,34 @@ export function StudentProfilePanel({
                 onChange={(e) => setInjuryNotes(e.target.value)}
               />
             </label>
+
+            <div className="editor-row" style={{ marginTop: 10 }}>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  aria-label="未成年学员"
+                  checked={isMinor}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsMinor(checked);
+                    if (checked && !reportRecipient) setReportRecipient('guardian');
+                  }}
+                />
+                未成年学员（默认关闭对外记录卡分享，不自动外发）
+              </label>
+              <label>
+                摘要默认接收对象
+                <select
+                  aria-label="摘要默认接收对象"
+                  value={reportRecipient}
+                  onChange={(e) => setReportRecipient(e.target.value as '' | 'student' | 'guardian')}
+                >
+                  <option value="">自动（未成年默认监护人）</option>
+                  <option value="guardian">家长 / 监护人</option>
+                  <option value="student">学员本人</option>
+                </select>
+              </label>
+            </div>
 
             <div className="editor-row" style={{ marginTop: 10 }}>
               <button disabled={busy}>{busy ? '保存中…' : '保存体征档案'}</button>

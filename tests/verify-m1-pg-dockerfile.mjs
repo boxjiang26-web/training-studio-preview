@@ -14,7 +14,9 @@ export default async function verify(api, base) {
     pg.replaceAll('SERIAL', 'INTEGER').replaceAll('JSONB', 'TEXT').replaceAll('BIGINT', 'INTEGER'),
     sqlite,
   );
-  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 21);
+  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 23);
+  assert.match(pg, /idx_exercise_aliases_canonical ON exercise_aliases/);
+  assert.match(pg, /idx_stage_summaries_student ON stage_summaries/);
   assert.match(pg, /idx_student_coaches_gym_coach ON student_coaches\(gym_id, coach_user_id\)/);
   assert.match(pg, /workout_progress\([\s\S]+?set_logs JSONB NOT NULL/);
   assert.match(pg, /rpe INTEGER,\s+source TEXT NOT NULL DEFAULT 'student'/);
@@ -24,8 +26,13 @@ export default async function verify(api, base) {
   assert.match(upgrade, /BEGIN ISOLATION LEVEL REPEATABLE READ/);
   assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v20 FROM PUBLIC/);
   assert.match(upgrade, /CREATE TABLE bodywork_backup_v20[\s\S]+ALTER TABLE feedback[\s\S]+COMMIT/);
+  assert.match(upgrade, /ALTER TABLE plans ADD COLUMN IF NOT EXISTS kind/);
+  assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v23 FROM PUBLIC/);
+  assert.match(upgrade, /ADD COLUMN IF NOT EXISTS condition[\s\S]+ADD COLUMN IF NOT EXISTS note/);
+  assert.match(upgrade, /DROP CONSTRAINT %I[\s\S]+ADD PRIMARY KEY \(student, metric, unit, condition, day\)/);
+  const laterTables = ['workout_progress', 'cycle_templates', 'student_coaches', 'exercise_aliases', 'stage_summaries'];
   for (const [, table] of pg.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)) {
-    if (!['workout_progress', 'cycle_templates', 'student_coaches'].includes(table)) assert.ok(upgrade.includes("'" + table + "'"), table);
+    if (!laterTables.includes(table)) assert.ok(upgrade.includes("'" + table + "'"), table);
   }
   const docker = fs.readFileSync('Dockerfile', 'utf8').replaceAll('\r\n', '\n');
   const [build, runtime] = docker.split('\nFROM node:24-bookworm-slim\n');
@@ -52,7 +59,7 @@ export default async function verify(api, base) {
     }
   }
   const version = (await fetch(base + '/healthz')).headers.get('x-bodywork-api');
-  assert.equal(version, '2.3');
+  assert.equal(version, '2.4');
   assert.ok(fs.readFileSync('launcher/launch.mjs', 'utf8').includes("get('x-bodywork-api') !== '" + version + "'"));
   for (const path of ['/', '/theme.css', '/style.css', '/workout.css', '/app.js']) {
     const response = await fetch(base + path);

@@ -16,6 +16,7 @@ const suites = [
   'm4-canvas-poster',
   'v22-mobile',
   'v23-backend',
+  'v24-floor',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

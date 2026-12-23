@@ -12,7 +12,9 @@ import {
 } from './auth.mjs';
 import { normalizeStudentProfile, decodeJson as decode } from './profile-pain.mjs';
 import { profileRevision, requirePrimaryCoach, requireStudent, visibleStudents } from './scope.mjs';
-import { checkDay, computeStudentAnalytics, computeCoachOverview } from './analytics.mjs';
+import { checkDay, computeStudentAnalytics, computeCoachOverview, plannedSetsFor } from './analytics.mjs';
+import { aliasMaps, canonicalItems, canonicalTests, handleAliases } from './aliases.mjs';
+import { stageSummary } from './stage-summary.mjs';
 
 function cleanName(value) {
   requireValue(
@@ -178,6 +180,14 @@ export async function coachTools(db, route, body, url, post, session) {
       : { id: person.id, profile: decode(person.profile), weeklyGoal: person.weekly_goal, profileRev: profileRevision(person) };
   }
   if (route.startsWith('/api/coach/assessments/')) return assessments(db, route, body, url, post, session);
+  if (route.startsWith('/api/coach/aliases')) {
+    const action = route.slice('/api/coach/aliases/'.length);
+    return handleAliases(db, action, post ? body : Object.fromEntries(url.searchParams), post, session);
+  }
+  if (route.startsWith('/api/coach/stage-summary/')) {
+    const action = route.slice('/api/coach/stage-summary/'.length);
+    return stageSummary(db, action, post ? body : Object.fromEntries(url.searchParams), post, session);
+  }
   if (route.startsWith('/api/coach/cycle/')) {
     const action = route.slice('/api/coach/cycle/'.length);
     requireValue(post || CYCLE_GET_ACTIONS.has(action), '该操作仅支持 POST', 405);
@@ -203,8 +213,11 @@ export async function coachTools(db, route, body, url, post, session) {
     checkDay(end);
     requireValue(start <= end, '结束日期应在开始日期之后');
     const student = await requireStudent(db, session, id);
+    const aliases = await aliasMaps(db, gymId);
     const plans = await all(
-      `SELECT p.day,p.items,f.sets,f.set_logs,f.rpe FROM plans p LEFT JOIN feedback f ON f.plan=p.id WHERE p.owner=? AND p.day BETWEEN ? AND ? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day`,
+      `SELECT p.day,p.kind,p.items,f.sets,f.set_logs,f.rpe FROM plans p LEFT JOIN feedback f ON f.plan=p.id
+       WHERE p.owner=? AND p.day BETWEEN ? AND ?
+         AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day`,
       id,
       start,
       end,
@@ -212,7 +225,7 @@ export async function coachTools(db, route, body, url, post, session) {
     const e1rmByKey = new Map();
     let totalVolumeRaw = 0;
     const sessions = plans.map((p) => {
-      const items = decode(p.items);
+      const items = canonicalItems(decode(p.items), aliases.exercise);
       const setLogs = p.set_logs ? decode(p.set_logs) : null;
       const metrics = setLogs ? computeSessionMetrics(items, setLogs) : null;
       const volumeKg = metrics && metrics.totalVolumeKg > 0 ? metrics.totalVolumeKg : null;
@@ -227,6 +240,7 @@ export async function coachTools(db, route, body, url, post, session) {
             e1rmByKey.set(key, {
               day: p.day,
               exercise: item.name,
+              rawName: item.rawName ?? item.name,
               e1rmKg: ex.bestE1rmKg,
               volumeKg: ex.volumeKg,
             });
@@ -235,7 +249,8 @@ export async function coachTools(db, route, body, url, post, session) {
       }
       return {
         day: p.day,
-        total: items.reduce((n, x) => n + x.sets, 0),
+        kind: p.kind,
+        total: plannedSetsFor(p.kind, items),
         done: p.sets ? decode(p.sets).flat().filter(Boolean).length : 0,
         completed: p.sets != null,
         rpe: p.rpe,
@@ -247,12 +262,16 @@ export async function coachTools(db, route, body, url, post, session) {
     );
     const totalVolumeKg = totalVolumeRaw > 0 ? Math.round(totalVolumeRaw * 10) / 10 : null;
     const scores = await all(
-      'SELECT day,metric,unit,score FROM assessments WHERE student=? AND day BETWEEN ? AND ? ORDER BY metric,unit,day',
+      `SELECT day,metric,unit,score,condition,note FROM assessments
+       WHERE student=? AND day BETWEEN ? AND ? ORDER BY metric,unit,condition,day`,
       id,
       start,
       end,
     );
-    return { student: { id, name: student.name }, start, end, sessions, scores, totalVolumeKg, e1rmSeries };
+    return {
+      student: { id, name: student.name }, start, end, sessions,
+      scores: canonicalTests(scores, aliases.assessment), totalVolumeKg, e1rmSeries,
+    };
   }
 
   const teamScope = admin ? 'gym_id=?' : 'gym_id=? AND coach_user_id=?';
@@ -428,7 +447,9 @@ export async function coachTools(db, route, body, url, post, session) {
     if (!members.length) return { first, last, rows: [], planned: 0, submitted: 0, mean: null };
     const placeholders = members.map(() => '?').join(',');
     const records = await all(
-      `SELECT s.name,p.owner,p.day,p.items,f.rpe,f.sets,f.note FROM plans p JOIN students s ON s.id=p.owner LEFT JOIN feedback f ON f.plan=p.id WHERE s.gym_id=? AND p.owner IN (${placeholders}) AND p.day BETWEEN ? AND ? AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day,s.name,p.owner`,
+      `SELECT s.name,p.owner,p.day,p.kind,p.items,f.rpe,f.sets,f.note FROM plans p JOIN students s ON s.id=p.owner
+       LEFT JOIN feedback f ON f.plan=p.id WHERE s.gym_id=? AND p.owner IN (${placeholders}) AND p.day BETWEEN ? AND ?
+       AND p.rev=(SELECT MAX(q.rev) FROM plans q WHERE q.owner=p.owner AND q.day=p.day) ORDER BY p.day,s.name,p.owner`,
       gymId,
       ...members,
       first,
@@ -441,7 +462,7 @@ export async function coachTools(db, route, body, url, post, session) {
       exercises: decode(r.items)
         .map((x) => x.name)
         .join('、'),
-      planned: decode(r.items).reduce((s, x) => s + x.sets, 0),
+      planned: plannedSetsFor(r.kind, decode(r.items)),
       done: r.sets ? decode(r.sets).flat().filter(Boolean).length : 0,
       completed: r.sets != null,
       rpe: r.rpe,

@@ -25,9 +25,9 @@
 ## 3. 核心数据表（SQLite & PostgreSQL 双库同步）
 
 - **租户与身份**：`gyms`、`users`、`gym_staff`、`students`（含 `gym_id`, `coach_user_id`, `user_id`, `weekly_goal`, `profile`, `archived`）、`student_coaches`（同馆显式代课/协管教练授权）、`bind_codes`、`sessions`（含 `user_id`, `channel`, `active_gym_id`, `expires`）
-- **核心训练与日志**包括 `drafts`、`plans`、`workout_progress`、`feedback`、`readiness` 和 `assessments`。反馈保留单向日志与疼痛说明，记录提交时间和来源。
-- **场馆共享资产**：`training_teams`（按 `gym_id` + `coach_user_id`）、`training_templates`（按 `gym_id` 共享）、`custom_exercises`（按 `gym_id` 共享，`UNIQUE(gym_id, name)`）
-- **多周周期与统计报告**：`training_cycles`、`cycle_weeks`、`cycle_reviews`、`cycle_reports`
+- **核心训练与日志**包括 `drafts`、`plans`（区分 `kind: 'scheduled' | 'adhoc'`，临场直记不污染预设组数）、`workout_progress`、`feedback`、`readiness` 和 `assessments`（按 `metric + unit + condition` 严格区分测试条件）。反馈保留单向日志与疼痛说明，记录提交时间和来源。
+- **场馆共享资产**：`training_teams`（按 `gym_id` + `coach_user_id`）、`training_templates`（按 `gym_id` 共享）、`custom_exercises`（按 `gym_id` 共享，`UNIQUE(gym_id, name)`）、`exercise_aliases`（本馆显式可逆别名表，仅读取归并、不改原始记录）
+- **多周周期与统计报告**：`training_cycles`、`cycle_weeks`、`cycle_reviews`、`cycle_reports`、`stage_summaries`（教练人工确认后私发微信的阶段训练摘要）
 - **已彻底移除**：`messages`、`ai_weeks`、`training_memory` 及全部 AI/DeepSeek 模拟沙盒模块
 
 ### 现场训练同步

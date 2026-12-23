@@ -68,6 +68,9 @@ export default async function verify(api, base, dir) {
       0,
     );
     assert.match(v2.prepare('SELECT password_hash FROM users').get().password_hash, /^scrypt\$/);
+    assert.equal(v2.prepare('SELECT kind FROM plans').get().kind, 'scheduled');
+    const assessment = v2.prepare('SELECT condition,note FROM assessments').get();
+    assert.deepEqual([assessment.condition, assessment.note], ['', '']);
   } finally {
     v2.close();
   }
