@@ -7,7 +7,6 @@ import { computeSessionMetrics, createInitialSetLogs } from '../miniprogram/util
 const day = '2026-12-17';
 const event = dataset => ({ currentTarget: { dataset } });
 const input = (key, value) => ({ ...event({ key }), detail: { value } });
-const first = { exercise: 0, set: 0 };
 const base = { unit: '次', sets: 2, qty: 8, load: 40, loadUnit: 'kg', restSec: 60 };
 const items = [
   {
@@ -30,9 +29,8 @@ function mockService() {
     user: { id: 9 }, memberships, activeMembership: memberships[0],
     profile: null, weeklyGoal: 3, profileRev: 'v0',
   };
-  const state = { plan: { id: 100, items }, feedback: null, workout: null };
   const requests = [];
-  const app = { jumpDay: '', scanCode: '', completion: null };
+  const app = { jumpDay: '', scanCode: '', completion: null, preferStudent: false };
   const storage = new Map();
   const notices = [];
   let pending;
@@ -51,9 +49,6 @@ function mockService() {
       return;
     }
     if (route === 'me') return reply(me);
-    if (route.startsWith('calendar?')) return reply({ days: [] });
-    if (route.startsWith('readiness?')) return reply({ today: null });
-    if (route.startsWith('day?')) return reply(state);
     if (route === 'cycle-weeks' || route === 'cycle-reports') return reply([]);
     if (route === 'auth/switch-gym') {
       me.activeMembership = memberships[1];
@@ -69,17 +64,6 @@ function mockService() {
       me.profileRev += '+';
       return reply(me);
     }
-    if (route === 'workout' || route === 'feedback') {
-      if (state.feedback || data.plan !== state.plan.id || data.rev !== (state.workout?.rev ?? 0)) {
-        return reply({ error: '组次已更新' }, 409);
-      }
-      if (route === 'workout') {
-        state.workout = { plan: data.plan, rev: data.rev + 1, setLogs: data.setLogs, source: 'student' };
-        return reply(state.workout);
-      }
-      state.feedback = { ...data, source: 'student' };
-      return reply({ metrics: computeSessionMetrics(state.plan.items, data.setLogs), newPrs: [] });
-    }
     throw new Error('未模拟接口 ' + route);
   }
 
@@ -92,9 +76,11 @@ function mockService() {
       showToast: ({ title }) => notices.push(title),
       showModal: ({ success }) => success({ confirm: true }),
       navigateTo: ({ url }) => { app.url = url; },
+      reLaunch: ({ url }) => { app.url = url; },
+      switchTab: ({ url }) => { app.url = url; },
       vibrateShort: () => notices.push('vibrate'),
     },
-    app, me, state, requests, notices,
+    app, me, requests, notices,
     posts: route => requests.filter(item => item.route === route).map(item => item.data),
     hold: route => { pause = route; },
     release: body => pending(body),
@@ -102,157 +88,31 @@ function mockService() {
   };
 }
 
-async function training(page, service, storage) {
-  const { state, me, posts } = service;
-  await page.load(day);
-  assert.equal(page.data.error, '');
-  assert.equal(page.data.view, 'home');
-  assert.equal(page.data.planned, 10);
-  page.resume();
-  assert.equal(page.data.view, 'focus');
-  assert.equal(page.data.directory[0].sets[0].warmup, true);
-  assert.match(page.data.directory[0].sets[1].target, /55 kg · 6 次 · 目标 RPE 8/);
-  assert.equal(page.data.focus.entry.weight, 20);
-  assert.equal(page.data.focus.entry.reps, 12);
-  page.demo(event({ name: items[0].name }));
-  assert.match(service.app.url, /exercise-detail/);
-  page.toggleUnit(event(first));
-  assert.equal(page.data.focus.entry.unit, 'lb');
-  page.toggleUnit(event(first));
-  page.step(event({ ...first, field: 'weight', delta: 2.5 }));
-  page.step(event({ ...first, field: 'reps', delta: -1 }));
-  assert.equal(page.data.focus.entry.weight, 22.5);
-  assert.equal(page.data.focus.entry.reps, 11);
-  page.toggleSet(event(first));
-  assert.equal(page.data.focus.entry.weight, 55);
-  assert.equal(page.data.remaining, 60);
-  page.pauseTimer();
-  page.adjustTimer(event({ delta: 15 }));
-  assert.equal(page.data.remaining, 75);
-  page.skip();
-  page.directory();
-  assert.equal(page.data.view, 'directory');
-  page.jump(event(first));
-  assert.equal(page.data.focus.entry.done, true);
-  page.inputSet({ ...event({ ...first, field: 'weight' }), detail: { value: '25' } });
-  page.resume();
-  for (const [exercise, set, rest] of [
-    [0, 1, 60], [1, 0, 0], [2, 0, 80], [1, 1, 60],
-    [3, 0, 0], [4, 0, 70], [4, 1, 70], [5, 0, 0], [5, 1, 0],
-  ]) {
-    assert.equal(page.data.focus.exercise, exercise);
-    assert.equal(page.data.focus.set, set);
-    page.toggleSet(event({ exercise, set }));
-    assert.equal(page.data.remaining, rest);
-  }
-  page.skip();
-  assert.equal(page.data.view, 'review');
-  assert.equal(page.data.percent, 100);
-  page.selectRpe(event({ value: 7 }));
-  page.note(input('note', '本机日志'));
-  page.toggleArea(event({ name: '右膝' }));
-  page.painLevel(event({ value: 4 }));
-  page.painNote(input('pain', '本机说明'));
-  assert.equal(storage.loadDraft(me.activeMembership, day).note, '本机日志');
-  assert.equal(posts('workout').length, 0);
-  await delay(560);
-  assert.equal(posts('workout').length, 1);
-  assert.equal(posts('feedback').length, 0);
-  const [saved] = posts('workout');
-  assert.deepEqual(Object.keys(saved).sort(), ['day', 'plan', 'rev', 'setLogs', 'student']);
-  assert.doesNotMatch(JSON.stringify(saved), /rpe|note|pain|本机/i);
-  assert.equal(saved.setLogs[0][0].weight, 25);
-  assert.equal(saved.rev, 0);
-
-  // A slow write must not acknowledge the next edit or roll the visible fields back.
-  service.hold('workout');
-  page.jump(event(first));
-  page.step(event({ ...first, field: 'weight', delta: 2.5 }));
-  const drain = page.flush();
-  page.step(event({ ...first, field: 'weight', delta: 2.5 }));
-  page.note(input('note', '编辑中'));
-  assert.equal(posts('workout').length, 2);
-  state.workout = { ...posts('workout').at(-1), rev: 2, source: 'student' };
-  service.release(state.workout);
-  await drain;
-  assert.deepEqual(posts('workout').map(body => body.rev), [0, 1, 2]);
-  assert.equal(state.workout.setLogs[0][0].weight, 30);
-  assert.equal(page.data.workout.note, '编辑中');
-
-  service.hold('day?day=' + day);
-  const old = structuredClone(state);
-  const reading = page.syncDay();
-  page.step(event({ ...first, field: 'weight', delta: 2.5 }));
-  await page.flush();
-  service.release(old);
-  await reading;
-  assert.equal(page.data.focus.entry.weight, 32.5);
-  assert.equal(page.revision, 4);
-
-  service.disconnect(true);
-  page.step(event({ ...first, field: 'weight', delta: 2.5 }));
-  await page.flush();
-  assert.match(page.data.syncError, /无法连接/);
-  assert.equal(storage.loadDraft(me.activeMembership, day).setLogs[0][0].weight, 35);
-  service.disconnect(false);
-  await page.load(day);
-  assert.equal(page.data.workout.setLogs[0][0].weight, 35);
-  await page.flush();
-  assert.equal(state.workout.setLogs[0][0].weight, 35);
-
-  state.workout.rev++;
-  state.workout.source = 'coach';
-  state.workout.setLogs[0][0].weight = 40;
-  page.step(event({ ...first, field: 'weight', delta: 2.5 }));
-  await page.flush();
-  assert.match(page.data.conflicts[0], /本机.*37.5kg.*云端.*40kg/);
-  const writes = posts('workout').length;
-  await page.load(day);
-  assert.equal(page.data.conflicts.length, 1);
-  await page.flush();
-  assert.equal(posts('workout').length, writes);
-  page.resolveConflict(event({ choice: 'cloud' }));
-  assert.equal(page.data.workout.setLogs[0][0].weight, 40);
-  assert.equal(page.data.workout.note, '编辑中');
-  assert.equal(page.data.workout.rpe, 7);
-  assert.equal(page.data.workout.painFlags.note, '本机说明');
-
-  state.workout.rev++;
-  state.workout.setLogs[0][0].weight = 50;
-  await page.syncDay();
-  assert.equal(page.data.workout.setLogs[0][0].weight, 50);
-  assert.equal(page.data.status, '已同步教练记录');
-  state.plan = { id: 101, items: [{ ...base, name: '新动作', sets: 1 }] };
-  state.workout = { plan: 101, source: 'coach', rev: 1, setLogs: createInitialSetLogs(state.plan.items) };
-  state.workout.setLogs[0][0].weight = 12;
-  await page.syncDay();
-  assert.equal(page.data.plan.id, 101);
-  assert.equal(page.data.workout.setLogs[0][0].weight, 12);
-  assert.equal(page.data.workout.note, '编辑中');
-  assert.equal(page.data.completed, 0);
-  page.resume();
-  page.toggleSet(event(first));
-  await page.submit();
-  assert.equal(posts('feedback').length, 1);
-  assert.equal(posts('feedback')[0].rev, 2);
-  assert.equal(posts('feedback')[0].note, '编辑中');
-  assert.equal(posts('feedback')[0].painFlags.note, '本机说明');
-  assert.equal(storage.loadDraft(me.activeMembership, day), null);
-  assert.match(service.app.url, /workout-complete/);
-
-  state.feedback = null;
-  state.workout = null;
-  await page.load(day);
-  page.resume();
-  page.note(input('note', '未提交'));
-  state.feedback = { source: 'coach', rpe: null, setLogs: createInitialSetLogs(state.plan.items, null, [[true]]) };
-  await page.syncDay();
-  assert.equal(page.data.byCoach, true);
-  assert.equal(page.data.submitted, true);
-  assert.equal(page.data.week.find(entry => entry.day === day).completed, true);
-  page.toggleSet(event(first));
-  assert.equal(page.data.completed, 1);
-  assert.equal(posts('feedback').length, 1);
+function verifyWorkoutFlowDomain(flow) {
+  const { differences, focusDetails, nextTurn, restAfter, workoutSummary } = flow;
+  const logs = createInitialSetLogs(items);
+  assert.equal(logs[0][0].weight, 20);
+  assert.equal(logs[0][0].reps, 12);
+  assert.equal(logs[0][1].weight, 55);
+  assert.equal(logs[0][1].reps, 6);
+  const initialSummary = workoutSummary(items, logs);
+  assert.equal(initialSummary.directory[0].sets[0].warmup, true);
+  assert.match(initialSummary.directory[0].sets[1].target, /55 kg · 6 次 · 目标 RPE 8/);
+  assert.equal(focusDetails(items, logs, { exercise: 0, set: 1 }).entry.weight, 55);
+  assert.equal(restAfter(items, logs, { exercise: 1, set: 0 }), 0);
+  logs[1][0].done = true;
+  logs[2][0].done = true;
+  assert.equal(restAfter(items, logs, { exercise: 2, set: 0 }), 80);
+  assert.equal(restAfter(items, logs, { exercise: 5, set: 0 }), 0);
+  logs[0][0].done = true;
+  assert.deepEqual(nextTurn(items, logs, { exercise: 0, set: 0 }), { exercise: 0, set: 1 });
+  const cloud = structuredClone(logs);
+  cloud[0][0].weight = 40;
+  assert.match(differences(items, logs, cloud)[0], /本机.*20kg.*云端.*40kg/);
+  const summary = workoutSummary(items, logs);
+  assert.equal(summary.planned, 10);
+  assert.equal(summary.completed, 3);
+  assert.ok(computeSessionMetrics(items, logs).totalVolumeKg > 0);
 }
 
 async function profile(page, service) {
@@ -314,11 +174,14 @@ async function profile(page, service) {
 export default async function verify() {
   const markup = name => readFileSync(new URL('../miniprogram/pages/' + name + '/index.wxml', import.meta.url), 'utf8');
   const today = markup('today');
-  // V2.5: Student side hides direct training plan viewing while preserving progress & coach entry.
+  const profileMarkup = markup('profile');
+  // V2.6: Student today page is stripped to a clean redirect shell; profile switches via openCoach.
   assert.doesNotMatch(today, /focused-set|plan\.items|bindtap="resume"|bindtap="directory"/);
   assert.ok(today.includes('bindtap="openProgress"'));
   assert.ok(today.includes('bindtap="openCoach"'));
-  assert.doesNotMatch(markup('profile'), /已发布训练周|bindtap="week"|bindtap="save"/);
+  assert.doesNotMatch(profileMarkup, /已发布训练周|bindtap="week"|bindtap="save"|<navigator/);
+  assert.ok(profileMarkup.includes('bindtap="openCoach"'));
+
   const hooks = registerMiniProgramImports();
   const service = mockService();
   const pages = [];
@@ -331,20 +194,20 @@ export default async function verify() {
     },
   });
   try {
+    const flow = await import('../miniprogram/utils/workout-flow.ts');
+    verifyWorkoutFlowDomain(flow);
     const storage = await import('../miniprogram/utils/storage.ts');
     const { buildWeekDays } = await import('../miniprogram/utils/format.ts');
     assert.equal(buildWeekDays(day, [{ day, completed: true, rpe: null }])[3].completed, true);
     storage.saveSession({ ...service.me, token: 'synthetic' });
-    // The M3 suite may already have imported these pages in this process.
     await import('../miniprogram/pages/today/index.ts?v21-focus');
     await import('../miniprogram/pages/profile/index.ts?v21-focus');
-    await training(pages[0], service, storage);
+    pages[0].onShow();
+    assert.equal(service.app.url, '/pages/progress/index');
     await profile(pages[1], service);
   } finally {
     for (const page of pages) {
       clearTimeout(page.debounce);
-      clearInterval(page.timer);
-      clearInterval(page.polling);
     }
     hooks.deregister();
     delete globalThis.Page;

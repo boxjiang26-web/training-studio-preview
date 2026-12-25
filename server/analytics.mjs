@@ -7,7 +7,7 @@ import {
 import {
   accumulateMuscles, checkDay, compareMuscles, decodeSession, plannedSetsFor, sessionBests, shift,
 } from './training-metrics.mjs';
-import { recordPriority, summarizeTraining, trainingSession } from './synthesis.mjs';
+import { recordPriority, trainingLoad, trainingSession } from './synthesis.mjs';
 import { check } from './auth.mjs';
 import { decodeJson, isPainAlert } from './profile-pain.mjs';
 import { isLowReadiness } from './readiness.mjs';
@@ -280,7 +280,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     const metrics = computeSessionMetrics(items, logs);
     if (day >= comparisonStart) {
       accumulateMuscles(muscleTotals, session, metrics, day < start);
-      sessions.push(trainingSession(session, metrics, bests));
+      sessions.push(trainingSession(session, metrics));
     }
     if (day < prior) continue;
     const { totalVolumeKg } = metrics;
@@ -328,17 +328,13 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
      JOIN students s ON s.id=a.student
      WHERE s.gym_id=? AND a.student=? AND a.day BETWEEN ? AND ? ORDER BY a.day,a.metric,a.unit,a.condition`,
     studentRow.gym_id, id,
-    comparisonStart,
+    start,
     referenceDay,
   ), aliases.assessment);
-  const { radar, loadSeries, muscleBalance, deduction } = summarizeTraining(
-    sessions, muscleComparison, assessments, start, elapsedDays, goal,
-  );
+  const { loadSeries, muscleBalance } = trainingLoad(sessions, muscleComparison, start);
   return {
-    radar,
     loadSeries,
     muscleRatios: muscleBalance.ratios,
-    deduction,
     range,
     muscleComparison,
     hasTimedWork: muscleComparison.some(row => row.durationSec > 0 || row.prevDurationSec > 0),
@@ -352,7 +348,7 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     personalRecords,
     readinessSeries,
     painHistory,
-    assessments: assessments.filter(row => row.day >= start),
+    assessments,
     highlights,
   };
 }

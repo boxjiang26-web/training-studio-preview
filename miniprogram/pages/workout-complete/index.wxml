@@ -1,6 +1,6 @@
 <view class="screen" wx:if="{{result}}">
   <view class="center hero">
-    <view class="seal">✓</view>
+    <view class="seal"><view class="ico seal-ico ico-check"></view></view>
     <view class="title">训练已完成</view>
     <view class="muted">{{result.day}} · {{result.plannedSets > 0 ? result.completedSets + ' / ' + result.plannedSets : result.completedSets}} 组{{result.rpe ? ' · RPE ' + result.rpe : ''}}</view>
     <block wx:if="{{result.metrics.totalVolumeKg > 0}}">
@@ -48,6 +48,5 @@
     <view class="muted">{{result.isMinor ? '未成年学员默认关闭对外分享，可切换配色保存至本地留档。' : '切换配色即可生成训练记录卡，保存到相册或按需转发。'}}</view>
     <share-poster payload="{{result}}" />
   </view>
-  <button class="primary full" bindtap="progress">查看训练成果</button>
-  <button class="link full" bindtap="showToday">返回今日</button>
+  <button class="primary full" bindtap="progress">返回训练成果</button>
 </view>

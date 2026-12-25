@@ -82,7 +82,7 @@
 
 .role-title-plain {
   font-size: 34rpx;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text-primary);
   letter-spacing: -0.4rpx;
 }
@@ -100,23 +100,27 @@
   border-radius: 999rpx;
   font-size: 21rpx;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--ink-badge-bg);
   color: var(--ink-btn-text);
 }
 
 .role-arrow-inv {
-  font-size: 44rpx;
-  line-height: 1;
+  display: flex;
+  align-items: center;
   color: var(--ink-btn-text);
-  opacity: 0.75;
+  opacity: 0.72;
   padding-left: 16rpx;
 }
 
 .role-arrow {
-  font-size: 40rpx;
-  line-height: 1;
+  display: flex;
+  align-items: center;
   color: var(--text-secondary);
   padding-left: 16rpx;
+}
+
+.dev-toggle {
+  margin: 0 auto;
 }
 
 .code {

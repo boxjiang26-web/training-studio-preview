@@ -9,7 +9,7 @@ import { GENDER_OPTIONS, PAIN_AREAS, TRAINING_LEVELS } from '../server/profile-p
 const root = new URL('../miniprogram/', import.meta.url);
 const read = file => fs.readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n');
 const json = file => JSON.parse(read(file));
-const pages = ['login', 'today', 'progress', 'profile', 'workout-complete', 'exercise-detail', 'coach'];
+const pages = ['login', 'progress', 'profile', 'today', 'workout-complete', 'exercise-detail', 'coach'];
 
 function auditProject() {
   const project = json('project.config.json');
@@ -25,8 +25,8 @@ function auditProject() {
   assert.equal(app.style, 'v2');
   assert.equal(app.themeLocation, 'theme.json');
   assert.deepEqual(app.pages, pages.map(page => 'pages/' + page + '/index'));
-  assert.deepEqual(app.tabBar.list.map(tab => tab.text), ['今日', '成果', '我的']);
-  assert.deepEqual(app.tabBar.list.map(tab => tab.pagePath), ['pages/today/index', 'pages/progress/index', 'pages/profile/index']);
+  assert.deepEqual(app.tabBar.list.map(tab => tab.text), ['成果', '我的']);
+  assert.deepEqual(app.tabBar.list.map(tab => tab.pagePath), ['pages/progress/index', 'pages/profile/index']);
   for (const tab of app.tabBar.list) {
     for (const key of ['iconPath', 'selectedIconPath']) {
       assert.ok(tab[key], tab.text + ' ' + key);
@@ -114,6 +114,9 @@ function wxAdapter(base) {
     reLaunch({ url }) {
       navigation.push(url);
     },
+    switchTab({ url }) {
+      navigation.push('tab:' + url);
+    },
     navigateTo({ url }) {
       navigation.push(url);
     },
@@ -190,7 +193,7 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   const { readCode } = await import('../miniprogram/utils/navigation.ts');
   for (const name of pages) await import('../miniprogram/pages/' + name + '/index.ts');
   assert.equal(pageMap.length, pages.length);
-  const [login, today, progress, profilePage, complete, library] = pageMap;
+  const [login, progress, profilePage, today, complete, library] = pageMap;
   assert.deepEqual(format.PAIN_AREAS, PAIN_AREAS);
   assert.deepEqual(format.GENDER_OPTIONS, GENDER_OPTIONS);
   assert.deepEqual(format.TRAINING_LEVELS, TRAINING_LEVELS);
@@ -266,72 +269,44 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   assert.equal((await mp.getReadiness(day)).today.score, 2);
 
   const event = dataset => ({ currentTarget: { dataset } });
-  const position = { exercise: 0, set: 0 };
-  storage.saveDraft(owner, day, { plan: plan.id + 1, note: '过期草稿' });
-  await today.load(day);
-  assert.equal(today.data.workout.note, '');
-  assert.match(adapter.notices.pop(), /计划已更新/);
-  assert.equal(today.data.low, true);
-  try {
-    today.toggleUnit(event(position));
-    assert.equal(today.data.workout.setLogs[0][0].unit, 'lb');
-    today.toggleUnit(event(position));
-    const weightInput = event({ ...position, field: 'weight' });
-    assert.equal(today.inputSet({ ...weightInput, detail: { value: '2001' } }), '60');
-    today.inputSet({ ...weightInput, detail: { value: '60.' } });
-    assert.equal(today.data.weightText, '60.');
-    today.inputSet({ ...weightInput, detail: { value: '60' } });
-    today.step(event({ ...position, field: 'weight', delta: 2.5 }));
-    today.step(event({ ...position, field: 'reps', delta: -1 }));
-    today.toggleSet(event(position));
-    assert.equal(today.data.remaining, 90);
-    today.pauseTimer();
-    today.adjustTimer(event({ delta: 15 }));
-    assert.equal(today.data.remaining, 105);
-    assert.equal(today.data.paused, true);
-    today.pauseTimer();
-    today.onHide();
-    today.deadline = Date.now() - 1;
-    today.watchTimer();
-    assert.equal(today.data.remaining, 0);
-    assert.deepEqual(adapter.vibrations, ['medium']);
-  } finally {
-    today.skip();
-  }
-  today.selectRpe(event({ value: 8 }));
-  today.note({ detail: { value: '训练日志' } });
-  today.toggleArea(event({ name: '右膝' }));
-  today.painLevel(event({ value: 4 }));
-  today.painNote({ detail: { value: '组后' } });
-  const saved = storage.loadDraft(owner, day);
-  assert.deepEqual(saved, {
+  // P1-1: today redirect shell lands straight on progress tab; profile openCoach resets preferStudent.
+  today.onShow();
+  assert.equal(adapter.navigation.at(-1), 'tab:/pages/progress/index');
+  app.preferStudent = true;
+  profilePage.openCoach();
+  assert.equal(app.preferStudent, false);
+  assert.equal(adapter.navigation.at(-1), '/pages/coach/index');
+  // P1-2: login chooseCoach persists custom dev API base URL.
+  login.setData({ dev: true, base: base + '/' });
+  login.chooseCoach();
+  assert.equal(config.getApiBaseUrl(), base);
+  assert.equal(adapter.navigation.at(-1), '/pages/coach/index');
+
+  const saved = {
     plan: plan.id,
     setLogs: [[
       { done: true, weight: 62.5, unit: 'kg', reps: 7, rpe: null },
       { done: false, weight: 60, unit: 'kg', reps: 8, rpe: null },
     ]],
-    note: '训练日志', rpe: 8, painFlags: { areas: ['右膝'], level: 4, note: '组后' },
-  });
+    note: '训练日志',
+    rpe: 8,
+    painFlags: { areas: ['右膝'], level: 4, note: '组后' },
+  };
+  storage.saveDraft(owner, day, saved);
+  assert.deepEqual(storage.loadDraft(owner, day), saved);
   assert.equal(storage.loadDraft({ ...owner, gymId: other.gymId }, day), null);
   assert.equal(storage.loadDraft({ ...owner, studentId: other.studentId }, day), null);
   assert.equal(storage.loadDraft(owner, format.shiftDay(day, 1)), null);
   storage.clearDraft(owner, day);
   assert.equal(storage.loadDraft(owner, day), null);
-  storage.saveDraft(owner, day, saved);
-  await today.load(day);
-  assert.deepEqual(today.data.workout, saved);
-  assert.equal(today.data.metrics.totalVolumeKg, 437.5);
-  await today.submit();
-  assert.deepEqual(adapter.notices, []);
-  assert.equal(storage.loadDraft(owner, day), null);
-  assert.equal(adapter.navigation.at(-1), '/pages/workout-complete/index');
-  complete.onLoad();
+
   const result = await mp.submitFeedback(student, day, saved);
-  assert.deepEqual(app.completion, {
+  app.completion = {
     ...result, day, studentId: student, studentName: '小程', rpe: 8,
     completedSets: 1, plannedSets: 2,
     topExercises: [{ name: exercise.name, completedSets: 1, volumeKg: 437.5, bestE1rmKg: 77.1 }],
-  });
+  };
+  complete.onLoad();
   assert.deepEqual(complete.data.result, app.completion);
   assert.deepEqual(await mp.submitFeedback(student, day, saved), result);
   assert.deepEqual(result.newPrs.map(pr => pr.kind).sort(), ['e1rm', 'max_weight']);
@@ -340,16 +315,6 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   assert.equal(result.weeklyRing.setPct, 50);
   assert.equal(result.gymBrand.name, 'm3-alpha');
   assert.equal(result.painAlert, true);
-  await today.load(day);
-  assert.equal(today.data.submitted, true);
-  assert.equal(today.data.week[0].completed, true);
-  assert.ok(storage.loadPlanCache(owner, day)?.plan?.id === plan.id);
-  await today.openPoster();
-  assert.equal(adapter.navigation.at(-1), '/pages/workout-complete/index');
-  assert.equal(app.completion.day, day);
-  assert.equal(app.completion.completedSets, 1);
-  today.selectRpe(event({ value: 1 }));
-  assert.equal(today.data.workout.rpe, 8);
 
   for (const range of ['week', 'month', 'quarter', 'year']) {
     const data = await mp.getAnalytics(range, day);
@@ -369,9 +334,9 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   await a('coach/cycle/send-report', { student, cycle, version });
   assert.equal((await mp.getCycleReports())[0].report.note, '阶段小结');
   await profilePage.refresh();
-  assert.equal(profilePage.data.weeks[0].week, day);
   assert.equal(profilePage.data.form.injuryTags, '左肩、右膝');
-  assert.equal(profilePage.data.reports[0].report.note, '阶段小结');
+  await progress.load('week');
+  assert.equal(progress.data.reports[0].report.note, '阶段小结');
   const exercises = await mp.getExercises();
   assert.ok(exercises.catalog.some(row => row.video));
   assert.deepEqual(exercises.customExercises, [exercise]);
@@ -393,21 +358,10 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   const items = [...names, names[0]].map((name, index) => ({
     ...item, name, qty: 1, load: (index + 1) * 10, loadUnit: 'kg',
   }));
-  await a.publish(student, nextDay, items);
-  await today.load(nextDay);
-  await today.quickReady(event({ level: 'good' }));
-  assert.equal(today.data.readyLevel, 'good');
-  assert.equal(today.data.score, 5);
-  for (const index of [0, 1, 2, 3, 4, 6]) today.toggleSet(event({ exercise: index, set: 0 }));
-  today.selectRpe(event({ value: 7 }));
-  await today.submit();
-  assert.equal(app.completion.day, nextDay);
-  assert.equal(app.completion.completedSets, 6);
-  assert.equal(app.completion.plannedSets, 7);
-  assert.deepEqual(app.completion.topExercises.map(entry => entry.name), [names[0], names[4], names[3], names[2]]);
-  assert.deepEqual(app.completion.topExercises[0], {
-    name: names[0], completedSets: 2, volumeKg: 80, bestE1rmKg: 70,
-  });
+  const nextPlan = await a.publish(student, nextDay, items);
+  const nextLogs = local.createInitialSetLogs(items);
+  for (const index of [0, 1, 2, 3, 4, 6]) nextLogs[index][0].done = true;
+  await mp.submitFeedback(student, nextDay, { plan: nextPlan, setLogs: nextLogs, rpe: 7, note: '', painFlags: null });
   const analytics = await mp.getAnalytics('week', nextDay);
   await progress.load('week');
   assert.equal(progress.data.recordTotal, new Set(analytics.personalRecords.map(row => row.exercise)).size);

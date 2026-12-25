@@ -103,14 +103,8 @@ export function CoachOverview({
   }, [api, today, version, churnDays]);
 
   if (!data) return error ? <aside role="alert">{error}</aside> : <p>正在读取总览…</p>;
-  const { highRpeAlerts, painAlerts, lowReadinessAlerts, churnAlerts, recentPrs } = data;
-  const divergenceAlerts = data.divergenceAlerts ?? [];
-  const alertCount =
-    highRpeAlerts.length +
-    painAlerts.length +
-    lowReadinessAlerts.length +
-    churnAlerts.length +
-    divergenceAlerts.length;
+  const { highRpeAlerts, painAlerts, churnAlerts, recentPrs } = data;
+  const alertCount = highRpeAlerts.length + painAlerts.length + churnAlerts.length;
   const latest = recentPrs[0];
   const loading = data.churnDays !== churnDays;
 
@@ -138,12 +132,12 @@ export function CoachOverview({
           <small>已完成 {data.completedToday} · 待练 {data.pendingToday}</small>
         </section>
         <section className="kpi-card">
-          <h3>重点风险预警</h3>
+          <h3>重点提醒</h3>
           <strong className={alertCount ? 'kpi-risk' : ''}>{loading ? '—' : alertCount}</strong>
-          <small>断练、负荷、疼痛与状态</small>
+          <small>断练、高负荷与疼痛</small>
         </section>
         <section className="kpi-card">
-          <h3>近 7 日破 PR 喜报</h3>
+          <h3>近 7 日突破</h3>
           <strong className="kpi-pr">{recentPrs.length}</strong>
           <small>
             {latest ? `${latest.name} · ${latest.exercise} ${latest.value} ${latest.unit}` : '暂无新纪录'}
@@ -201,27 +195,6 @@ export function CoachOverview({
             {painAlerts.map((row) => (
               <button key={`${row.id}-${row.day}`} onClick={() => onSelectStudent(row.id, row.day)}>
                 {row.name} · {row.day.slice(5)} · {row.areas.join('、')} {row.level}/10
-              </button>
-            ))}
-          </div>
-        )}
-        {lowReadinessAlerts.length > 0 && (
-          <div className="alert-strip recovery">
-            <b>今日低状态</b>
-            {lowReadinessAlerts.map((row) => (
-              <button key={row.id} onClick={() => onSelectStudent(row.id, row.day)}>
-                {row.name} · 恢复 {row.score}/5 · 睡眠 {row.sleep} / 疲劳 {row.fatigue} / 酸痛 {row.soreness}
-              </button>
-            ))}
-          </div>
-        )}
-        {divergenceAlerts.length > 0 && (
-          <div className="alert-strip recovery">
-            <b>近 7 日主客观偏差</b>
-            {divergenceAlerts.map((row) => (
-              <button key={`${row.id}-${row.day}-${row.kind}`} onClick={() => onSelectStudent(row.id, row.day)}>
-                {row.name} · {row.day.slice(5)} · 主观 {row.score}/5 ·{' '}
-                {row.kind === 'overreporting' ? '实绩承压' : '实绩稳定'}
               </button>
             ))}
           </div>

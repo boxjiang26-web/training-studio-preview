@@ -48,5 +48,5 @@ export function requireMembership(): StudentMembership | null {
 }
 
 export function showToday(): void {
-  wx.switchTab({ url: '/pages/today/index' });
+  wx.switchTab({ url: '/pages/progress/index' });
 }

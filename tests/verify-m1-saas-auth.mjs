@@ -13,6 +13,18 @@ export default async function verify(api, base) {
   await a('admin/gyms', undefined, 403);
   await a('auth/coach/switch-gym', { gymId: b.gymId }, 403);
   await a('gym/settings', { defaultWeeklyGoal: 4, slogan: '坚持' });
+  const deputy = { username: 'auth-deputy', displayName: '副馆长', password, role: 'gym_admin' };
+  await a('gym/staff/create', deputy, 403);
+  await a('gym/staff/attach', { identifier: 'auth-b', role: 'gym_admin' }, 403);
+  const { staff: { userId } } = await root('gym/staff/create', deputy);
+  const disable = { userId, disabled: true };
+  const reset = { userId, newPassword: 'reset-deputy' };
+  await a('gym/staff/status', disable, 403);
+  await a('gym/staff/reset-password', reset, 403);
+  await root('gym/staff/status', disable);
+  await root('gym/staff/reset-password', reset);
+  await root('gym/staff/status', { userId, disabled: false });
+  await root('gym/staff/attach', { identifier: 'auth-b', role: 'gym_admin' });
   const staff = await api.staff(a, 'coach-a', '13000000000');
   for (const [username, phone] of [
     ['coach-a', null],
@@ -34,6 +46,12 @@ export default async function verify(api, base) {
   await api('auth/coach/login', { identifier: 'coach-a', password }, 401);
   await a('gym/staff/status', { userId: coach.id, disabled: false });
   const { id: student } = await a('students', { name: '待绑定' });
+  async function studentCount(id) {
+    const { staff } = await a('gym/staff');
+    return staff.find(row => row.userId === id).studentCount;
+  }
+  assert.equal(await studentCount(a.id), 1);
+  assert.equal(await studentCount(coach.id), 0);
   const mp = await api.mp('auth-mp');
   await mp('mp/me', undefined, 403);
   const { code: firstCode } = await a('coach/student/bind-code', { student });
@@ -81,6 +99,7 @@ export default async function verify(api, base) {
   const active = await api.bind(a, student, 'archived');
   await a('coach/student/archive', { student, archived: true });
   await active('mp/me', undefined, 401);
+  assert.equal(await studentCount(a.id), 0);
   assert.equal((await a('me')).archivedStudents[0].id, student);
   const { id: claim } = await a('students', { name: '并发认领' });
   const fresh = await a('coach/student/bind-code', { student: claim });

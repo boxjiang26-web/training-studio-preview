@@ -3,7 +3,6 @@
   "usingComponents": {
     "activity-ring": "/components/activity-ring/index",
     "trend-chart": "/components/trend-chart/index",
-    "radar-chart": "/components/radar-chart/index",
     "synthesis-poster": "/components/synthesis-poster/index"
   }
 }

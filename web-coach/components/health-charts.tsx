@@ -3,7 +3,6 @@ import React, { useId, useState } from 'react';
 import type {
   SynthesisAssessment,
   SynthesisLoadPoint,
-  SynthesisRadarAxis,
   TrendPoint,
 } from '../../shared/types';
 
@@ -262,106 +261,6 @@ export function HealthBarChart(props: ChartProps) {
 
 export function HealthLineChart(props: LineProps) {
   return <TrendChart {...props} />;
-}
-
-export function RadarComparisonSvg({ axes }: { axes: SynthesisRadarAxis[] }) {
-  const cx = 140;
-  const cy = 122;
-  const radius = 84;
-  const count = axes.length || 5;
-
-  function vertex(index: number, value: number): [number, number] {
-    const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
-    const dist = (Math.max(0, Math.min(100, value)) / 100) * radius;
-    return [cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist];
-  }
-
-  const rings = [25, 50, 75, 100];
-  const currentPts = axes.map((axis, i) => vertex(i, axis.current).join(',')).join(' ');
-  const priorPts = axes.map((axis, i) => vertex(i, axis.prior).join(',')).join(' ');
-  const summaryLabel = axes.map((a) => `${a.label}${a.current}`).join('，');
-
-  return (
-    <div className="radar-wrap">
-      <svg
-        className="radar-svg"
-        viewBox="0 0 280 244"
-        role="img"
-        aria-label={`五维体能自比雷达：${summaryLabel}`}
-      >
-        {rings.map((level) => (
-          <polygon
-            key={level}
-            points={axes.map((_, i) => vertex(i, level).join(',')).join(' ')}
-            fill="none"
-            stroke="var(--border-subtle)"
-            strokeWidth="1"
-          />
-        ))}
-        {axes.map((axis, i) => {
-          const [x, y] = vertex(i, 100);
-          const [lx, ly] = vertex(i, 124);
-          const anchor = Math.abs(lx - cx) < 12 ? 'middle' : lx > cx ? 'start' : 'end';
-          return (
-            <g key={axis.key}>
-              <line x1={cx} y1={cy} x2={x} y2={y} stroke="var(--border-subtle)" strokeWidth="1" />
-              <text
-                x={lx}
-                y={ly}
-                textAnchor={anchor}
-                dominantBaseline="central"
-                fill="var(--text-secondary)"
-                fontSize="11.5"
-                fontWeight="600"
-              >
-                {axis.label}
-              </text>
-            </g>
-          );
-        })}
-        {axes.some((a) => a.prior > 0) && (
-          <polygon
-            points={priorPts}
-            fill="var(--text-secondary)"
-            fillOpacity="0.10"
-            stroke="var(--text-secondary)"
-            strokeOpacity="0.65"
-            strokeWidth="1.6"
-            strokeDasharray="4 3"
-          />
-        )}
-        <polygon
-          points={currentPts}
-          fill="var(--accent-strength)"
-          fillOpacity="0.22"
-          stroke="var(--accent-strength)"
-          strokeWidth="2.4"
-        />
-        {axes.map((axis, i) => {
-          const [x, y] = vertex(i, axis.current);
-          return (
-            <circle
-              key={axis.key}
-              cx={x}
-              cy={y}
-              r="3.8"
-              fill="var(--accent-strength)"
-              stroke="var(--bg-card)"
-              strokeWidth="1.6"
-            />
-          );
-        })}
-      </svg>
-      <div className="radar-legend">
-        <span>
-          <i className="legend-dot current" /> 本期
-        </span>
-        <span>
-          <i className="legend-dot prior" /> 上期基准
-        </span>
-      </div>
-    </div>
-  );
 }
 
 export function LoadRpeComboSvg({ points }: { points: SynthesisLoadPoint[] }) {

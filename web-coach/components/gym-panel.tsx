@@ -36,18 +36,21 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
   for (const s of me.students) {
     studentCounts.set(s.coachUserId, (studentCounts.get(s.coachUserId) ?? 0) + 1);
   }
+  const canManageAdmin = Boolean(me.isSuperadmin);
 
   return (
     <>
       <section className="gym-staff-top">
         <div className="health-head">
-          <h3>教练团队账号管理</h3>
-          <span className="pill good">
-            在职教职 {activeStaffCount} 人 · 全馆学员 {me.students.length} 人
+          <h3>教练团队</h3>
+          <span className="pill neutral">
+            在职 {activeStaffCount} 人 · 学员 {me.students.length} 人
           </span>
         </div>
         <p className="muted-hint">
-          馆长可在此直接为教练新建独立登录账号（网页端与微信小程序通用），各教练仅查看并管理自己名下学员。
+          {canManageAdmin
+            ? '超管可开通教练与馆长账号，双端通用。'
+            : '馆长可新建本馆教练账号（双端通用）；馆长角色仅限平台管理员开通。'}
         </p>
         <form
           className="staff-create-form"
@@ -55,7 +58,13 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
             event.preventDefault();
             const form = event.currentTarget;
             const raw = Object.fromEntries(new FormData(form));
-            saveWith(staffAction, 'staff/create', raw, '已保存', form);
+            saveWith(
+              staffAction,
+              'staff/create',
+              { ...raw, role: canManageAdmin ? raw.role || 'coach' : 'coach' },
+              '已保存',
+              form,
+            );
           }}
         >
           <label>
@@ -64,7 +73,7 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
           </label>
           <label>
             登录账号
-            <input name="username" required placeholder="字母/数字，登录用" />
+            <input name="username" required placeholder="字母或数字" />
           </label>
           <label>
             手机号
@@ -72,15 +81,17 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
           </label>
           <label>
             初始密码
-            <input name="password" type="password" autoComplete="new-password" required placeholder="设置登录密码" />
+            <input name="password" type="password" autoComplete="new-password" required placeholder="登录密码" />
           </label>
-          <label>
-            角色
-            <select name="role" defaultValue="coach">
-              <option value="coach">教练</option>
-              <option value="gym_admin">馆长</option>
-            </select>
-          </label>
+          {canManageAdmin && (
+            <label>
+              角色
+              <select name="role" defaultValue="coach">
+                <option value="coach">教练</option>
+                <option value="gym_admin">馆长</option>
+              </select>
+            </label>
+          )}
           <button disabled={staffAction.busy}>创建账号</button>
         </form>
         {staffAction.notice}
@@ -91,35 +102,51 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
             onSubmit={(event) => {
               event.preventDefault();
               const form = event.currentTarget;
-              saveWith(staffAction, 'staff/attach', Object.fromEntries(new FormData(form)), '已保存', form);
+              const raw = Object.fromEntries(new FormData(form));
+              saveWith(
+                staffAction,
+                'staff/attach',
+                { ...raw, role: canManageAdmin ? raw.role || 'coach' : 'coach' },
+                '已保存',
+                form,
+              );
             }}
           >
             <label>
               关联已有教练账号或手机号
               <input name="identifier" required placeholder="输入已存在账号或手机号" />
             </label>
-            <label>
-              本馆角色
-              <select name="role" defaultValue="coach">
-                <option value="coach">教练</option>
-                <option value="gym_admin">馆长</option>
-              </select>
-            </label>
+            {canManageAdmin && (
+              <label>
+                本馆角色
+                <select name="role" defaultValue="coach">
+                  <option value="coach">教练</option>
+                  <option value="gym_admin">馆长</option>
+                </select>
+              </label>
+            )}
             <button className="alt" disabled={staffAction.busy}>
               关联至本馆
             </button>
           </form>
         </details>
 
-        {staff.map((person) => (
+        {staff.map((person) => {
+          const canOperate =
+            person.userId !== me.user.id &&
+            !person.isSuperadmin &&
+            (canManageAdmin || person.role !== 'gym_admin');
+          return (
           <article key={person.userId}>
             <div className="management-row">
               <div>
-                <strong>{person.displayName}</strong> ·{' '}
+                <strong>{person.displayName}</strong>{' '}
                 <span className={person.role === 'gym_admin' ? 'pill' : 'pill neutral'}>
                   {person.role === 'coach' ? '教练' : '馆长'}
                 </span>{' '}
-                <span className="pill neutral">带教 {studentCounts.get(person.userId) ?? 0} 人</span>
+                <span className="pill neutral">
+                  带教 {person.studentCount ?? studentCounts.get(person.userId) ?? 0} 人
+                </span>
                 <small>
                   账号：{person.username}
                   {person.phone ? ` · ${person.phone}` : ''}
@@ -128,7 +155,7 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
               <span className={person.disabled ? 'pill warn' : 'pill good'}>
                 {person.disabled ? '已停用' : '在职'}
               </span>
-              {person.userId !== me.user.id && !person.isSuperadmin && (
+              {canOperate && (
                 <>
                   <button
                     className="alt"
@@ -172,7 +199,8 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
               )}
             </div>
           </article>
-        ))}
+          );
+        })}
       </section>
 
       <section>

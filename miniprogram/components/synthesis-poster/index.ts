@@ -1,5 +1,6 @@
 import { findCanvas } from '../../utils/chart-surface';
 import {
+  computeReportPosterHeight,
   drawSynthesisReportPoster,
   REPORT_POSTER_HEIGHT,
   REPORT_POSTER_WIDTH,
@@ -10,6 +11,7 @@ import type { ReportRecipient, TrainingSynthesisResponse } from '../../utils/typ
 
 interface State {
   canvas?: WechatMiniprogram.Canvas;
+  posterHeight: number;
 }
 
 const states = new WeakMap<object, State>();
@@ -17,7 +19,7 @@ const states = new WeakMap<object, State>();
 function saveImage(filePath: string): void {
   wx.saveImageToPhotosAlbum({
     filePath,
-    success: () => notify('报告图已保存到相册'),
+    success: () => notify('报告长图已保存到相册'),
     fail(error) {
       if (/cancel/i.test(error.errMsg)) return;
       wx.getSetting({
@@ -27,7 +29,7 @@ function saveImage(filePath: string): void {
           }
           wx.showModal({
             title: '允许保存到相册',
-            content: '请在设置中开启保存到相册权限，返回后再次保存可视化训练报告图。',
+            content: '请在设置中开启保存到相册权限，返回后再次保存训练小结长图。',
             confirmText: '去设置',
             success({ confirm }) {
               if (!confirm) return;
@@ -36,7 +38,7 @@ function saveImage(filePath: string): void {
                   if (next['scope.writePhotosAlbum']) {
                     wx.saveImageToPhotosAlbum({
                       filePath,
-                      success: () => notify('报告图已保存到相册'),
+                      success: () => notify('报告长图已保存到相册'),
                       fail: () => notify('保存失败，请检查相册权限'),
                     });
                   }
@@ -70,6 +72,7 @@ interface Props {
   report: TrainingSynthesisResponse | null;
   coachNote: string;
   recipient: ReportRecipient;
+  includeMuscles: boolean;
 }
 
 interface Data {
@@ -77,6 +80,7 @@ interface Data {
   theme: WechatMiniprogram.Theme;
   ready: boolean;
   exporting: boolean;
+  canvasHeightRpx: number;
 }
 
 interface Methods {
@@ -92,10 +96,17 @@ Component<Props, Data, Methods>({
     report: { type: Object, value: null },
     coachNote: { type: String, value: '' },
     recipient: { type: String, value: 'student' },
+    includeMuscles: { type: Boolean, value: false },
   },
-  data: { canvasError: false, theme: 'light', ready: false, exporting: false },
+  data: {
+    canvasError: false,
+    theme: 'light',
+    ready: false,
+    exporting: false,
+    canvasHeightRpx: 1080,
+  },
   observers: {
-    'report, coachNote, recipient'() {
+    'report, coachNote, recipient, includeMuscles'() {
       this.render();
     },
   },
@@ -113,7 +124,7 @@ Component<Props, Data, Methods>({
       this.setData({ canvasError: false }, () => this.initCanvas());
     },
     initCanvas() {
-      const state: State = {};
+      const state: State = { posterHeight: REPORT_POSTER_HEIGHT };
       states.set(this, state);
       findCanvas(this, () => states.get(this) === state, ({ node }) => {
         state.canvas = node;
@@ -124,30 +135,44 @@ Component<Props, Data, Methods>({
     },
     render() {
       const state = states.get(this);
-      const { report, theme, coachNote, recipient } = this.data;
+      const { report, theme, coachNote, recipient, includeMuscles } = this.data;
       if (!state?.canvas || !report) return;
-      drawSynthesisReportPoster(state.canvas.getContext('2d'), REPORT_POSTER_WIDTH, REPORT_POSTER_HEIGHT, report, {
+      const h = computeReportPosterHeight(report, {
+        coachNote: coachNote || '',
+        includeMuscles: Boolean(includeMuscles),
+      });
+      state.posterHeight = h;
+      state.canvas.width = REPORT_POSTER_WIDTH;
+      state.canvas.height = h;
+      drawSynthesisReportPoster(state.canvas.getContext('2d'), REPORT_POSTER_WIDTH, h, report, {
         theme,
         coachNote: coachNote || '',
         recipient: recipient || 'student',
+        includeMuscles: Boolean(includeMuscles),
       });
-      this.setData({ ready: true });
+      this.setData({
+        ready: true,
+        canvasHeightRpx: Math.round((630 * h) / REPORT_POSTER_WIDTH),
+      });
     },
     selectTheme(event) {
       this.setData({ theme: event.currentTarget.dataset.theme });
       this.render();
     },
     exportReport(event) {
-      const canvas = states.get(this)?.canvas;
+      const state = states.get(this);
+      const canvas = state?.canvas;
       if (!canvas || !this.data.ready || this.data.exporting) return;
+      wx.vibrateShort?.({ type: 'light' });
       const action = event.currentTarget.dataset.action;
+      const h = state.posterHeight || REPORT_POSTER_HEIGHT;
       this.setData({ exporting: true });
       wx.canvasToTempFilePath({
         canvas,
         width: REPORT_POSTER_WIDTH,
-        height: REPORT_POSTER_HEIGHT,
+        height: h,
         destWidth: REPORT_POSTER_WIDTH,
-        destHeight: REPORT_POSTER_HEIGHT,
+        destHeight: h,
         fileType: 'png',
         success: ({ tempFilePath }) => {
           if (!states.has(this)) return;

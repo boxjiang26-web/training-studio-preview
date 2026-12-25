@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ActiveBindCode, BindCode, Gym, GymStaff } from '../../shared/types';
 import { api } from '../api';
+import { IconClose } from './icons';
 
 interface SegmentProps<T extends string | number> {
   label: string;
@@ -10,8 +11,15 @@ interface SegmentProps<T extends string | number> {
 }
 
 export function Segments<T extends string | number>({ label, options, value, onChange }: SegmentProps<T>) {
+  const activeIdx = Math.max(0, options.findIndex(([key]) => key === value));
   return (
-    <div className="segments" role="group" aria-label={label}>
+    <div
+      className="segments"
+      role="group"
+      aria-label={label}
+      style={{ '--seg-count': options.length, '--seg-index': activeIdx } as React.CSSProperties}
+    >
+      <span className="segments-thumb" aria-hidden="true" />
       {options.map(([key, title]) => (
         <button type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
           {title}
@@ -42,10 +50,12 @@ export function useAction() {
 export function Modal({
   title,
   close,
+  variant = 'dialog',
   children,
 }: {
   title: string;
   close: () => void;
+  variant?: 'dialog' | 'drawer';
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -53,11 +63,17 @@ export function Modal({
     ref.current?.showModal();
   }, []);
   return (
-    <dialog className="desk" aria-label={title} ref={ref} onCancel={close}>
+    <dialog
+      className={variant === 'drawer' ? 'desk drawer' : 'desk'}
+      aria-label={title}
+      ref={ref}
+      onCancel={close}
+    >
       <div className="deskhead">
         <h2>{title}</h2>
-        <button className="alt" onClick={close}>
-          关闭
+        <button type="button" className="alt icon-only-btn" aria-label="关闭" onClick={close}>
+          <IconClose size={16} />
+          <span>关闭</span>
         </button>
       </div>
       {children}

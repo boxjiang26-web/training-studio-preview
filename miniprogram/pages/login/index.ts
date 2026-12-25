@@ -60,6 +60,7 @@ Page({
   },
 
   chooseCoach() {
+    if (this.data.dev && this.data.base.trim()) setApiBaseUrl(this.data.base);
     const app = getApp<StudioApp>();
     if (app) app.preferStudent = false;
     wx.reLaunch({ url: '/pages/coach/index' });

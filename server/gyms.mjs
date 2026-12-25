@@ -111,12 +111,13 @@ async function updateStaff(tx, session, body, resetPassword) {
   const userId = body.userId;
   check(Number.isSafeInteger(userId), '教职编号无效');
   const target = await tx.one(
-    `SELECT u.is_superadmin FROM gym_staff s JOIN users u ON u.id = s.user_id
+    `SELECT s.role, u.is_superadmin FROM gym_staff s JOIN users u ON u.id = s.user_id
      WHERE s.gym_id = ? AND s.user_id = ?`,
     gymId,
     userId,
   );
   check(target && !target.is_superadmin, '无法管理该账号', 403);
+  check(session.isSuperadmin || target.role !== 'gym_admin', '无法管理同级馆长账号', 403);
   if (resetPassword) {
     const otherGym = await tx.one(
       'SELECT id FROM gym_staff WHERE user_id = ? AND gym_id <> ?',
@@ -168,7 +169,10 @@ async function gymRoute(tx, session, route, body, isPost) {
   }
   if (route === '/api/gym/staff' && !isPost) {
     const rows = await tx.all(
-      `SELECT u.*, s.disabled AS staff_disabled, s.role FROM gym_staff s
+      `SELECT u.*, s.disabled AS staff_disabled, s.role,
+         (SELECT COUNT(*) FROM students st
+          WHERE st.gym_id = s.gym_id AND st.coach_user_id = u.id AND st.archived = 0) AS student_count
+       FROM gym_staff s
        JOIN users u ON u.id = s.user_id WHERE s.gym_id = ? ORDER BY s.id`,
       gymId,
     );
@@ -178,11 +182,17 @@ async function gymRoute(tx, session, route, body, isPost) {
         gymId,
         userId: row.id,
         role: row.role,
+        studentCount: Number(row.student_count),
         disabled: Boolean(row.disabled || row.staff_disabled),
       })),
     };
   }
   check(isPost, '接口不存在', 404);
+  if (route === '/api/gym/staff/create' || route === '/api/gym/staff/attach') {
+    const role = route === '/api/gym/staff/create' ? (body.role ?? 'coach') : body.role;
+    check(role === 'coach' || role === 'gym_admin', '教职角色无效');
+    check(session.isSuperadmin || role !== 'gym_admin', '仅平台管理员可设置馆长', 403);
+  }
   switch (route) {
     case '/api/gym/staff/attach': {
       const identifier = requiredText(body.identifier);

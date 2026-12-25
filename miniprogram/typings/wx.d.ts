@@ -152,7 +152,7 @@ declare namespace WechatMiniprogram {
     navigateTo(options: { url: string }): void;
     pageScrollTo?(options: { scrollTop: number; duration: number }): void;
     switchTab(options: { url: string }): void;
-    vibrateShort(options: { type: 'medium' }): void;
+    vibrateShort?(options: { type: 'heavy' | 'medium' | 'light' }): void;
     setClipboardData?(options: Callbacks & { data: string }): void;
     showToast(options: { title: string; icon: 'none' | 'success' }): void;
     showModal(options: {

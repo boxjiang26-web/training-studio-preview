@@ -7,12 +7,17 @@
   margin: 0 auto 24rpx;
   width: 132rpx;
   height: 132rpx;
-  line-height: 132rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 50%;
-  background: var(--accent-ring);
-  color: #102A16;
-  font-size: 80rpx;
-  font-weight: 700;
+  background: var(--accent-em);
+  color: #FFFFFF;
+}
+
+.seal-ico {
+  width: 64rpx;
+  height: 64rpx;
 }
 
 .hero .metric {

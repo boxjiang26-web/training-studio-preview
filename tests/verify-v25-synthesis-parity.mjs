@@ -21,9 +21,10 @@ async function verifyStaff(api, base, web, other, admin) {
   assert.equal(coach.phone, null);
   await admin('gym/staff/create', staff, 409);
   const deputy = { ...staff, username: 'v25-deputy', role: 'gym_admin', phone: '' };
-  const { staff: second } = await web('gym/staff/create', deputy);
+  await admin('gym/staff/create', deputy, 403);
+  const { staff: second } = await web('gym/staff/create', { ...deputy, role: 'coach' });
   assert.equal(second.phone, null);
-  await web('gym/staff/create', { ...deputy, username: 'v25-num', phone: staff.username }, 409);
+  await web('gym/staff/create', { ...staff, username: 'v25-num', phone: staff.username }, 409);
   const withPhone = { ...staff, username: 'v25-num', phone: ' 13800000025 ' };
   await admin('gym/staff/create', withPhone);
   await admin('gym/staff/create', { ...staff, username: '13800000025' }, 409);
@@ -117,7 +118,7 @@ async function verifyRoster({ api, web, mobile, admin, userId, deputyId, outside
   return { student, hidden };
 }
 
-async function verifyProgramming({ mobile, web, other, outside, student }) {
+async function verifyProgramming({ mobile, web, other, outside, student, hidden }) {
   const { exercise } = await mobile('exercises', { name: '前臂控制练习', muscles: ['前臂'] });
   assert.equal((await mobile('exercises')).exercises[0].id, exercise.id);
   const me = await mobile(roster);
@@ -147,6 +148,18 @@ async function verifyProgramming({ mobile, web, other, outside, student }) {
   assert.deepEqual((await mobile('distribute', distribution)).published, [student]);
   assert.deepEqual((await mobile('distribute', distribution)).skipped, [student]);
   await other('coach/distribute', distribution, 404);
+  const once = { template, day: '2026-12-28' };
+  for (const members of [undefined, [], [student, student], ['1'], [1.5], Array.from({ length: 201 }, (_, i) => i + 1)]) {
+    await mobile('distribute', { ...once, members }, 400);
+  }
+  await mobile('distribute', { ...once, members: [student], team }, 400);
+  for (const id of [outside, hidden]) {
+    await mobile('distribute', { ...once, members: [student, id] }, 403);
+  }
+  assert.deepEqual((await mobile('distribute', { ...once, members: [student] })).published, [student]);
+  const webBatch = { template, day: '2026-12-29', members: [student, hidden] };
+  assert.deepEqual((await web('coach/distribute', webBatch)).published, webBatch.members);
+  assert.deepEqual((await web('coach/resources')).teams, resources.teams);
   await mobile('teams/delete', { team });
   await mobile('templates/delete', { template });
   assert.deepEqual(await mobile('resources'), { teams: [], templates: [] });
@@ -166,13 +179,12 @@ async function verifyProgramming({ mobile, web, other, outside, student }) {
   assert.equal(report.overview.setCompletionPct, 50);
   assert.equal(report.overview.adherencePct, 100);
   assert.equal(report.overview.streakWeeks, 1);
-  assert.equal(report.overview.efficiencyIndex, null);
+  assert.deepEqual(report.liftHighlights, []);
   assert.equal(report.loadSeries[0].rpe, null);
   assert.deepEqual(report.milestones, []);
   const trend = await mobile(`analytics?student=${student}&range=week&day=${end}`);
   assert.equal(trend.personalRecords[0].value, item.qty);
-  assert.deepEqual(trend.radar, report.radar);
-  assert.equal(report.deduction.phase, 'rebuilding');
+  assert.deepEqual(trend.loadSeries, report.loadSeries);
 }
 
 async function verifyCycle({ mobile, admin, student, hidden }) {
@@ -203,9 +215,8 @@ async function verifySynthesis({ mobile, web }) {
   const { id: student } = await mobile('students', { name: '体能测试' });
   const report = 'synthesis' + range(student);
   const empty = await mobile(report);
-  assert.equal(empty.deduction.phase, 'rebuilding');
+  assert.deepEqual(empty.liftHighlights, []);
   assert.equal(empty.overview.volumeDeltaPct, null);
-  assert.equal(empty.overview.efficiencyDeltaPct, null);
   assert.equal(empty.weeklyRhythm[0].avgRpe, null);
   for (const [start, last] of [
     ['2026-02-29', end], [day, '2026-13-01'], [end, day], ['2024-01-01', '2025-01-01'], ['', end],
@@ -233,13 +244,13 @@ async function verifySynthesis({ mobile, web }) {
   await mobile('assessments/create', { ...test, unit: 'm', score: 0.25 });
   const sprint = { ...test, metric: '30米跑', condition: '站立', unit: '秒', score: 6 };
   await mobile('assessments/create', sprint);
-  await mobile('assessments/create', { ...sprint, day: end, score: 5.8 });
+  await mobile('assessments/create', { ...sprint, day: end, score: 5.96 });
   const result = await mobile(report);
   assert.deepEqual(result, await web('coach/student/synthesis' + range(student)));
   assert.deepEqual(result, await mobile(report));
   assert.equal(result.priorStartDay, '2026-12-07');
   assert.equal(result.priorEndDay, '2026-12-13');
-  const { overview, radar, deduction, muscleBalance, milestones, assessments } = result;
+  const { overview, liftHighlights, muscleBalance, milestones, assessments } = result;
   assert.equal(overview.totalVolumeKg, 400);
   assert.equal(overview.priorVolumeKg, 400);
   assert.equal(overview.volumeDeltaPct, 0);
@@ -249,28 +260,17 @@ async function verifySynthesis({ mobile, web }) {
   assert.equal(overview.plannedSets, 0);
   assert.equal(overview.activeDays, 1);
   assert.equal(overview.adherencePct, 50);
-  assert.ok(overview.efficiencyDeltaPct > 0);
-  assert.ok(overview.efficiencyIndex > overview.priorEfficiencyIndex);
-  assert.deepEqual(radar.map(row => row.key), [
-    'consistency', 'workCapacity', 'loadEfficiency', 'structuralBalance', 'performance',
-  ]);
-  for (const axis of radar) {
-    assert.ok([axis.current, axis.prior].every(score => score >= 0 && score <= 100));
-    assert.ok([axis.current, axis.prior].every(score => Number.isInteger(score * 10)));
-  }
-  assert.ok(radar[2].current > radar[2].prior);
-  assert.equal(deduction.phase, 'efficient_adaptation');
-  assert.ok(deduction.headline.length <= 40);
-  assert.ok(deduction.evidenceTags.length >= 2 && deduction.evidenceTags.length <= 4);
-  assert.ok(deduction.evidenceTags.includes('效率 +28.6%'));
-  assert.match(deduction.cards[0].summary, /\+28\.6%/);
-  assert.match(deduction.nonStrengthWins.join(' '), /耐受/);
-  assert.deepEqual(deduction.cards.map(card => card.kind), ['adaptation', 'balance', 'next_phase']);
+  assert.equal(liftHighlights.length, 4);
+  assert.equal(new Set(liftHighlights.map(row => row.name)).size, 4);
+  assert.deepEqual(liftHighlights.find(row => row.name === '杠铃卧推'), {
+    name: '杠铃卧推', kind: 'max_weight', unit: 'kg', reps: 8,
+    priorValue: 50, priorDay: '2026-12-07', currentValue: 50, currentDay: day, delta: 0,
+  });
+  assert.equal(liftHighlights.find(row => row.name === '俯卧撑').kind, 'max_reps');
   assert.equal(muscleBalance.ratios.pushSets, 7);
   assert.equal(muscleBalance.ratios.pushPullRatio, null);
   assert.equal(muscleBalance.ratios.pushPullStatus, '推偏多');
   assert.equal(muscleBalance.ratios.upperLowerStatus, '上肢偏多');
-  assert.match(deduction.cards[1].action, /背部|后链/);
   assert.deepEqual(muscleBalance.groups.map(row => row.group), ['腿部', '背部', '胸部', '肩部', '手臂', '核心']);
   const core = muscleBalance.groups[5];
   assert.deepEqual([core.prevDurationSec, core.durationSec, core.sharePct], [30, 30, 12.5]);
@@ -279,40 +279,49 @@ async function verifySynthesis({ mobile, web }) {
   assert.deepEqual([jump.count, jump.delta, jump.deltaPct], [2, 5, 20]);
   assert.deepEqual(jump.points.map(row => row.note), ['基线', '复测']);
   assert.ok(milestones.some(row => row.name === '垂直跳' && row.delta === 5));
-  assert.deepEqual(milestones.map(row => row.kind), ['assessment', 'assessment', 'exercise', 'exercise']);
-  assert.ok(milestones.some(row => row.name === '30米跑' && row.delta === -0.2));
+  assert.deepEqual(milestones.map(row => row.kind), ['assessment', 'assessment']);
+  assert.ok(milestones.some(row => row.name === '30米跑' && row.delta === -0.04));
+  const race = assessments.find(row => row.metric === sprint.metric);
+  assert.deepEqual([race.firstScore, race.latestScore, race.delta, race.deltaPct], [6, 5.96, -0.04, -0.7]);
   const trend = await mobile(`analytics?student=${student}&range=week&day=${end}`);
-  assert.deepEqual(trend.radar, radar);
+  for (const response of [trend, result]) {
+    assert.doesNotMatch(JSON.stringify(response), /"(radar|deduction|ratedOutput|priorEfficiencyIndex|efficiency\w*)":/);
+    assert.deepEqual(Object.keys(response.loadSeries[0]).sort(), ['day', 'label', 'rpe', 'sessions', 'sets', 'volumeKg']);
+  }
   assert.deepEqual(trend.loadSeries, result.loadSeries);
   assert.deepEqual(trend.muscleRatios, muscleBalance.ratios);
-  assert.deepEqual(trend.deduction, deduction);
+
+  const close = { ...sprint, metric: '400米跑', score: 65 };
+  await mobile('assessments/create', close);
+  await mobile('assessments/create', { ...close, day: end, score: 64.999 });
+  const tiny = (await mobile(report)).assessments.find(row => row.metric === close.metric);
+  assert.equal(tiny.delta, 0);
+  assert.equal(tiny.deltaPct, 0);
 
   await log('2026-12-21', 9);
   const tired = await mobile('synthesis' + range(student, '2026-12-21', '2026-12-27'));
-  assert.equal(tired.deduction.phase, 'fatigue_accumulation');
+  assert.equal(tired.overview.rpeDelta, 2);
   const oneDay = date => mobile('synthesis' + range(student, date, date));
   const bodyweight = [{ name: '俯卧撑', reps: 12 }, { name: '平板支撑', unit: '秒', reps: 45 }];
   await log('2026-12-22', 8, bodyweight);
   await log('2026-12-23', 8, bodyweight);
-  assert.equal((await oneDay('2026-12-23')).deduction.phase, 'steady_maintenance');
+  assert.ok((await oneDay('2026-12-23')).liftHighlights.every(row => row.delta === 0));
   await log('2026-12-24', 8, [...bodyweight, { name: '弹力带划船', reps: 8 }]);
   const progressive = await oneDay('2026-12-24');
   assert.equal(progressive.overview.totalVolumeKg, 0);
-  assert.equal(progressive.deduction.phase, 'progressive_overload');
-  assert.ok(progressive.radar[2].current > progressive.radar[2].prior);
+  assert.equal(progressive.liftHighlights.at(-1).priorValue, null);
   assert.equal(progressive.muscleBalance.ratios.pushPullStatus, '均衡');
   await log('2026-12-25', 7, [{ name: '硬拉', load: 60, reps: 5 }]);
   await log('2026-12-26', 7, [{ name: '硬拉', load: 65, reps: 5 }]);
   const heavier = await oneDay('2026-12-26');
   assert.equal(heavier.overview.rpeDelta, 0);
-  assert.ok(heavier.overview.efficiencyDeltaPct > 0);
-  assert.ok(heavier.radar[2].current > heavier.radar[2].prior);
+  assert.equal(heavier.overview.volumeDeltaPct, 8.3);
   assert.deepEqual(heavier.milestones.map(row => [row.metric, row.delta]), [['max_weight', 5]]);
   await log('2026-12-27', 7, [{ name: '硬拉', load: 65, reps: 8 }]);
   const moreReps = await oneDay('2026-12-27');
   assert.deepEqual(moreReps.milestones.map(row => row.metric), ['e1rm']);
   assert.ok(moreReps.milestones[0].delta > 0);
-  assert.equal(moreReps.radar.find(axis => axis.key === 'performance').current, 58.6);
+  assert.equal(moreReps.liftHighlights[0].kind, 'e1rm');
   const recent = await mobile('overview?day=2026-12-27');
   assert.deepEqual(recent.recentPrs.filter(row => row.id === student && row.exercise === '硬拉')
     .map(row => row.kind), ['e1rm']);
@@ -324,12 +333,28 @@ async function verifySynthesis({ mobile, web }) {
   const first = '2027-02-01';
   const short = await mobile('synthesis' + range(student, first, '2027-02-16'));
   assert.equal(short.loadSeries.length, 16);
-  assert.ok(short.loadSeries[1].efficiency > short.loadSeries[0].efficiency);
+  assert.equal(short.loadSeries[1].sets, 1);
   const long = await mobile('synthesis' + range(student, first, '2027-02-17'));
   assert.deepEqual(long.loadSeries.map(row => row.sessions), [7, 7, 3]);
   assert.equal(long.overview.streakWeeks, 3);
   assert.ok(long.milestones.some(row => row.kind === 'exercise' && row.value === 47));
   assert.ok(long.milestones.length <= 4);
+  const month = await mobile('synthesis' + range(student, first, '2027-02-28'));
+  assert.deepEqual(month.liftHighlights, [{
+    name: '平板支撑', kind: 'max_duration', unit: '秒', reps: null,
+    priorDay: first, priorValue: 31, currentDay: '2027-02-17', currentValue: 47, delta: 16,
+  }]);
+
+  await log('2027-03-01', 7, [{ name: '硬拉', load: 70, reps: 5 }]);
+  await log('2027-03-21', 7, [{
+    name: '硬拉',
+    setLogs: [3, 6, 4].map(reps => ({ done: true, weight: 75, unit: 'kg', reps })),
+  }]);
+  const march = await mobile('synthesis' + range(student, '2027-03-01', '2027-03-31'));
+  assert.deepEqual(march.liftHighlights, [{
+    name: '硬拉', kind: 'max_weight', unit: 'kg', reps: 6,
+    priorDay: '2027-03-01', priorValue: 70, currentDay: '2027-03-21', currentValue: 75, delta: 5,
+  }]);
 }
 
 export default async function verify(api, base) {

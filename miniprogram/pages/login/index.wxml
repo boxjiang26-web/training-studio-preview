@@ -18,9 +18,9 @@
           <view class="role-title">我是教练 / 馆长</view>
           <text wx:if="{{hasCoach}}" class="role-tag-inv">已登录</text>
         </view>
-        <view class="role-desc-inv">现场带课 · 排课编排 · 趋势报告 · 团队管理</view>
+        <view class="role-desc-inv">现场带课 · 排课编排 · 阶段报告 · 团队管理</view>
       </view>
-      <view class="role-arrow-inv">›</view>
+      <view class="role-arrow-inv"><view class="ico ico-lg ico-chevron-right"></view></view>
     </view>
   </view>
 
@@ -31,9 +31,9 @@
           <view class="role-title-plain">我是学员</view>
           <text wx:if="{{hasGym}}" class="pill green">已绑定</text>
         </view>
-        <view class="muted space-sm">微信登录 · 查看训练成果与成长战报</view>
+        <view class="muted space-sm">微信登录 · 查看训练成果与阶段小结</view>
       </view>
-      <view class="role-arrow">{{role === 'student' ? '⌄' : '›'}}</view>
+      <view class="role-arrow"><view class="ico ico-lg {{role === 'student' ? 'ico-chevron-down' : 'ico-chevron-right'}}"></view></view>
     </view>
   </view>
 
@@ -59,7 +59,10 @@
   </block>
 
   <view class="portal-foot">
-    <button class="link muted-link" bindtap="toggleDev">开发联调设置 {{dev ? '−' : '＋'}}</button>
+    <button class="link muted-link dev-toggle" bindtap="toggleDev">
+      <text>开发联调设置</text>
+      <view class="ico ico-sm {{dev ? 'ico-minus' : 'ico-plus'}}"></view>
+    </button>
     <view wx:if="{{dev}}" class="card space">
       <view class="muted">服务器地址（仅填可信服务）</view>
       <input class="space-sm" value="{{base}}" data-key="base" bindinput="edit" maxlength="200" />

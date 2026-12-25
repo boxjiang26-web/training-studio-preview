@@ -179,9 +179,6 @@ export default async function verify(api, base) {
     assert.equal(page.data.password, '');
     assert.equal(page.data.roster?.students.length, 1, page.data.error);
     await page.loadDay(page.data.roster.students[0]);
-    page.quickReady({ currentTarget: { dataset: { level: 'tired' } } });
-    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
-    assert.equal(page.data.readyLevel, 'tired');
     const { id: unboundId } = await coach('students', { name: '未绑学员' });
     await page.loadRoster();
     const unboundLearner = page.data.roster.students.find(s => s.id === unboundId);
@@ -238,23 +235,73 @@ export default async function verify(api, base) {
     page.saveTest();
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.ok(page.data.state.recentAssessmentMetrics.some(m => m.metric === '纵跳' && m.condition === '无摆臂'));
-    page.toggleSummary();
+
+    // V2.6 P0-1: Lossless draft editing preserves setTargets, method, groupId, tempo & allows empty qty while typing.
+    const complexDay = '2026-12-29';
+    await coach('draft', {
+      student: unboundId,
+      day: complexDay,
+      rev: 0,
+      items: [
+        {
+          name: '杠铃高杠深蹲', sets: 2, qty: 8, unit: '次', loadUnit: 'kg', load: 60, tempo: '3010',
+          method: 'superset', groupId: 'a',
+          setTargets: [{ qty: 10, load: 40, warmup: true }, { qty: 6, load: 60, targetRpe: 8 }],
+        },
+        {
+          name: '俯卧撑', sets: 2, qty: 12, unit: '次', loadUnit: '自重',
+          method: 'superset', groupId: 'a',
+        },
+      ],
+    });
+    page.setData({ day: complexDay });
+    await page.loadDay(page.data.learner);
+    assert.ok(page.data.draftItems[0].structureBadges.some(b => b.includes('超级组')));
+    assert.ok(page.data.draftItems[0].structureBadges.some(b => b.includes('逐组目标')));
+    page.editDraftField({ currentTarget: { dataset: { index: 0, key: 'qtyText' } }, detail: { value: '' } });
+    assert.equal(page.data.draftItems[0].qtyText, '');
+    page.editDraftField({ currentTarget: { dataset: { index: 0, key: 'qtyText' } }, detail: { value: '12' } });
+    page.editDraftNum({ currentTarget: { dataset: { index: 0, key: 'sets', delta: 1 } } });
+    page.saveDraft({ currentTarget: { dataset: { publish: '0' } } });
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
-    page.setData({ summaryExplanation: '动作稳定', summaryNextStep: '观察落地' });
-    page.createSummary();
+    assert.equal(page.data.error, '');
+    const preservedDraft = (await coach(`day?student=${unboundId}&day=${complexDay}`)).draft.items[0];
+    assert.equal(preservedDraft.method, 'superset');
+    assert.equal(preservedDraft.groupId, 'a');
+    assert.equal(preservedDraft.tempo, '3010');
+    assert.equal(preservedDraft.qty, 12);
+    assert.equal(preservedDraft.sets, 3);
+    assert.equal(preservedDraft.setTargets.length, 3);
+    assert.equal(preservedDraft.setTargets[0].warmup, true);
+    assert.equal(preservedDraft.setTargets[1].load, 60);
+
+    // V2.6 P0-2: Ephemeral batch distribute sends members directly without creating junk teams.
+    await coach('coach/templates/create', { name: '无痕分发模板', student: unboundId, day: complexDay });
+    await page.loadResources();
+    const teamsBefore = page.data.teams.length;
+    page.setData({ distTemplateIndex: 0, distDay: '2026-12-31', distSelectedIds: [unboundId] });
+    page.batchDistribute();
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
-    assert.ok(page.data.summaryResult?.summaryText.includes('纵跳'));
-    assert.ok(page.data.summaryResult?.summaryText.includes('观察落地'));
-    // V2.5 mobile coach parity: overview tab, plan editor sub-tab, visual synthesis report sub-tab.
+    assert.equal(page.data.error, '');
+    await page.loadResources();
+    assert.equal(page.data.teams.length, teamsBefore);
+
+    // V2.6 Editorial WYSIWYG Report sub-tab (no radar/deduction, supports biweek range & liftHighlights).
     page.switchSubTab({ currentTarget: { dataset: { sub: 'report' } } });
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(page.data.error, '');
-    assert.equal(page.data.synthesis?.radar.length, 5);
-    assert.ok(page.data.synthesis?.deduction?.phaseLabel);
+    assert.ok(page.data.synthesis && Array.isArray(page.data.synthesis.liftHighlights));
+    assert.equal('radar' in page.data.synthesis, false);
+    assert.equal('deduction' in page.data.synthesis, false);
+    assert.ok(page.data.editorial);
+    page.pickReportRange({ currentTarget: { dataset: { range: 'biweek' } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.reportRange, 'biweek');
     page.switchTab({ currentTarget: { dataset: { tab: 'overview' } } });
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(page.data.error, '');
     assert.ok(page.data.overview && page.data.overview.totalStudents >= 2);
+    assert.ok(Array.isArray(page.data.painAlertViews));
   } finally {
     hooks.deregister();
     delete globalThis.Page;

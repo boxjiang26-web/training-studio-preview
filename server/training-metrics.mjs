@@ -34,13 +34,17 @@ export function plannedSetsFor(kind, items) {
 
 export function sessionBests(items, logs, sets, { measuredOnly = false } = {}) {
   const bests = new Map();
-  function update(item, kind, value) {
+  function update(item, kind, value, reps = null) {
     const exercise = item.name;
     if (!(value > 0)) return;
     const key = JSON.stringify([exercise, kind]);
     const [unit, metric] = metrics[kind];
-    if (value > (bests.get(key)?.value ?? 0)) {
-      bests.set(key, { exercise, rawName: item.rawName ?? exercise, kind, value, unit, metric });
+    const previous = bests.get(key);
+    if (!previous || value > previous.value ||
+        (measuredOnly && value === previous.value && reps > previous.reps)) {
+      const record = { exercise, rawName: item.rawName ?? exercise, kind, value, unit, metric };
+      if (measuredOnly) record.reps = reps;
+      bests.set(key, record);
     }
   }
   items.forEach((item, i) => {
@@ -54,8 +58,8 @@ export function sessionBests(items, logs, sets, { measuredOnly = false } = {}) {
       } else if (entry.weight > 0) {
         if (item.unit !== '次' || (!(entry.reps > 0) && !(item.adHoc && entry.reps == null))) continue;
         const kg = entry.weight * (entry.unit === 'lb' ? LB_TO_KG : 1);
-        update(item, 'e1rm', calculateEpley1RM(kg, entry.reps));
-        update(item, 'max_weight', Number(kg.toFixed(2)));
+        update(item, 'e1rm', calculateEpley1RM(kg, entry.reps), reps);
+        update(item, 'max_weight', Number(kg.toFixed(2)), reps);
       } else {
         update(item, 'max_reps', reps);
       }

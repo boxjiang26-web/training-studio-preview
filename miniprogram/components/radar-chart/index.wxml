@@ -1,4 +1,0 @@
-<view class="radar-box">
-  <canvas id="drawing" wx:if="{{!canvasError}}" class="radar-canvas" type="2d" />
-  <button wx:if="{{canvasError}}" class="retry" bindtap="retryCanvas">加载失败，点此重试</button>
-</view>

@@ -6,8 +6,8 @@ import {
   ActivityRingSvg,
   HealthBarChart,
   HealthLineChart,
-  RadarComparisonSvg,
 } from './health-charts';
+import { IconChevronRight, IconFileText } from './icons';
 import { groupRecords } from '../../shared/record-groups';
 import { metricNames } from './personal-record';
 
@@ -18,13 +18,6 @@ interface PanelProps {
   today: string;
   version: number;
   onOpenReport?: () => void;
-}
-
-function phaseClass(tone: AnalyticsResponse['deduction']['phaseTone']): string {
-  if (tone === 'good') return 'pill good';
-  if (tone === 'warn') return 'pill warn';
-  if (tone === 'info') return 'pill';
-  return 'pill neutral';
 }
 
 function StrengthCard({ data }: { data: AnalyticsResponse }) {
@@ -39,8 +32,8 @@ function StrengthCard({ data }: { data: AnalyticsResponse }) {
   return (
     <section className="health-card">
       <div className="health-head">
-        <h3>动作表现与个人里程碑</h3>
-        <small>含力量、次数与维持时长</small>
+        <h3>动作表现与个人纪录</h3>
+        <small>负重、次数与维持时长</small>
       </div>
       {exercises.length > 0 && (
         <label className="exercise-choice">
@@ -69,9 +62,9 @@ function StrengthCard({ data }: { data: AnalyticsResponse }) {
         <small>暂无个人纪录</small>
       ) : (
         <ul className="record-list">
-          {groups.slice(current * 3, current * 3 + 3).map(({ exercise, records }) => (
-            <li key={exercise}>
-              <strong>{exercise}</strong>
+          {groups.slice(current * 3, current * 3 + 3).map(({ exercise: name, records }) => (
+            <li key={name}>
+              <strong>{name}</strong>
               <div className="best-metrics">
                 {records.map((record) => (
                   <div key={record.kind}>
@@ -131,7 +124,8 @@ function formatMuscleDelta(
   }
   if (metric === 'volume') {
     if (row.volumeDeltaPct == null) return row.volumeKg > 0 ? '上期 0' : '—';
-    return row.volumeDeltaPct === 0 ? '持平' : `${row.volumeDeltaPct > 0 ? '+' : ''}${row.volumeDeltaPct}%`;
+    const pct = Number(row.volumeDeltaPct.toFixed(1));
+    return pct === 0 ? '持平' : `${pct > 0 ? '+' : ''}${pct}%`;
   }
   if (!row.prevDurationSec && row.durationSec > 0) return '上期 0';
   return row.durationDeltaSec === 0 ? '持平' : `${row.durationDeltaSec > 0 ? '+' : ''}${row.durationDeltaSec} 秒`;
@@ -169,17 +163,17 @@ function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
   return (
     <section className="health-card muscle-card" aria-label="肌群横向对比">
       <div className="health-head">
-        <h3>肌群结构均衡对比（本期 vs 上期）</h3>
+        <h3>训练部位分布（本期 vs 上期）</h3>
         <Segments<MuscleMetric> label="对比指标" value={activeMetric} onChange={setMetric} options={options} />
       </div>
       {ratios && (ratios.pushSets > 0 || ratios.pullSets > 0 || ratios.upperSets > 0 || ratios.lowerSets > 0) && (
         <div className="ratio-strip">
           <span className={ratios.pushPullStatus === '均衡' ? 'pill good' : 'pill warn'}>
-            推/拉比 {ratios.pushPullRatio != null ? `${ratios.pushPullRatio}:1` : `${ratios.pushSets}/${ratios.pullSets}`} ·{' '}
+            推拉比 {ratios.pushPullRatio != null ? `${ratios.pushPullRatio}:1` : `${ratios.pushSets}/${ratios.pullSets}`} ·{' '}
             {ratios.pushPullStatus}
           </span>
           <span className={ratios.upperLowerStatus === '均衡' ? 'pill good' : 'pill warn'}>
-            上/下肢比{' '}
+            上下肢比{' '}
             {ratios.upperLowerRatio != null ? `${ratios.upperLowerRatio}:1` : `${ratios.upperSets}/${ratios.lowerSets}`} ·{' '}
             {ratios.upperLowerStatus}
           </span>
@@ -187,7 +181,7 @@ function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
         </div>
       )}
       {!groups.length ? (
-        <small>本期暂无已完成训练记录</small>
+        <small>本期暂无已完成训练</small>
       ) : (
         <div className="muscle-bars">
           {groups.map((row: MuscleComparison) => {
@@ -240,73 +234,31 @@ function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
 
 function SummaryCards({ data, onOpenReport }: { data: AnalyticsResponse; onOpenReport?: () => void }) {
   const ring = data.weeklyRing;
-  const deduction = data.deduction;
-  const efficiencySeries = (data.loadSeries ?? [])
-    .filter((pt) => pt.efficiency != null)
-    .map((pt) => ({ day: pt.day, value: pt.efficiency as number }));
 
   return (
     <>
-      {deduction && (
-        <div className="synthesis-strip" role="region" aria-label="体能状态速览">
-          <div className="synthesis-strip-main">
-            <span className={phaseClass(deduction.phaseTone)}>{deduction.phaseLabel}</span>
-            <div className="synthesis-chips">
-              {deduction.evidenceTags.map((tag) => (
-                <span key={tag} className="pill neutral">
-                  {tag}
-                </span>
-              ))}
-              {deduction.nonStrengthWins.slice(0, 2).map((win) => (
-                <span key={win} className="pill good">
-                  {win}
-                </span>
-              ))}
-            </div>
-          </div>
-          {onOpenReport && (
-            <button type="button" className="alt" onClick={onOpenReport}>
-              可视化推演报告 / PDF ›
-            </button>
-          )}
-        </div>
-      )}
-
       <MuscleComparisonCard data={data} />
 
       <div className="analytics-grid">
-        <section className="health-card" aria-label="多维体能自比雷达">
-          <div className="health-head">
-            <h3>多维体能自比</h3>
-            <small>本期 vs 上期 · 不止看最大重量</small>
-          </div>
-          <RadarComparisonSvg axes={data.radar ?? []} />
-          <div className="radar-scores">
-            {(data.radar ?? []).map((axis) => {
-              const diff = axis.current - axis.prior;
-              return (
-                <div key={axis.key} className="radar-score-pill">
-                  <small>{axis.label}</small>
-                  <b>{axis.current}</b>
-                  <span className={diff > 0 ? 'delta-up' : diff < 0 ? 'delta-down' : ''}>
-                    {diff === 0 ? '持平' : `${diff > 0 ? '+' : ''}${diff}`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
         <section className="health-card">
           <div className="health-head">
-            <h3>本周训练闭环</h3>
-            {data.streakWeeks > 0 ? (
-              <span className="pill good">连续达标 {data.streakWeeks} 周</span>
-            ) : (
-              <span className="pill neutral">
-                本周 {ring.completedSessions}/{ring.weeklyGoal} 次
-              </span>
-            )}
+            <h3>本周出勤闭环</h3>
+            <div className="pills">
+              {data.streakWeeks > 0 ? (
+                <span className="pill good">连续达标 {data.streakWeeks} 周</span>
+              ) : (
+                <span className="pill neutral">
+                  本周 {ring.completedSessions}/{ring.weeklyGoal} 次
+                </span>
+              )}
+              {onOpenReport && (
+                <button type="button" className="alt btn-with-icon" onClick={onOpenReport}>
+                  <IconFileText size={15} />
+                  <span>生成发给学员的报告</span>
+                  <IconChevronRight size={14} />
+                </button>
+              )}
+            </div>
           </div>
           <div className="weekly-rings">
             <ActivityRingSvg label="课次" percent={ring.sessionPct} innerPercent={ring.setPct} />
@@ -334,8 +286,8 @@ function SummaryCards({ data, onOpenReport }: { data: AnalyticsResponse; onOpenR
 
         <section className="health-card">
           <div className="health-head">
-            <h3>训练容量、RPE 与负荷效率</h3>
-            <small>同等强度产出越高 = 体能越稳</small>
+            <h3>训练量与课后吃力感</h3>
+            <small>场次总吨位与 RPE（1–10）</small>
           </div>
           <div className="load-charts">
             <HealthBarChart label="场次总吨位" unit="kg" points={data.volumeSeries} />
@@ -345,14 +297,6 @@ function SummaryCards({ data, onOpenReport }: { data: AnalyticsResponse; onOpenR
               points={data.rpeSeries}
               domain={[1, 10]}
               accent="orange"
-            />
-          </div>
-          <div className="efficiency-subchart">
-            <HealthLineChart
-              label="负荷效率指数（单位 RPE 产出）"
-              unit=""
-              points={efficiencySeries}
-              accent="ring"
             />
           </div>
         </section>

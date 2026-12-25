@@ -1,9 +1,9 @@
 {
   "pages": [
     "pages/login/index",
-    "pages/today/index",
     "pages/progress/index",
     "pages/profile/index",
+    "pages/today/index",
     "pages/workout-complete/index",
     "pages/exercise-detail/index",
     "pages/coach/index"
@@ -24,12 +24,6 @@
     "selectedColor": "@tabSelectedColor",
     "borderStyle": "@tabBorderStyle",
     "list": [
-      {
-        "pagePath": "pages/today/index",
-        "text": "今日",
-        "iconPath": "assets/tab-today.png",
-        "selectedIconPath": "assets/tab-today-active.png"
-      },
       {
         "pagePath": "pages/progress/index",
         "text": "成果",

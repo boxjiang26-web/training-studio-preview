@@ -81,9 +81,10 @@ async function createGym(page) {
 async function manageGym(page) {
   await login(page, 'm2-admin');
   await expect(button(page, '别名管理')).toHaveCount(0);
-  await expect(button(page, '+ 新建 / 管理教练账号')).toBeVisible();
-  await button(page, '+ 新建 / 管理教练账号').click();
+  await expect(button(page, '新建 / 管理教练账号')).toBeVisible();
+  await button(page, '新建 / 管理教练账号').click();
   const dialog = page.getByRole('dialog', { name: '场馆管理' });
+  await expect(dialog.getByRole('combobox', { name: '角色' })).toHaveCount(0);
   await dialog.getByLabel('场馆口号').fill('一起进步');
   await dialog.getByLabel('默认周目标').fill('4');
   await button(dialog, '保存场馆设置').click();
@@ -96,6 +97,7 @@ async function manageGym(page) {
     await dialog.getByLabel('初始密码').fill(password);
     await button(dialog, '创建账号').click();
     await expect(dialog.getByRole('article').filter({ hasText: name })).toContainText('在职');
+    await expect(dialog.getByRole('article').filter({ hasText: name })).toContainText('带教 0 人');
   }
   const temp = dialog.getByRole('article').filter({ hasText: '教练C' });
   page.once('dialog', (dialog) => dialog.accept());
@@ -229,7 +231,7 @@ async function verifyOverview(page) {
   await expect(overview.locator('.kpi-card')).toHaveCount(4);
   await expect(overview.getByRole('img', { name: '本周闭环率 50%' })).toBeVisible();
   await expect(overview.locator('.kpi-progress')).toHaveText('1 · 待练 0');
-  await expect(overview.locator('.kpi-risk')).toHaveText('5');
+  await expect(overview.locator('.kpi-risk')).toHaveText('3');
   await expect(overview.locator('.kpi-pr')).toHaveText('4');
   await expect(wall.locator('.record-wall button')).toHaveCount(4);
   await expect(wall.getByRole('button', { name: /查看全部/ })).toHaveCount(0);
@@ -249,19 +251,17 @@ async function verifyOverview(page) {
     } else {
       await expect(alerts).toContainText('暂无断练满 ' + days + ' 天的学员');
       await expect(idleChip).toHaveCount(0);
-      await expect(overview.locator('.kpi-risk')).toHaveText('4');
+      await expect(overview.locator('.kpi-risk')).toHaveText('2');
     }
   }
   await idleChip.click();
   await expect(page.locator('.workspace-head h2')).toHaveText(idle);
   await button(page, '表现趋势').click();
-  await expect(page.locator('.chart-empty')).toHaveCount(4);
+  await expect(page.locator('.chart-empty')).toHaveCount(3);
   const day = page.getByLabel('训练日期', { exact: true });
   for (const [title, value, expectedDay] of [
     ['高 RPE', 'RPE 9', previous],
     ['疼痛 ≥4/10', '左膝 4/10', today],
-    ['今日低状态', '恢复 2/5', today],
-    ['主客观偏差', '实绩稳定', today],
   ]) {
     const strip = alerts.locator('.alert-strip').filter({ hasText: title });
     await strip.getByRole('button').filter({ hasText: value }).click();
@@ -298,13 +298,13 @@ async function verifyAnalytics(page, student) {
     else await button(page, '表现趋势').click();
     assert.equal((await response).status(), 200);
     await expect(button(panel, period)).toHaveAttribute('aria-pressed', 'true');
-    await expect(panel.locator('.health-card')).toHaveCount(5);
+    await expect(panel.locator('.health-card')).toHaveCount(4);
     await expect(panel.locator('.highlights')).toHaveCount(0);
     await expect(panel.getByText('晨起恢复、伤痛与体能测评')).toHaveCount(0);
-    await expect(panel.getByRole('region', { name: '体能状态速览' })).toBeVisible();
-    await expect(panel.getByRole('region', { name: '多维体能自比雷达' })).toBeVisible();
+    await expect(panel.getByRole('region', { name: '体能状态速览' })).toHaveCount(0);
+    await expect(panel.getByRole('region', { name: '多维体能自比雷达' })).toHaveCount(0);
     await expect(panel.getByRole('region', { name: '肌群横向对比' })).toBeVisible();
-    await expect(panel.locator('svg[role="slider"]')).toHaveCount(4);
+    await expect(panel.locator('svg[role="slider"]')).toHaveCount(3);
     await expect(panel.getByRole('img', { name: '课次 100%，组数 100%' })).toBeVisible();
     if (range === 'month') {
       const muscleCard = panel.getByRole('region', { name: '肌群横向对比' });
@@ -370,7 +370,7 @@ async function verifyAnalytics(page, student) {
   await exercise.selectOption(squat);
   await expect(strength).toHaveAttribute('aria-valuetext', today + ' · 96 kg');
   const axes = panel.locator('.chart-axis span');
-  await expect(axes).toHaveCount(8);
+  await expect(axes).toHaveCount(6);
   assert.ok(
     await axes.evaluateAll((labels) =>
       labels.every(
@@ -378,7 +378,7 @@ async function verifyAnalytics(page, student) {
       ),
     ),
   );
-  await expect(panel.getByRole('slider', { name: '负荷效率指数（单位 RPE 产出）' })).toBeVisible();
+  await expect(panel.getByRole('slider', { name: '负荷效率指数（单位 RPE 产出）' })).toHaveCount(0);
   await button(page, '历次测评').click();
   const measurement = page.locator('.assessment-history tr').filter({ hasText: today });
   await button(measurement, '修正').click();
@@ -386,16 +386,28 @@ async function verifyAnalytics(page, student) {
   await button(measurement, '保存成绩').click();
   await expect(page.locator('.assessment-history')).toContainText('+7');
 
-  // Verify unified visual Training Report & Synthesis Modal + PDF/PNG export controls
-  await button(page, '训练报告与推演').click();
-  const reportDialog = page.getByRole('dialog', { name: '训练报告与推演' });
-  await expect(reportDialog.getByRole('region', { name: '体能推演结论' })).toBeVisible();
-  await expect(reportDialog.getByRole('img', { name: /五维体能自比雷达/ })).toBeVisible();
-  await expect(reportDialog.getByRole('img', { name: '负荷与 RPE 双轴趋势图' })).toBeVisible();
-  await expect(reportDialog.getByRole('img', { name: '周出勤节律图' })).toBeVisible();
-  await expect(reportDialog).toContainText('+7 cm');
+  // V2.6 WYSIWYG Editorial Training Report Modal (zero radar / zero AI boilerplate)
+  await button(page, '阶段训练报告').click();
+  const reportDialog = page.getByRole('dialog', { name: '阶段训练报告' });
+  const sheet = reportDialog.locator('.editorial-sheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText(athlete + ' · 阶段小结');
+  await expect(sheet).toContainText('+7 cm');
+  await expect(sheet).toContainText(squat);
+  await expect(sheet).not.toContainText('负荷效率');
+  await expect(sheet).not.toContainText('多维体能');
+  await expect(sheet.locator('.editorial-voice')).toHaveCount(0);
+  await expect(sheet).not.toContainText('训练部位分布');
+  await reportDialog.getByLabel('附带训练部位分布条').check();
+  await expect(sheet).toContainText('训练部位分布');
+  await reportDialog.getByLabel('主责教练手记（置顶展示）').fill('下肢发力更稳，下阶段加 2.5kg。');
+  await expect(sheet.locator('.editorial-voice')).toContainText('下肢发力更稳');
+  await expect(button(reportDialog, '导出微信长图 (PNG)')).toBeVisible();
+  await button(reportDialog, '导出微信长图 (PNG)').click();
+  await expect(reportDialog).toContainText('已导出长图');
   await expect(button(reportDialog, '导出 PDF 报告')).toBeVisible();
-  await expect(button(reportDialog, '导出高清长图 (PNG)')).toBeVisible();
+  await button(reportDialog, '导出 PDF 报告').click();
+  await expect(reportDialog).toContainText('已导出 PDF 报告');
   await button(reportDialog, '关闭').click();
 }
 

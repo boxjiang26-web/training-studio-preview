@@ -1,8 +1,9 @@
 import type { WorkoutCompletion } from './navigation';
 import type {
+  LiftHighlight,
   ReportRecipient,
   SessionPr,
-  SynthesisRadarAxis,
+  SynthesisAssessment,
   TrainingSynthesisResponse,
   TrendPoint,
 } from './types';
@@ -407,92 +408,147 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
 }
 
 export const REPORT_POSTER_WIDTH = 750;
-export const REPORT_POSTER_HEIGHT = 1480;
+export const REPORT_POSTER_HEIGHT = 1280;
 
-export function drawRadarChart(
-  ctx: Context,
-  width: number,
-  height: number,
-  axes: SynthesisRadarAxis[],
-  theme: Theme,
-): void {
-  if (!(width > 0 && height > 0) || !axes.length) return;
-  const palette = getThemePalette(theme);
-  const cx = width / 2;
-  const cy = height / 2 + 4;
-  const radius = Math.min(width, height) * 0.31;
-  const count = axes.length;
-  const vertex = (index: number, val: number): [number, number] => {
-    const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
-    const dist = (clamp(val, 0, 100) / 100) * radius;
-    return [cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist];
+export interface SynthesisPosterOptions {
+  theme: Theme;
+  coachNote: string;
+  recipient: ReportRecipient;
+  includeMuscles?: boolean;
+}
+
+const MUSCLE_SWATCHES_LIGHT = ['#16A34A', '#1C1C1E', '#475569', '#64748B', '#94A3B8', '#CBD5E1'];
+const MUSCLE_SWATCHES_DARK = ['#30D158', '#E5E7EB', '#94A3B8', '#64748B', '#475569', '#334155'];
+
+function isTimedRaceAssessment(row: Pick<SynthesisAssessment, 'metric' | 'unit'>): boolean {
+  return (
+    /^(秒|s|ms|毫秒|分|min)$/i.test(row.unit) &&
+    /跑|冲刺|折返|游泳|用时|耗时|反应|\d+\s*(米|m)/i.test(row.metric)
+  );
+}
+
+function fmtNum(value: number | null | undefined, digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const rounded = Number(value.toFixed(digits));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function fmtSigned(value: number | null | undefined, unit = '', digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return '';
+  let d = digits;
+  if (d < 2 && value !== 0 && Math.abs(value) < 0.1) d = 2;
+  const rounded = Number(value.toFixed(d));
+  if (Object.is(rounded, -0) || rounded === 0) return '';
+  return `${rounded > 0 ? '+' : ''}${rounded}${unit ? ' ' + unit : ''}`;
+}
+
+function fmtAssessmentDelta(row: SynthesisAssessment): { text: string; improved: boolean } {
+  if (row.count < 2) return { text: '首次', improved: false };
+  const race = isTimedRaceAssessment(row);
+  const delta = Number(row.delta.toFixed(race ? 2 : 1));
+  if (Object.is(delta, -0) || delta === 0) return { text: '持平', improved: false };
+  if (race) {
+    return {
+      text: delta < 0 ? `快 ${Math.abs(delta)} ${row.unit}` : `慢 ${delta} ${row.unit}`,
+      improved: delta < 0,
+    };
+  }
+  return {
+    text: `${delta > 0 ? '+' : ''}${delta} ${row.unit}`,
+    improved: delta > 0,
   };
+}
 
-  ctx.save();
-  ctx.clearRect(0, 0, width, height);
-  ctx.strokeStyle = palette.secondary;
-  ctx.lineWidth = 1;
-  for (const level of [25, 50, 75, 100]) {
-    ctx.globalAlpha = 0.22;
-    ctx.beginPath();
-    axes.forEach((_, i) => {
-      const [x, y] = vertex(i, level);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.stroke();
+function fmtLiftRow(lift: LiftHighlight): {
+  sub: string;
+  before: string | null;
+  after: string;
+  deltaText: string;
+  positive: boolean;
+} {
+  const before = lift.priorValue != null ? fmtNum(lift.priorValue, 1) : null;
+  const after = `${fmtNum(lift.currentValue, 1)} ${lift.unit}`;
+  const dateSub = lift.priorDay ? `${lift.priorDay.slice(5)} → ${lift.currentDay.slice(5)}` : lift.currentDay.slice(5);
+  const kindSub = lift.kind === 'max_duration'
+    ? '单组最长'
+    : lift.kind === 'max_reps'
+      ? '单组最多'
+      : lift.reps
+        ? `最佳 ${lift.reps} 次`
+        : '最佳负重';
+  const sub = `${kindSub} · ${dateSub}`;
+  if (lift.priorValue == null) {
+    return { sub, before, after, deltaText: '首次', positive: false };
   }
-  axes.forEach((axis, i) => {
-    const [x, y] = vertex(i, 100);
-    ctx.globalAlpha = 0.22;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    const [lx, ly] = vertex(i, 130);
-    const align: Context['textAlign'] = Math.abs(lx - cx) < 10 ? 'center' : lx > cx ? 'left' : 'right';
-    label(ctx, `${axis.label} ${axis.current}`, lx, ly, Math.max(11, Math.min(13, width * 0.036)), palette.secondary, align, 600);
-  });
+  const deltaText = fmtSigned(lift.delta, lift.unit, 1) || '持平';
+  return { sub, before, after, deltaText, positive: (lift.delta ?? 0) > 0 };
+}
 
-  if (axes.some(item => item.prior > 0)) {
-    ctx.beginPath();
-    axes.forEach((item, i) => {
-      const [x, y] = vertex(i, item.prior);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.globalAlpha = 0.14;
-    ctx.fillStyle = palette.secondary;
-    ctx.fill();
-    ctx.globalAlpha = 0.55;
-    ctx.strokeStyle = palette.secondary;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
-
+function outlineBox(
+  ctx: Context, x: number, y: number, w: number, h: number, radius: number, fill: string, stroke: string,
+): void {
+  const r = Math.min(radius, w / 2, h / 2);
   ctx.beginPath();
-  axes.forEach((item, i) => {
-    const [x, y] = vertex(i, item.current);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
+  ctx.moveTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
   ctx.closePath();
-  ctx.globalAlpha = 0.24;
-  ctx.fillStyle = palette.strength;
+  ctx.fillStyle = fill;
   ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = palette.strength;
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
+}
 
-  axes.forEach((item, i) => {
-    const [x, y] = vertex(i, item.current);
-    disc(ctx, x, y, 4, palette.strength);
-  });
-  ctx.restore();
+function wrapNoteLines(ctx: Context, text: string, maxWidth: number, maxLines = 8): string[] {
+  const lines: string[] = [];
+  for (const para of text.split(/\r?\n/)) {
+    let line = '';
+    for (const ch of Array.from(para)) {
+      if (ctx.measureText(line + ch).width > maxWidth && line) {
+        lines.push(line);
+        line = ch;
+        if (lines.length >= maxLines) return lines;
+      } else {
+        line += ch;
+      }
+    }
+    if (line) {
+      lines.push(line);
+      if (lines.length >= maxLines) return lines;
+    }
+  }
+  return lines;
+}
+
+export function computeReportPosterHeight(
+  report: TrainingSynthesisResponse,
+  opts: Pick<SynthesisPosterOptions, 'coachNote' | 'includeMuscles'>,
+): number {
+  const pad = 44;
+  const note = (opts.coachNote || '').trim();
+  const estNoteLines = note
+    ? Math.min(8, note.split(/\r?\n/).reduce((sum, p) => sum + Math.max(1, Math.ceil(Array.from(p).length / 22)), 0))
+    : 0;
+  const assessments = (report.assessments ?? []).slice(0, 4);
+  const lifts = (report.liftHighlights ?? []).slice(0, 4);
+  const muscleGroups = opts.includeMuscles
+    ? (report.muscleBalance?.groups ?? []).filter(g => g.sets > 0)
+    : [];
+
+  let h = pad + 116; // Header + divider
+  if (estNoteLines) h += 78 + estNoteLines * 38 + 26;
+  h += 148; // Attendance progress anchor
+  if (assessments.length) h += 44 + assessments.length * 102 + 16;
+  if (lifts.length) h += 44 + lifts.length * 102 + 16;
+  if (muscleGroups.length) h += 142;
+  h += 72; // Footer
+  return Math.max(640, h);
 }
 
 export function drawSynthesisReportPoster(
@@ -500,113 +556,190 @@ export function drawSynthesisReportPoster(
   width: number,
   height: number,
   report: TrainingSynthesisResponse,
-  opts: { theme: Theme; coachNote: string; recipient: ReportRecipient },
+  opts: SynthesisPosterOptions,
 ): void {
+  if (!(width > 0 && height > 0) || !Number.isFinite(width + height)) return;
+  const dark = opts.theme === 'dark';
   const palette = getThemePalette(opts.theme);
-  const { background, card, text, secondary, ring, strength, orange } = palette;
+  const paper = palette.card;
+  const surface = dark ? '#2C2C2E' : '#F6F7F8';
+  const track = dark ? '#2C2C2E' : '#ECEEF1';
+  const hairline = dark ? 'rgba(255,255,255,0.12)' : 'rgba(17,19,21,0.10)';
+  const emerald = dark ? '#30D158' : '#16A34A';
+  const emeraldTint = dark ? 'rgba(48,209,88,0.18)' : 'rgba(22,163,74,0.12)';
+  const emeraldText = dark ? '#30D158' : '#15803D';
+  const text = palette.text;
+  const secondary = palette.secondary;
+
+  const pad = 44;
+  const innerW = REPORT_POSTER_WIDTH - pad * 2;
+  const note = (opts.coachNote || '').trim();
+  const assessments = (report.assessments ?? []).slice(0, 4);
+  const lifts = (report.liftHighlights ?? []).slice(0, 4);
+  const muscleGroups = opts.includeMuscles
+    ? (report.muscleBalance?.groups ?? []).filter(g => g.sets > 0)
+    : [];
+
   ctx.save();
-  ctx.fillStyle = background;
+  ctx.font = '500 25px sans-serif';
+  const noteLines = note ? wrapNoteLines(ctx, note, innerW - 56, 8) : [];
+
+  let naturalH = pad + 116;
+  if (noteLines.length) naturalH += 76 + noteLines.length * 38 + 26;
+  naturalH += 148;
+  if (assessments.length) naturalH += 44 + assessments.length * 102 + 16;
+  if (lifts.length) naturalH += 44 + lifts.length * 102 + 16;
+  if (muscleGroups.length) naturalH += 142;
+  naturalH += 72;
+
+  const scaleX = width / REPORT_POSTER_WIDTH;
+  const scaleY = height / Math.max(naturalH, height / scaleX);
+  const scale = Math.min(scaleX, scaleY);
+  ctx.fillStyle = paper;
   ctx.fillRect(0, 0, width, height);
+  ctx.scale(scale, scale);
 
-  // Top Header Card
-  const grad = ctx.createLinearGradient(0, 0, width, 160);
-  grad.addColorStop(0, opts.theme === 'dark' ? '#16283B' : '#102A43');
-  grad.addColorStop(1, opts.theme === 'dark' ? '#1E3A5F' : '#1E4E79');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, 152);
-  label(ctx, `${report.gymBrand.name} · 体能推演报告`, 36, 52, 32, '#FFFFFF', 'left', 700, 678);
-  const targetLabel = opts.recipient === 'guardian' ? '发给家长/监护人' : '发给学员本人';
-  label(ctx, `${report.student.name}  ·  ${report.startDay} 至 ${report.endDay}`, 36, 102, 22, '#E2E8F0', 'left', 500, 480);
-  label(ctx, targetLabel, 714, 102, 20, '#BFDBFE', 'right', 600);
+  const canvasH = height / scale;
+  let y = pad;
 
-  // Phase & Headline
-  box(ctx, 28, 174, 694, 118, 24, card);
-  const tone = report.deduction.phaseTone === 'good' ? ring : report.deduction.phaseTone === 'warn' ? orange : strength;
-  box(ctx, 48, 194, 180, 40, 20, tone);
-  label(ctx, report.deduction.phaseLabel, 138, 214, 21, '#FFFFFF', 'center', 700);
-  label(ctx, report.deduction.headline, 244, 214, 22, text, 'left', 700, 456);
-  const tagLine = [...report.deduction.evidenceTags, ...report.deduction.nonStrengthWins].slice(0, 3).join('  ·  ');
-  label(ctx, tagLine || '客观训练数据周期汇总', 48, 260, 20, secondary, 'left', 500, 650);
+  // 1. Editorial Header (zero dark-navy gradient banner)
+  label(ctx, `${report.student.name} · 阶段小结`, pad, y + 22, 36, text, 'left', 700, 430);
+  const gymName = report.gymBrand.name;
+  ctx.font = '600 20px sans-serif';
+  const gymW = Math.min(230, ctx.measureText(gymName).width + 28);
+  box(ctx, REPORT_POSTER_WIDTH - pad - gymW, y + 4, gymW, 38, 19, surface);
+  label(ctx, gymName, REPORT_POSTER_WIDTH - pad - gymW / 2, y + 23, 20, secondary, 'center', 600, gymW - 18);
 
-  // 4 KPI Cards (2x2)
+  const recipientLabel = opts.recipient === 'guardian' ? '家长阅读版' : '学员阅读版';
+  label(ctx, `${report.startDay.slice(5)} – ${report.endDay.slice(5)} · ${recipientLabel}`, pad, y + 66, 22, secondary, 'left', 500, innerW);
+
+  y += 94;
+  ctx.beginPath();
+  ctx.moveTo(pad, y);
+  ctx.lineTo(REPORT_POSTER_WIDTH - pad, y);
+  ctx.strokeStyle = hairline;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  y += 24;
+
+  // 2. Coach Handwritten Note on Top (omitted completely when blank)
+  if (noteLines.length) {
+    const noteH = 38 + noteLines.length * 38 + 38;
+    box(ctx, pad, y, innerW, noteH, 18, surface);
+    box(ctx, pad, y, 6, noteH, 3, emerald);
+    noteLines.forEach((line, idx) => {
+      label(ctx, line, pad + 28, y + 34 + idx * 38, 25, text, 'left', 500, innerW - 44);
+    });
+    label(ctx, '主责教练手记', pad + 28, y + noteH - 22, 19, secondary, 'left', 600);
+    y += noteH + 26;
+  }
+
+  // 3. Single Attendance Anchor + Progress Bar
   const ov = report.overview;
-  const kpis: Array<[string, string, string, string]> = [
-    ['完成课次', `${ov.sessionsCompleted} 场`, `达标率 ${ov.adherencePct}%`, ring],
-    [
-      '有效负荷',
-      ov.totalVolumeKg > 0 ? `${ov.totalVolumeKg} kg` : `${ov.completedSets} 组`,
-      ov.volumeDeltaPct != null ? `较上期 ${ov.volumeDeltaPct >= 0 ? '+' : ''}${ov.volumeDeltaPct}%` : `完成 ${ov.completedSets} 组`,
-      strength,
-    ],
-    [
-      '平均 RPE',
-      ov.avgRpe != null ? String(ov.avgRpe) : '—',
-      ov.rpeDelta != null ? `较上期 ${ov.rpeDelta >= 0 ? '+' : ''}${ov.rpeDelta}` : '主观强度均值',
-      orange,
-    ],
-    [
-      '负荷效率',
-      ov.efficiencyIndex != null ? String(ov.efficiencyIndex) : '—',
-      ov.efficiencyDeltaPct != null ? `较上期 ${ov.efficiencyDeltaPct >= 0 ? '+' : ''}${ov.efficiencyDeltaPct}%` : '单位 RPE 产出',
-      ring,
-    ],
-  ];
-  kpis.forEach(([title, value, sub, color], idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const x = 28 + col * 356;
-    const y = 310 + row * 120;
-    box(ctx, x, y, 338, 106, 22, card);
-    label(ctx, title, x + 22, y + 30, 20, secondary);
-    label(ctx, value, x + 22, y + 70, 32, color, 'left', 700, 175);
-    label(ctx, sub, x + 318, y + 70, 19, secondary, 'right', 500, 150);
-  });
+  const mainCount = `${ov.sessionsCompleted} 练`;
+  ctx.font = '700 48px sans-serif';
+  const countW = ctx.measureText(mainCount).width;
+  label(ctx, mainCount, pad, y + 28, 48, text, 'left', 700);
+  const planMeta = [
+    ov.sessionsPlanned > 0 ? `/ 计划 ${ov.sessionsPlanned} 练` : '',
+    ov.streakWeeks > 0 ? `连续 ${ov.streakWeeks} 周达标` : '',
+  ].filter(Boolean).join(' · ');
+  if (planMeta) label(ctx, planMeta, pad + countW + 14, y + 32, 22, secondary, 'left', 500, 380);
+  label(ctx, `${fmtNum(ov.adherencePct, 0)}%`, REPORT_POSTER_WIDTH - pad, y + 30, 26, emerald, 'right', 700);
 
-  // Radar Chart Card
-  box(ctx, 28, 558, 694, 300, 24, card);
-  label(ctx, '五维体能自比雷达（本期 vs 上期）', 50, 594, 24, text, 'left', 700);
-  ctx.save();
-  ctx.translate(75, 610);
-  drawRadarChart(ctx, 600, 236, report.radar, opts.theme);
-  ctx.restore();
+  const barY = y + 66;
+  box(ctx, pad, barY, innerW, 12, 6, track);
+  const ratio = clamp(ov.adherencePct / 100, ov.sessionsCompleted > 0 ? 0.04 : 0, 1);
+  if (ratio > 0) box(ctx, pad, barY, innerW * ratio, 12, 6, emerald);
 
-  // Muscle Balance Card
-  box(ctx, 28, 876, 694, 242, 24, card);
-  label(ctx, '六大肌群结构均衡', 50, 910, 24, text, 'left', 700);
-  const r = report.muscleBalance.ratios;
-  label(
-    ctx,
-    `推/拉 ${r.pushPullRatio ?? '—'} (${r.pushPullStatus}) · 上/下肢 ${r.upperLowerRatio ?? '—'} (${r.upperLowerStatus}) · 核心 ${r.coreSharePct}%`,
-    50, 944, 18, secondary, 'left', 500, 650,
-  );
-  const maxSets = Math.max(1, ...report.muscleBalance.groups.map(g => Math.max(g.sets, g.prevSets)));
-  report.muscleBalance.groups.forEach((group, idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const gx = 50 + col * 336;
-    const gy = 982 + row * 44;
-    label(ctx, group.group, gx, gy, 20, text, 'left', 600);
-    box(ctx, gx + 58, gy - 8, 172, 14, 7, background);
-    const barW = Math.max(group.sets ? 10 : 0, (group.sets / maxSets) * 172);
-    if (barW > 0) box(ctx, gx + 58, gy - 8, barW, 14, 7, strength);
-    label(ctx, `${group.sets}组 ${group.sharePct}%`, gx + 314, gy, 18, secondary, 'right', 600);
-  });
+  const rpeDeltaStr = ov.rpeDelta != null && ov.rpeDelta !== 0 ? fmtSigned(ov.rpeDelta, '', 1) : '';
+  const subFacts = [
+    `共完成 ${ov.completedSets} 组`,
+    ov.totalVolumeKg > 0 ? `累计负荷 ${Math.round(ov.totalVolumeKg)} kg` : '',
+    ov.avgRpe != null ? `课后吃力感 ${fmtNum(ov.avgRpe, 1)} 分${rpeDeltaStr ? `（较上期 ${rpeDeltaStr}）` : ''}` : '',
+  ].filter(Boolean).join(' · ');
+  label(ctx, subFacts, pad, barY + 38, 20, secondary, 'left', 500, innerW);
+  y += 144;
 
-  // 3 Synthesis Deduction Cards + Coach Note
-  box(ctx, 28, 1136, 694, 294, 24, card);
-  label(ctx, '体能状态推演与下阶段方向', 50, 1170, 24, text, 'left', 700);
-  report.deduction.cards.slice(0, 3).forEach((item, idx) => {
-    const dy = 1208 + idx * 54;
-    label(ctx, `${item.title}：${item.summary}`, 50, dy, 19, text, 'left', 600, 650);
-    label(ctx, `→ ${item.action}`, 50, dy + 24, 17, ring, 'left', 500, 650);
-  });
-  const note = opts.coachNote.trim();
-  label(
-    ctx,
-    note ? `教练寄语：${note}` : '教练已完成本阶段客观数据复盘，建议稳步推进下一阶段训练。',
-    50, 1394, 19, strength, 'left', 600, 650,
-  );
+  function drawCompareCard(
+    title: string,
+    sub: string,
+    before: string | null,
+    after: string,
+    deltaText: string,
+    positive: boolean,
+  ): void {
+    const cardH = 88;
+    outlineBox(ctx, pad, y, innerW, cardH, 16, paper, hairline);
+    label(ctx, title, pad + 20, y + 30, 24, text, 'left', 600, 270);
+    if (sub) label(ctx, sub, pad + 20, y + 62, 18, secondary, 'left', 500, 280);
 
-  label(ctx, `Bodywork · ${report.gymBrand.name} · 客观训练数据推演`, 375, 1456, 20, secondary, 'center', 600, 680);
+    let rightX = REPORT_POSTER_WIDTH - pad - 18;
+    if (deltaText) {
+      ctx.font = '600 19px sans-serif';
+      const dw = Math.min(136, ctx.measureText(deltaText).width + 24);
+      box(ctx, rightX - dw, y + 26, dw, 36, 10, positive ? emeraldTint : surface);
+      label(ctx, deltaText, rightX - dw / 2, y + 44, 19, positive ? emeraldText : secondary, 'center', 600, dw - 10);
+      rightX -= dw + 12;
+    }
+
+    ctx.font = '700 26px sans-serif';
+    label(ctx, after, rightX, y + 45, 26, text, 'right', 700, 175);
+    rightX -= Math.min(175, ctx.measureText(after).width) + 10;
+
+    if (before) {
+      label(ctx, `${before} →`, rightX, y + 45, 20, secondary, 'right', 500, 120);
+    }
+    y += cardH + 14;
+  }
+
+  // 4. Conditioned Assessments (Before -> Now)
+  if (assessments.length) {
+    label(ctx, '专项实测对照', pad, y + 14, 21, secondary, 'left', 600);
+    y += 38;
+    for (const row of assessments) {
+      const race = isTimedRaceAssessment(row);
+      const before = row.count >= 2 ? fmtNum(row.firstScore, race ? 2 : 1) : null;
+      const after = `${fmtNum(row.latestScore, race ? 2 : 1)} ${row.unit}`;
+      const sub = [row.condition, row.count >= 2 ? `${row.firstDay.slice(5)} → ${row.latestDay.slice(5)}` : row.latestDay.slice(5)]
+        .filter(Boolean).join(' · ');
+      const deltaInfo = fmtAssessmentDelta(row);
+      drawCompareCard(row.metric, sub, before, after, deltaInfo.text, deltaInfo.improved);
+    }
+    y += 14;
+  }
+
+  // 5. Representative Lifts (Before -> Now)
+  if (lifts.length) {
+    label(ctx, '主要动作进步', pad, y + 14, 21, secondary, 'left', 600);
+    y += 38;
+    for (const lift of lifts) {
+      const row = fmtLiftRow(lift);
+      drawCompareCard(lift.name, row.sub, row.before, row.after, row.deltaText, row.positive);
+    }
+    y += 14;
+  }
+
+  // 6. Optional Muscle Proportion Bar (only when coach toggles ON)
+  if (muscleGroups.length) {
+    label(ctx, '本期训练部位分布', pad, y + 14, 21, secondary, 'left', 600);
+    y += 36;
+    const totalSets = Math.max(1, muscleGroups.reduce((sum, g) => sum + g.sets, 0));
+    const swatches = dark ? MUSCLE_SWATCHES_DARK : MUSCLE_SWATCHES_LIGHT;
+    let mx = pad;
+    muscleGroups.forEach((group, idx) => {
+      const segW = Math.max(6, (group.sets / totalSets) * innerW);
+      box(ctx, mx, y, Math.min(segW, REPORT_POSTER_WIDTH - pad - mx), 16, 4, swatches[idx % swatches.length]);
+      mx += segW + 2;
+    });
+    y += 36;
+    const legendText = muscleGroups.map(g => `${g.group} ${g.sharePct}%`).join('   ');
+    label(ctx, legendText, pad, y + 12, 19, secondary, 'left', 500, innerW);
+    y += 54;
+  }
+
+  // 7. Quiet Editorial Footer
+  const footY = Math.max(y + 24, canvasH - 36);
+  label(ctx, `Bodywork · ${report.gymBrand.name} · 真实训练记录`, REPORT_POSTER_WIDTH / 2, footY, 19, secondary, 'center', 500, innerW);
   ctx.restore();
 }

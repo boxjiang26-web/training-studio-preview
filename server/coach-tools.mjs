@@ -410,16 +410,30 @@ export async function coachTools(db, route, body, url, post, session) {
     return { id, name, items };
   }
   if ((route === '/api/coach/distribute' && post) || (route === '/api/coach/report' && !post)) {
-    const teamId = post ? body.team : url.searchParams.get('team');
-    const team = await one(
-      'SELECT members FROM training_teams WHERE ' + teamScope + ' AND id=?',
-      ...params,
-      teamId || '',
-    );
-    requireValue(team, '团队不存在', 404);
-    const known = await memberIds();
-    const members = decode(team.members).filter((id) => known.has(id));
-    if (route === '/api/coach/distribute' && post) {
+    let members;
+    if (post && body.members !== undefined) {
+      members = body.members;
+      requireValue(body.team === undefined, '请选择分组或临时名单之一');
+      requireValue(
+        Array.isArray(members) && members.length >= 1 && members.length <= 200 &&
+          members.every(Number.isSafeInteger) && new Set(members).size === members.length,
+        '临时名单须包含 1–200 个不重复的学员编号',
+      );
+      const known = await memberIds();
+      requireValue(members.every(id => known.has(id)), '无法访问名单中的学员', 403);
+    } else {
+      const teamId = post ? body.team : url.searchParams.get('team');
+      if (post) requireValue(typeof teamId === 'string' && teamId.trim(), '请选择分组或临时名单');
+      const team = await one(
+        'SELECT members FROM training_teams WHERE ' + teamScope + ' AND id=?',
+        ...params,
+        teamId || '',
+      );
+      requireValue(team, '团队不存在', 404);
+      const known = await memberIds();
+      members = decode(team.members).filter(id => known.has(id));
+    }
+    if (post) {
       checkDay(body.day);
       const template = await one(
         'SELECT items FROM training_templates WHERE gym_id=? AND id=?',

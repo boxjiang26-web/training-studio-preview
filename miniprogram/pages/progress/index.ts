@@ -9,6 +9,8 @@ import type { AnalyticsResponse, MuscleComparison, TrendPoint } from '../../util
 
 type Range = AnalyticsResponse['range'];
 type MuscleMetric = 'sets' | 'volume' | 'duration';
+
+const RANGE_ORDER: Range[] = ['week', 'month', 'quarter', 'year'];
 const ranges: Record<Range, string> = { week: '周', month: '月', quarter: '季', year: '年' };
 
 interface MuscleRowView {
@@ -49,7 +51,8 @@ function formatMetricDelta(
   }
   if (metric === 'volume') {
     if (row.volumeDeltaPct == null) return row.volumeKg > 0 ? '上期 0' : '—';
-    return row.volumeDeltaPct === 0 ? '持平' : (row.volumeDeltaPct > 0 ? '+' : '') + row.volumeDeltaPct + '%';
+    const pct = Number(row.volumeDeltaPct.toFixed(1));
+    return pct === 0 ? '持平' : (pct > 0 ? '+' : '') + pct + '%';
   }
   if (!row.prevDurationSec && row.durationSec > 0) return '上期 0';
   return row.durationDeltaSec === 0 ? '持平' : (row.durationDeltaSec > 0 ? '+' : '') + row.durationDeltaSec + ' 秒';
@@ -78,17 +81,13 @@ function summarize(data: AnalyticsResponse) {
   return {
     ring: data.weeklyRing,
     streak: data.streakWeeks,
-    highlights: data.highlights,
     volume: Number(data.volumeSeries.reduce((sum, row) => sum + row.value, 0).toFixed(1)),
     averageRpe: average(data.rpeSeries),
     volumeSeries: data.volumeSeries,
     rpeSeries: data.rpeSeries,
-    readinessSeries: data.readinessSeries,
     recordCount: data.personalRecords.length,
     exercises,
     e1rmSeries: data.e1rmSeries,
-    averageReadiness: average(data.readinessSeries),
-    checkIns: data.readinessSeries.length,
     pain: [...data.painHistory].reverse().map(row => ({ ...row, names: row.areas.join('、') })),
     tests: [...data.assessments].reverse(),
     muscleComparison: data.muscleComparison ?? [],
@@ -99,8 +98,9 @@ function summarize(data: AnalyticsResponse) {
 Page({
   data: {
     range: 'week' as Range,
+    rangeIndex: 0,
     ranges,
-    options: Object.entries(ranges).map(([key, label]) => ({ key, label })),
+    options: RANGE_ORDER.map(key => ({ key, label: ranges[key] })),
     names: PR_NAMES,
     summary: null as ReturnType<typeof summarize> | null,
     refreshing: false,
@@ -111,6 +111,7 @@ Page({
     exerciseIndex: 0,
     strength: [] as TrendPoint[],
     muscleMetric: 'sets' as MuscleMetric,
+    muscleMetricIndex: 0,
     muscleRows: [] as MuscleRowView[],
     openMuscle: '',
     reports: [] as CycleReport[],
@@ -135,8 +136,10 @@ Page({
     const metric = event.currentTarget.dataset.metric;
     const summary = this.data.summary;
     if (!summary) return;
+    const order: MuscleMetric[] = summary.hasTimedWork ? ['sets', 'volume', 'duration'] : ['sets', 'volume'];
     this.setData({
       muscleMetric: metric,
+      muscleMetricIndex: Math.max(0, order.indexOf(metric)),
       muscleRows: buildMuscleRows(summary.muscleComparison, metric),
     });
   },
@@ -170,7 +173,12 @@ Page({
 
   async load(range: Range) {
     const id = ++this.requestId;
-    this.setData({ range, error: '', refreshing: Boolean(this.data.summary) });
+    this.setData({
+      range,
+      rangeIndex: Math.max(0, RANGE_ORDER.indexOf(range)),
+      error: '',
+      refreshing: Boolean(this.data.summary),
+    });
     try {
       const [data, reports] = await Promise.all([
         getAnalytics(range, formatLocalDate()),
@@ -184,6 +192,7 @@ Page({
       const metric: MuscleMetric = this.data.muscleMetric === 'duration' && !summary.hasTimedWork
         ? 'sets'
         : this.data.muscleMetric;
+      const order: MuscleMetric[] = summary.hasTimedWork ? ['sets', 'volume', 'duration'] : ['sets', 'volume'];
       this.records = groupRecords(data.personalRecords);
       const maxPage = Math.max(0, Math.ceil(this.records.length / 3) - 1);
       const recordPage = Math.min(this.data.recordPage, maxPage);
@@ -193,6 +202,7 @@ Page({
         strength,
         exerciseIndex: nextIdx,
         muscleMetric: metric,
+        muscleMetricIndex: Math.max(0, order.indexOf(metric)),
         muscleRows: buildMuscleRows(summary.muscleComparison, metric),
         recordPage,
         recordTotal: this.records.length,

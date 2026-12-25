@@ -1,55 +1,62 @@
 .poster-wrap {
-  margin-top: 16rpx;
+  margin-top: 20rpx;
 }
 .poster-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12rpx;
+  margin-bottom: 14rpx;
 }
 .poster-title {
-  font-size: 26rpx;
+  font-size: 25rpx;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 .theme-switch {
   display: flex;
-  gap: 8rpx;
+  gap: 6rpx;
+  padding: 4rpx;
+  border-radius: 14rpx;
+  background: var(--bg-rail);
 }
 .theme-btn {
   padding: 6rpx 16rpx;
+  min-height: 50rpx;
+  min-width: 0;
   font-size: 22rpx;
-  border-radius: 14rpx;
-  background: var(--bg-elevated);
+  font-weight: 600;
+  border-radius: 11rpx;
+  background: transparent;
   color: var(--text-secondary);
 }
 .theme-btn.active {
-  background: var(--accent-strength);
-  color: #FFFFFF;
+  background: var(--bg-pill-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-pill);
 }
 .poster-canvas {
   display: block;
   width: 630rpx;
-  height: 1244rpx;
   margin: 0 auto;
-  border-radius: 20rpx;
-  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, .14);
+  border-radius: 22rpx;
+  border: 1rpx solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
 }
 .poster-actions {
   display: flex;
   gap: 14rpx;
-  margin-top: 16rpx;
+  margin-top: 18rpx;
 }
 .act-btn {
   flex: 1;
   font-size: 28rpx;
-  border-radius: 18rpx;
+  border-radius: 20rpx;
   background: var(--bg-elevated);
   color: var(--text-primary);
 }
 .act-btn.primary {
-  background: var(--accent-strength);
-  color: #FFFFFF;
+  background: var(--ink-btn);
+  color: var(--ink-btn-text);
 }
 .retry {
   margin: 20rpx auto;

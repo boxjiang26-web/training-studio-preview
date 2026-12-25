@@ -106,6 +106,7 @@ export interface User {
 }
 
 export interface GymStaff extends User {
+  studentCount?: number;
   userId: number;
   gymId: number;
   role: Role;
@@ -447,12 +448,16 @@ export interface DivergenceAlert extends StudentLabel {
   newPr: boolean;
 }
 
-export interface SynthesisRadarAxis {
-  key: 'consistency' | 'workCapacity' | 'loadEfficiency' | 'structuralBalance' | 'performance';
-  label: string;
-  current: number;
-  prior: number;
-  detail: string;
+export interface LiftHighlight {
+  name: string;
+  kind: 'max_weight' | 'e1rm' | 'max_duration' | 'max_reps';
+  unit: string;
+  priorValue: number | null;
+  priorDay: string | null;
+  currentValue: number;
+  currentDay: string;
+  delta: number | null;
+  reps: number | null;
 }
 
 export interface SynthesisLoadPoint {
@@ -462,7 +467,6 @@ export interface SynthesisLoadPoint {
   sets: number;
   volumeKg: number;
   rpe: number | null;
-  efficiency: number | null;
 }
 
 export interface SynthesisMuscleRatios {
@@ -484,21 +488,6 @@ export interface SynthesisMuscleGroup extends ComparisonTotals {
   exercises: MuscleComparison['exercises'];
 }
 
-export interface SynthesisDeduction {
-  phase: 'efficient_adaptation' | 'progressive_overload' | 'fatigue_accumulation' | 'steady_maintenance' | 'rebuilding';
-  phaseLabel: '高效适应期' | '良性超负荷期' | '疲劳累积信号' | '稳态巩固期' | '节律重启期';
-  phaseTone: 'good' | 'info' | 'warn' | 'neutral';
-  headline: string;
-  evidenceTags: string[];
-  cards: Array<{
-    kind: 'adaptation' | 'balance' | 'next_phase';
-    title: string;
-    summary: string;
-    action: string;
-  }>;
-  nonStrengthWins: string[];
-}
-
 export interface SynthesisOverview {
   sessionsPlanned: number;
   sessionsCompleted: number;
@@ -513,9 +502,6 @@ export interface SynthesisOverview {
   avgRpe: number | null;
   priorAvgRpe: number | null;
   rpeDelta: number | null;
-  efficiencyIndex: number | null;
-  priorEfficiencyIndex: number | null;
-  efficiencyDeltaPct: number | null;
   streakWeeks: number;
   activeDays: number;
 }
@@ -550,7 +536,7 @@ export interface TrainingSynthesisResponse {
   priorStartDay: string;
   priorEndDay: string;
   overview: SynthesisOverview;
-  radar: SynthesisRadarAxis[];
+  liftHighlights: LiftHighlight[];
   loadSeries: SynthesisLoadPoint[];
   muscleBalance: { groups: SynthesisMuscleGroup[]; ratios: SynthesisMuscleRatios };
   weeklyRhythm: Array<{
@@ -564,7 +550,6 @@ export interface TrainingSynthesisResponse {
   }>;
   assessments: SynthesisAssessment[];
   milestones: SynthesisMilestone[];
-  deduction: SynthesisDeduction;
   cycle?: Pick<TrainingCycle, 'id' | 'goal' | 'weeks'> & {
     start: string;
     note: string;
@@ -574,10 +559,8 @@ export interface TrainingSynthesisResponse {
 }
 
 export interface AnalyticsResponse {
-  radar: SynthesisRadarAxis[];
   loadSeries: SynthesisLoadPoint[];
   muscleRatios: SynthesisMuscleRatios;
-  deduction: SynthesisDeduction;
   muscleComparison?: MuscleComparison[];
   hasTimedWork?: boolean;
   divergenceAlerts?: DivergenceAlert[];

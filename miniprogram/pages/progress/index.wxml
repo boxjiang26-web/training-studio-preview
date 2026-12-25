@@ -1,18 +1,22 @@
 <view class="screen">
-  <view class="row segments">
-    <button class="grow {{range === item.key ? 'chosen' : ''}}" wx:for="{{options}}" wx:key="key"
+  <view class="seg-rail range-rail">
+    <view class="seg-thumb thumb-4" style="transform: translateX({{rangeIndex * 100}}%);"></view>
+    <button class="seg-btn {{range === item.key ? 'active' : ''}}" wx:for="{{options}}" wx:key="key"
       data-range="{{item.key}}" bindtap="select">{{item.label}}</button>
   </view>
+
   <view wx:if="{{error}}" class="card">
     {{error}}
     <button class="full space" bindtap="onShow">重试</button>
   </view>
   <view wx:elif="{{!summary}}" class="card muted">正在汇总训练记录…</view>
   <block wx:else>
-    <view wx:if="{{refreshing}}" class="muted center">正在更新本{{ranges[range]}}数据…</view>
+    <view wx:if="{{refreshing}}" class="muted center refreshing-note">正在更新本{{ranges[range]}}数据…</view>
+
+    <!-- 1. Weekly Consistency Anchor -->
     <view class="card">
       <view class="spread">
-        <text class="heading">本周训练闭环</text>
+        <text class="heading">本周出勤闭环</text>
         <text wx:if="{{summary.streak > 0}}" class="pill green">连续 {{summary.streak}} 周达标</text>
         <text wx:else class="pill">本周 {{summary.ring.completedSessions}} / {{summary.ring.weeklyGoal}} 次</text>
       </view>
@@ -20,25 +24,90 @@
       <view class="row space">
         <activity-ring session-pct="{{summary.ring.sessionPct}}" set-pct="{{summary.ring.setPct}}" />
         <view class="grow details">
-          <view class="green">课次 · {{summary.ring.completedSessions}} / {{summary.ring.weeklyGoal}} 次</view>
-          <view class="blue space">组数 · {{summary.ring.completedSets}} / {{summary.ring.plannedSets}} 组</view>
+          <view class="detail-row">
+            <text class="muted">课次</text>
+            <text class="detail-num green">{{summary.ring.completedSessions}} / {{summary.ring.weeklyGoal}} 练</text>
+          </view>
+          <view class="detail-row space-sm">
+            <text class="muted">组数</text>
+            <text class="detail-num">{{summary.ring.completedSets}} / {{summary.ring.plannedSets}} 组</text>
+          </view>
+          <view wx:if="{{summary.volume > 0}}" class="detail-row space-sm">
+            <text class="muted">本{{ranges[range]}}负荷</text>
+            <text class="detail-num">{{summary.volume}} kg</text>
+          </view>
         </view>
       </view>
-      <view wx:for="{{summary.highlights}}" wx:key="*this" class="space">· {{item}}</view>
-      <view wx:if="{{!summary.highlights.length}}" class="muted space">完成训练后，这里将按周期汇总客观变化。</view>
     </view>
 
+    <!-- 2. Conditioned Assessments (only shown when records exist) -->
+    <view wx:if="{{summary.tests.length}}" class="card">
+      <view class="spread">
+        <text class="heading">专项体能测评</text>
+        <text class="muted">共 {{summary.tests.length}} 条</text>
+      </view>
+      <view class="line spread" wx:for="{{summary.tests}}" wx:key="index">
+        <view class="grow">
+          <view class="row">
+            <text class="test-name">{{item.metric}}</text>
+            <text wx:if="{{item.condition}}" class="pill">{{item.condition}}</text>
+          </view>
+          <view class="muted">{{item.day}}{{item.note ? ' · ' + item.note : ''}}</view>
+        </view>
+        <text class="test-score">{{item.score}} {{item.unit}}</text>
+      </view>
+    </view>
+
+    <!-- 3. Strength & Personal Records -->
     <view class="card">
       <view class="spread">
-        <text class="heading blue">肌群横向对比</text>
+        <text class="heading">力量趋势与个人纪录</text>
+        <text class="muted">{{recordTotal}} 个动作</text>
+      </view>
+      <picker wx:if="{{summary.exercises.length}}" range="{{summary.exercises}}" value="{{exerciseIndex}}" bindchange="selectExercise">
+        <view class="spread exercise space">
+          <text class="grow">{{summary.exercises[exerciseIndex]}}</text>
+          <view class="row blue"><text>切换动作</text><view class="ico ico-sm ico-chevron-down"></view></view>
+        </view>
+      </picker>
+      <view class="muted space-sm">预估 1RM · 取单次训练最佳负重组</view>
+      <trend-chart points="{{strength}}" kind="line" accent="strength" unit="kg" />
+
+      <view class="spread line">
+        <text class="heading">个人最佳</text>
+        <text class="muted">历史 {{summary.recordCount}} 项</text>
+      </view>
+      <view wx:for="{{visibleRecords}}" wx:key="exercise" wx:for-item="group" class="best">
+        <view class="best-name">{{group.exercise}}</view>
+        <view class="best-metrics">
+          <view wx:for="{{group.records}}" wx:key="kind" class="best-stat">
+            <view class="muted">{{names[item.kind]}}</view>
+            <view><text class="best-value">{{item.value}}</text> {{item.unit}}</view>
+            <view class="muted">{{item.day}}</view>
+          </view>
+        </view>
+      </view>
+      <view wx:if="{{recordTotal > 3}}" class="spread">
+        <button class="link" disabled="{{!recordPage}}" data-delta="-1" bindtap="turnRecords">上一页</button>
+        <text class="muted">{{recordPage * 3 + 1}}–{{(recordPage + 1) * 3 > recordTotal ? recordTotal : (recordPage + 1) * 3}} / {{recordTotal}}</text>
+        <button class="link" disabled="{{(recordPage + 1) * 3 >= recordTotal}}" data-delta="1" bindtap="turnRecords">下一页</button>
+      </view>
+      <view wx:if="{{!recordTotal}}" class="muted">完成带负重或自重训练后自动记录个人最佳</view>
+    </view>
+
+    <!-- 4. Muscle Distribution Comparison -->
+    <view class="card">
+      <view class="spread">
+        <text class="heading">训练部位分布</text>
         <text class="muted">本{{ranges[range]}} vs 上{{ranges[range]}}</text>
       </view>
-      <view class="row muscle-tabs space">
-        <button class="grow {{muscleMetric === 'sets' ? 'primary' : ''}}" data-metric="sets" bindtap="selectMuscleMetric">有效组数</button>
-        <button class="grow {{muscleMetric === 'volume' ? 'primary' : ''}}" data-metric="volume" bindtap="selectMuscleMetric">总容量 kg</button>
-        <button wx:if="{{summary.hasTimedWork}}" class="grow {{muscleMetric === 'duration' ? 'primary' : ''}}" data-metric="duration" bindtap="selectMuscleMetric">维持秒数</button>
+      <view class="seg-rail space">
+        <view class="seg-thumb {{summary.hasTimedWork ? 'thumb-3' : 'thumb-2'}}" style="transform: translateX({{muscleMetricIndex * 100}}%);"></view>
+        <button class="seg-btn {{muscleMetric === 'sets' ? 'active' : ''}}" data-metric="sets" bindtap="selectMuscleMetric">有效组数</button>
+        <button class="seg-btn {{muscleMetric === 'volume' ? 'active' : ''}}" data-metric="volume" bindtap="selectMuscleMetric">总容量 kg</button>
+        <button wx:if="{{summary.hasTimedWork}}" class="seg-btn {{muscleMetric === 'duration' ? 'active' : ''}}" data-metric="duration" bindtap="selectMuscleMetric">维持秒数</button>
       </view>
-      <view wx:if="{{!muscleRows.length}}" class="muted space">本{{ranges[range]}}暂无已完成肌群记录</view>
+      <view wx:if="{{!muscleRows.length}}" class="muted space">本{{ranges[range]}}暂无已完成部位记录</view>
       <view wx:for="{{muscleRows}}" wx:key="group" class="muscle-item">
         <view class="muscle-row" data-group="{{item.group}}" bindtap="toggleMuscle">
           <text class="muscle-name">{{item.group}}</text>
@@ -56,79 +125,41 @@
       </view>
     </view>
 
+    <!-- 5. Volume & RPE Load -->
     <view class="card">
-      <view class="heading red">训练容量</view>
-      <view class="muted">本{{ranges[range]}}累计 {{summary.volume}} kg · 滑动图表查看单次记录</view>
+      <view class="heading">训练负荷与体感</view>
+      <view class="muted space-sm">单次训练容量 · 累计 {{summary.volume}} kg</view>
       <trend-chart points="{{summary.volumeSeries}}" kind="bar" accent="volume" unit="kg" />
-      <view class="heading orange line">RPE 负荷</view>
-      <view class="muted">平均 {{summary.averageRpe}} / 10</view>
+      <view class="muted line">课后吃力感（RPE）· 平均 {{summary.averageRpe}} / 10</view>
       <trend-chart points="{{summary.rpeSeries}}" kind="line" accent="orange" unit="/ 10"
         domain-min="{{1}}" domain-max="{{10}}" />
     </view>
 
-    <view class="card">
-      <view class="heading blue">力量突破</view>
-      <picker wx:if="{{summary.exercises.length}}" range="{{summary.exercises}}" value="{{exerciseIndex}}" bindchange="selectExercise">
-        <view class="spread exercise space">
-          <text class="grow">{{summary.exercises[exerciseIndex]}}</text>
-          <text class="blue">切换动作 ⌄</text>
-        </view>
-      </picker>
-      <view class="muted space">预估单次最大重量（1RM）· 取单次训练最佳负重组</view>
-      <trend-chart points="{{strength}}" kind="line" accent="strength" unit="kg" />
-      <view class="spread line">
-        <text class="heading orange">个人最佳</text>
-        <text class="muted">历史 · {{recordTotal}} 个动作 · {{summary.recordCount}} 项</text>
-      </view>
-      <view wx:for="{{visibleRecords}}" wx:key="exercise" wx:for-item="group" class="best">
-        <view class="best-name">{{group.exercise}}</view>
-        <view class="best-metrics">
-          <view wx:for="{{group.records}}" wx:key="kind" class="best-stat">
-            <view class="muted">{{names[item.kind]}}</view>
-            <view><text class="best-value">{{item.value}}</text> {{item.unit}}</view>
-            <view class="muted">{{item.day}}</view>
-          </view>
-        </view>
-      </view>
-      <view wx:if="{{recordTotal > 3}}" class="spread">
-        <button class="link" disabled="{{!recordPage}}" data-delta="-1" bindtap="turnRecords">上一页</button>
-        <text class="muted">{{recordPage * 3 + 1}}–{{(recordPage + 1) * 3 > recordTotal ? recordTotal : (recordPage + 1) * 3}} / {{recordTotal}}</text>
-        <button class="link" disabled="{{(recordPage + 1) * 3 >= recordTotal}}" data-delta="1" bindtap="turnRecords">下一页</button>
-      </view>
-      <view wx:if="{{!recordTotal}}" class="muted">暂无个人纪录</view>
-    </view>
-
-    <view class="card">
-      <view class="heading purple">状态与测评</view>
-      <view class="muted space">课前状态 · {{summary.checkIns}} 次记录 · 平均 {{summary.averageReadiness}} / 5</view>
-      <trend-chart points="{{summary.readinessSeries}}" kind="line" accent="recovery" unit="/ 5"
-        domain-min="{{1}}" domain-max="{{5}}" />
-      <view class="heading line">疼痛部位时间线</view>
-      <view wx:for="{{summary.pain}}" wx:key="day" class="timeline">
+    <!-- 6. Pain Notes (only rendered if pain records actually exist) -->
+    <view wx:if="{{summary.pain.length}}" class="card">
+      <view class="heading">疼痛标记记录</view>
+      <view wx:for="{{summary.pain}}" wx:key="day" class="timeline space-sm">
         <view class="muted">{{item.day}}</view>
         <view>{{item.names}} · {{item.level}} / 10</view>
         <view wx:if="{{item.note}}" class="muted">{{item.note}}</view>
       </view>
-      <view wx:if="{{!summary.pain.length}}" class="muted">本期无疼痛标记</view>
-      <view class="heading space">体能测评</view>
-      <view class="line spread" wx:for="{{summary.tests}}" wx:key="index">
-        <view>{{item.metric}}<view class="muted">{{item.day}}</view></view>
-        <text>{{item.score}} {{item.unit}}</text>
-      </view>
-      <view wx:if="{{!summary.tests.length}}" class="muted space">本期暂无测评</view>
     </view>
 
+    <!-- 7. Coach Period Reports (single canonical location, no duplicate in profile) -->
     <view wx:if="{{reports.length}}" class="card">
-      <view class="heading">教练周期报告</view>
+      <view class="heading">教练周期小结</view>
       <block wx:for="{{reports}}" wx:key="cycle" wx:for-item="entry">
         <button class="full space spread report-btn" data-cycle="{{entry.cycle}}" bindtap="toggleReport">
           <text class="grow report-title">{{entry.report.goal}}</text>
-          <text class="muted">{{entry.report.start}} {{selectedReport === entry.cycle ? '−' : '＋'}}</text>
+          <view class="row muted">
+            <text>{{entry.report.start}}</text>
+            <view class="ico ico-sm {{selectedReport === entry.cycle ? 'ico-minus' : 'ico-plus'}}"></view>
+          </view>
         </button>
         <view wx:if="{{selectedReport === entry.cycle}}" class="space">
-          <view class="report-note">{{entry.report.note}}</view>
+          <view wx:if="{{entry.report.note}}" class="report-note">{{entry.report.note}}</view>
           <view wx:for="{{entry.report.weeks}}" wx:key="start" wx:for-item="week" class="line">
-            <view>{{week.start}} · {{week.published ? '已发布' : '未发布'}}</view>
+            <view class="week-head">{{week.start}} · {{week.published ? '已发布' : '未发布'}}</view>
             <block wx:if="{{week.published}}">
               <view class="muted">课次 {{week.reported}} / {{week.sessions}} · 组数 {{week.completed}} / {{week.planned}}</view>
               <view class="muted">容量 {{week.volumeKg || 0}} kg · RPE {{week.rpe || '—'}}</view>

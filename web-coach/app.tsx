@@ -16,32 +16,36 @@ import { GymPanel } from './components/gym-panel';
 import { DayEditor } from './components/day-editor';
 import { TrainingReportModal } from './components/training-report-modal';
 import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
+import { IconCalendar, IconRefresh, IconUsers } from './components/icons';
 
 function ThemeSwitch() {
   const root = document.documentElement;
-  const [mode, setMode] = useState(root.dataset.mode);
+  const [mode, setMode] = useState<'system' | 'light' | 'dark'>(
+    (root.dataset.mode as 'system' | 'light' | 'dark') || 'system',
+  );
   const [failed, setFailed] = useState(false);
   return (
-    <div className="segments" role="group" aria-label="主题">
-      {Object.entries({ system: '跟随系统', light: '浅色', dark: '深色' }).map(([value, label]) => (
-        <button
-          key={value}
-          aria-pressed={mode === value}
-          onClick={() => {
-            setMode(value);
-            root.dataset.mode = value;
-            root.dispatchEvent(new Event('studio-theme'));
-            try {
-              localStorage.setItem('studio_theme', value);
-              setFailed(false);
-            } catch {
-              setFailed(true);
-            }
-          }}
-        >
-          {label}
-        </button>
-      ))}
+    <div className="theme-switch-wrap">
+      <Segments<'system' | 'light' | 'dark'>
+        label="主题"
+        value={mode}
+        onChange={(value) => {
+          setMode(value);
+          root.dataset.mode = value;
+          root.dispatchEvent(new Event('studio-theme'));
+          try {
+            localStorage.setItem('studio_theme', value);
+            setFailed(false);
+          } catch {
+            setFailed(true);
+          }
+        }}
+        options={[
+          ['system', '跟随系统'],
+          ['light', '浅色'],
+          ['dark', '深色'],
+        ]}
+      />
       {failed && <small>仅本次生效</small>}
     </div>
   );
@@ -225,17 +229,17 @@ function App() {
         )}
       </header>
       {panel === 'password' && (
-        <Modal title="修改密码" close={() => setPanel(null)}>
+        <Modal title="修改密码" variant="drawer" close={() => setPanel(null)}>
           <PasswordForm />
         </Modal>
       )}
       {panel === 'platform' && me?.isSuperadmin && (
-        <Modal title="平台管理" close={() => setPanel(null)}>
+        <Modal title="平台管理" variant="drawer" close={() => setPanel(null)}>
           <AdminPanel activeGymId={me.activeGym.id} />
         </Modal>
       )}
       {panel === 'gym' && manager && (
-        <Modal title="场馆管理" close={() => setPanel(null)}>
+        <Modal title="场馆管理" variant="drawer" close={() => setPanel(null)}>
           <GymPanel me={me} staff={staff} refresh={() => refreshProfile()} />
         </Modal>
       )}
@@ -331,10 +335,11 @@ function App() {
                   <div className="manager-quick-box">
                     <button
                       type="button"
-                      className="full-width-btn"
+                      className="full-width-btn btn-with-icon"
                       onClick={() => setPanel('gym')}
                     >
-                      + 新建 / 管理教练账号
+                      <IconUsers size={15} />
+                      <span>新建 / 管理教练账号</span>
                     </button>
                     <label>
                       按教练筛选
@@ -370,10 +375,11 @@ function App() {
                       {selectedStudent.profile?.isMinor && <span className="pill warn">未成年</span>}
                     </div>
                     <button
-                      className="alt"
+                      className="alt btn-with-icon"
                       onClick={() => runAction(() => refreshProfile(selectedStudentId))}
                     >
-                      刷新绑定状态
+                      <IconRefresh size={14} />
+                      <span>刷新绑定状态</span>
                     </button>
                     {selectedStudent.bound ? (
                       !selectedStudent.isSubstitute && (
@@ -607,8 +613,13 @@ function App() {
 
                 <div className="profiletools">
                   <h3>训练编排</h3>
-                  <button disabled={!selectedStudentId} onClick={() => setCycleOpen(true)}>
-                    多周训练周期
+                  <button
+                    className="btn-with-icon full-width-btn"
+                    disabled={!selectedStudentId}
+                    onClick={() => setCycleOpen(true)}
+                  >
+                    <IconCalendar size={15} />
+                    <span>多周训练周期</span>
                   </button>
                 </div>
 
@@ -722,4 +733,36 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="page">
+          <section className="login" role="alert">
+            <h1>页面渲染遇到异常</h1>
+            <p>{this.state.error.message || '请刷新页面或重启本地服务后重试。'}</p>
+            <button type="button" onClick={() => window.location.reload()}>
+              重新加载工作台
+            </button>
+          </section>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+);

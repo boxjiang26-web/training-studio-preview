@@ -1,9 +1,9 @@
 import {
-  activeStudent, RevisionConflict, bindCode, getCycleReports, getCycleWeeks, getMe, logout, saveProfile, switchGym,
+  activeStudent, RevisionConflict, bindCode, getMe, logout, saveProfile, switchGym,
 } from '../../utils/api';
-import type { CycleReport, CycleWeek, Me } from '../../utils/api';
+import type { Me } from '../../utils/api';
 import { errorText, GENDER_OPTIONS, notify, TRAINING_LEVELS } from '../../utils/format';
-import { requireMembership, showToday } from '../../utils/navigation';
+import { requireMembership } from '../../utils/navigation';
 import type { StudioApp } from '../../utils/navigation';
 import type { StudentProfile } from '../../utils/types';
 
@@ -23,9 +23,6 @@ function profileForm(profile: StudentProfile | null) {
 Page({
   data: {
     me: null as Me | null,
-    weeks: [] as CycleWeek[],
-    reports: [] as CycleReport[],
-    selectedReport: '',
     form: profileForm(null),
     goals: [1, 2, 3, 4, 5, 6, 7],
     goal: 3,
@@ -74,14 +71,13 @@ Page({
       busy: true, error: '', saveStatus: '', saveError: '', conflict: false,
     });
     try {
-      const [me, weeks, reports] = await Promise.all([getMe(), getCycleWeeks(), getCycleReports()]);
+      const me = await getMe();
       this.setData({
-        me, weeks, reports,
+        me,
         goal: me.weeklyGoal,
         genderIndex: Math.max(0, GENDER_OPTIONS.indexOf(me.profile?.gender || '')),
         levelIndex: Math.max(0, TRAINING_LEVELS.indexOf(me.profile?.trainingLevel || '')),
         form: profileForm(me.profile),
-        selectedReport: '',
         code: '',
       });
     } catch (error) {
@@ -114,6 +110,7 @@ Page({
 
   chooseGoal(event: WechatMiniprogram.Tap<{ goal: number }>) {
     if (this.data.busy || !activeStudent(this.data.me)) return;
+    wx.vibrateShort?.({ type: 'light' });
     this.setData({ goal: event.currentTarget.dataset.goal });
     this.queueSave();
   },
@@ -234,18 +231,14 @@ Page({
     }
   },
 
-  week(event: WechatMiniprogram.Tap) {
-    getApp<StudioApp>().jumpDay = event.currentTarget.dataset.day;
-    showToday();
-  },
-
-  report(event: WechatMiniprogram.Tap) {
-    const cycle = event.currentTarget.dataset.cycle;
-    this.setData({ selectedReport: cycle === this.data.selectedReport ? '' : cycle });
-  },
-
   library() {
     wx.navigateTo({ url: '/pages/exercise-detail/index' });
+  },
+
+  openCoach() {
+    const app = getApp<StudioApp>();
+    if (app) app.preferStudent = false;
+    wx.reLaunch({ url: '/pages/coach/index' });
   },
 
   async signOut() {

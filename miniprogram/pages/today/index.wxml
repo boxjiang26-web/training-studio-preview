@@ -1,35 +1,8 @@
 <view class="screen">
-  <view wx:if="{{loading}}" class="card muted">正在读取场馆信息…</view>
-  <view wx:elif="{{error}}" class="card">
-    <view>{{error}}</view>
-    <button class="full space" bindtap="reload">重新加载</button>
+  <view class="card">
+    <view class="heading">正在进入训练成果</view>
+    <view class="muted space-sm">每次训练由教练记录，完成后可在「成果」页查看成长变化。</view>
+    <button class="full primary space" bindtap="openProgress">前往成果页</button>
+    <button class="full space-sm" bindtap="openCoach">切换到教练工作台</button>
   </view>
-  <block wx:else>
-    <view class="row brand" wx:if="{{me}}">
-      <image wx:if="{{me.gymBrand.logoUrl}}" src="{{me.gymBrand.logoUrl}}" mode="aspectFill" />
-      <view class="grow">
-        <view class="title">{{me.gymBrand.name}}</view>
-        <view wx:if="{{me.gymBrand.slogan}}" class="muted">{{me.gymBrand.slogan}}</view>
-      </view>
-      <text class="pill blue">教练 · {{me.coachName}}</text>
-    </view>
-
-    <view class="card">
-      <view class="heading">训练由教练现场带领与记录</view>
-      <view class="muted space">
-        当前版本已隐藏学员端直接查看训练计划的功能。每次训练完成后，你可以在「成果」页查看你的多维体能趋势与阶段成长记录。
-      </view>
-      <button class="full primary space" bindtap="openProgress">查看我的训练成果 ›</button>
-    </view>
-
-    <view class="card">
-      <view class="spread">
-        <view class="grow">
-          <view class="heading">教练与馆长工作台</view>
-          <view class="muted">现场带课、排课编排、趋势推演与团队管理</view>
-        </view>
-      </view>
-      <button class="full space" bindtap="openCoach">切换至教练 / 馆长端 ›</button>
-    </view>
-  </block>
 </view>
