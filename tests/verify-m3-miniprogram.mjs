@@ -9,7 +9,7 @@ import { GENDER_OPTIONS, PAIN_AREAS, TRAINING_LEVELS } from '../server/profile-p
 const root = new URL('../miniprogram/', import.meta.url);
 const read = file => fs.readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n');
 const json = file => JSON.parse(read(file));
-const pages = ['today', 'progress', 'profile', 'login', 'workout-complete', 'exercise-detail', 'coach'];
+const pages = ['login', 'today', 'progress', 'profile', 'workout-complete', 'exercise-detail', 'coach'];
 
 function auditProject() {
   const project = json('project.config.json');
@@ -26,7 +26,7 @@ function auditProject() {
   assert.equal(app.themeLocation, 'theme.json');
   assert.deepEqual(app.pages, pages.map(page => 'pages/' + page + '/index'));
   assert.deepEqual(app.tabBar.list.map(tab => tab.text), ['今日', '成果', '我的']);
-  assert.deepEqual(app.tabBar.list.map(tab => tab.pagePath), app.pages.slice(0, 3));
+  assert.deepEqual(app.tabBar.list.map(tab => tab.pagePath), ['pages/today/index', 'pages/progress/index', 'pages/profile/index']);
   for (const tab of app.tabBar.list) {
     for (const key of ['iconPath', 'selectedIconPath']) {
       assert.ok(tab[key], tab.text + ' ' + key);
@@ -190,7 +190,7 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   const { readCode } = await import('../miniprogram/utils/navigation.ts');
   for (const name of pages) await import('../miniprogram/pages/' + name + '/index.ts');
   assert.equal(pageMap.length, pages.length);
-  const [today, progress, profilePage, login, complete, library] = pageMap;
+  const [login, today, progress, profilePage, complete, library] = pageMap;
   assert.deepEqual(format.PAIN_AREAS, PAIN_AREAS);
   assert.deepEqual(format.GENDER_OPTIONS, GENDER_OPTIONS);
   assert.deepEqual(format.TRAINING_LEVELS, TRAINING_LEVELS);

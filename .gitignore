@@ -10,3 +10,4 @@ sim-morning-summary*.md
 *.sqlite*
 *.log
 .tmp-verify-*/
+releases/

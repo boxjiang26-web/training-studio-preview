@@ -1,10 +1,18 @@
 <view class="screen">
   <view class="spread head">
-    <view class="row">
-      <view class="title">教练工作台</view>
-      <text wx:if="{{roster}}" class="pill blue">{{isAdmin ? '馆长' : '教练'}}</text>
+    <view class="grow">
+      <block wx:if="{{roster}}">
+        <view class="row">
+          <view class="title">{{roster.activeGym.name}}</view>
+          <text class="role-badge">{{isAdmin ? '馆长' : '教练'}}</text>
+        </view>
+        <view class="muted head-sub">{{roster.user.displayName}}</view>
+      </block>
+      <block wx:else>
+        <view class="title">教职登录</view>
+      </block>
     </view>
-    <button class="link" bindtap="student">学员端</button>
+    <button class="ghost-pill" bindtap="student">{{roster ? '切换身份' : '返回选身份'}}</button>
   </view>
 
   <view wx:if="{{error}}" class="card red">
@@ -27,12 +35,12 @@
 
   <!-- Logged-in Coach Workbench -->
   <block wx:else>
-    <!-- Top 4-Tab Parity Navigation -->
+    <!-- Top 4-Tab Segmented Navigation -->
     <view class="coach-tabs">
       <button class="tab-btn {{tab === 'floor' ? 'active' : ''}}" data-tab="floor" bindtap="switchTab">带课</button>
       <button class="tab-btn {{tab === 'overview' ? 'active' : ''}}" data-tab="overview" bindtap="switchTab">总览</button>
-      <button class="tab-btn {{tab === 'library' ? 'active' : ''}}" data-tab="library" bindtap="switchTab">模板库</button>
-      <button class="tab-btn {{tab === 'manage' ? 'active' : ''}}" data-tab="manage" bindtap="switchTab">{{isAdmin ? '馆长管理' : '设置'}}</button>
+      <button class="tab-btn {{tab === 'library' ? 'active' : ''}}" data-tab="library" bindtap="switchTab">模板</button>
+      <button class="tab-btn {{tab === 'manage' ? 'active' : ''}}" data-tab="manage" bindtap="switchTab">{{isAdmin ? '管理' : '账号'}}</button>
     </view>
 
     <!-- TAB 1: OVERVIEW -->
@@ -41,26 +49,67 @@
       <block wx:else>
         <view class="card">
           <view class="spread">
-            <view class="heading">今日总览 · {{overview.day}}</view>
-            <button class="link" disabled="{{busy}}" bindtap="reload">刷新</button>
+            <view>
+              <view class="heading">今日总览</view>
+              <view class="muted">{{overview.day}}</view>
+            </view>
+            <button class="link muted-link" disabled="{{busy}}" bindtap="reload">刷新</button>
           </view>
           <view class="row space">
             <activity-ring session-pct="{{overview.weeklyCompletionRate}}" />
             <view class="grow kpi-side">
-              <view class="heading green">已完成 {{overview.completedToday}} · 待练 {{overview.pendingToday}}</view>
-              <view class="muted space-sm">活跃学员 {{overview.totalStudents}} 人 · 周闭环 {{overview.weeklyCompletionRate}}%</view>
-              <view class="muted space-sm">近 7 日里程碑 {{overview.recentPrs.length}} 项</view>
+              <view class="kpi-row">
+                <view class="kpi-stat">
+                  <text class="kpi-num">{{overview.completedToday}}</text>
+                  <text class="muted">已完成</text>
+                </view>
+                <view class="kpi-stat">
+                  <text class="kpi-num">{{overview.pendingToday}}</text>
+                  <text class="muted">待练</text>
+                </view>
+                <view class="kpi-stat">
+                  <text class="kpi-num">{{overview.totalStudents}}</text>
+                  <text class="muted">学员</text>
+                </view>
+              </view>
+              <view class="muted space-sm">本周达标率 {{overview.weeklyCompletionRate}}% · 近 7 日突破 {{overview.recentPrs.length}} 项</view>
             </view>
           </view>
         </view>
 
         <view class="card">
           <view class="spread">
-            <view class="heading">断练流失预警</view>
-            <view class="row">
-              <button class="chip-btn {{churnDays === 7 ? 'primary' : ''}}" data-days="7" bindtap="pickChurnDays">7天</button>
-              <button class="chip-btn {{churnDays === 14 ? 'primary' : ''}}" data-days="14" bindtap="pickChurnDays">14天</button>
-              <button class="chip-btn {{churnDays === 30 ? 'primary' : ''}}" data-days="30" bindtap="pickChurnDays">30天</button>
+            <view class="heading">近期突破</view>
+            <text class="muted">近 7 日 · {{overview.recentPrs.length}} 项</text>
+          </view>
+          <view wx:if="{{!overview.recentPrs.length}}" class="muted space">近 7 日暂无新纪录</view>
+          <block wx:else>
+            <view class="milestone-list space-sm">
+              <view wx:for="{{overview.recentPrs}}" wx:key="index" wx:if="{{showAllPrs || index < 4}}" class="milestone-row" data-id="{{item.id}}" data-day="{{item.day}}" bindtap="jumpStudentFromOverview">
+                <view class="grow">
+                  <view class="milestone-title">{{item.exercise}}</view>
+                  <view class="muted milestone-sub">{{item.name}} · {{item.day.slice(5)}}</view>
+                </view>
+                <view class="milestone-right">
+                  <text class="milestone-val">{{item.value}} {{item.unit}}</text>
+                  <text wx:if="{{item.delta > 0}}" class="milestone-delta">+{{item.delta}}</text>
+                  <text class="milestone-chevron">›</text>
+                </view>
+              </view>
+            </view>
+            <button wx:if="{{overview.recentPrs.length > 4}}" class="link muted-link full space-sm" bindtap="toggleShowAllPrs">
+              {{showAllPrs ? '收起' : '查看全部 ' + overview.recentPrs.length + ' 项'}}
+            </button>
+          </block>
+        </view>
+
+        <view class="card">
+          <view class="spread">
+            <view class="heading">断练提醒</view>
+            <view class="mini-segment">
+              <button class="seg-opt {{churnDays === 7 ? 'active' : ''}}" data-days="7" bindtap="pickChurnDays">7天</button>
+              <button class="seg-opt {{churnDays === 14 ? 'active' : ''}}" data-days="14" bindtap="pickChurnDays">14天</button>
+              <button class="seg-opt {{churnDays === 30 ? 'active' : ''}}" data-days="30" bindtap="pickChurnDays">30天</button>
             </view>
           </view>
           <view wx:if="{{!overview.churnAlerts.length}}" class="muted space">暂无断练满 {{churnDays}} 天的学员</view>
@@ -72,23 +121,10 @@
         </view>
 
         <view wx:if="{{overview.highRpeAlerts.length}}" class="card">
-          <view class="heading orange">近 7 日高 RPE ≥ 9</view>
-          <view class="wrap space">
-            <button wx:for="{{overview.highRpeAlerts}}" wx:key="index" class="chip-btn" data-id="{{item.id}}" data-day="{{item.day}}" bindtap="jumpStudentFromOverview">
+          <view class="heading">近 7 日高负荷提醒</view>
+          <view class="wrap space-sm">
+            <button wx:for="{{overview.highRpeAlerts}}" wx:key="index" class="chip-btn orange-pill" data-id="{{item.id}}" data-day="{{item.day}}" bindtap="jumpStudentFromOverview">
               {{item.name}} · {{item.day.slice(5)}} · RPE {{item.rpe}}
-            </button>
-          </view>
-        </view>
-
-        <view class="card">
-          <view class="heading blue">近期里程碑（近 7 日）</view>
-          <view wx:if="{{!overview.recentPrs.length}}" class="muted space">近 7 日暂无新纪录</view>
-          <view wx:for="{{overview.recentPrs}}" wx:key="index" class="person-row">
-            <button class="person grow" data-id="{{item.id}}" data-day="{{item.day}}" bindtap="jumpStudentFromOverview">
-              <view class="spread full-width">
-                <text>{{item.name}} · {{item.exercise}}</text>
-                <text class="blue">{{item.value}} {{item.unit}} ›</text>
-              </view>
             </button>
           </view>
         </view>
@@ -147,71 +183,96 @@
       </view>
     </block>
 
-    <!-- TAB 3: GYM ADMIN & SETTINGS -->
+    <!-- TAB 3: GYM ADMIN & ACCOUNT -->
     <block wx:elif="{{tab === 'manage'}}">
       <block wx:if="{{isAdmin}}">
+        <view class="caption">教职团队</view>
         <view class="card">
-          <view class="heading blue">新建教练 / 馆长账号</view>
-          <view class="muted space-sm">网页端与微信小程序通用，教练仅查看名下学员。</view>
-          <input class="space" placeholder="教职姓名（必填）" value="{{newStaffName}}" data-key="newStaffName" bindinput="field" />
-          <input class="space" placeholder="登录账号（必填）" value="{{newStaffUser}}" data-key="newStaffUser" bindinput="field" />
-          <input class="space" placeholder="手机号（选填）" value="{{newStaffPhone}}" data-key="newStaffPhone" bindinput="field" />
-          <input class="space" password placeholder="初始密码（必填）" value="{{newStaffPass}}" data-key="newStaffPass" bindinput="field" />
-          <view class="row space">
-            <button class="grow {{newStaffRole === 'coach' ? 'primary' : ''}}" data-role="coach" bindtap="pickNewStaffRole">角色：教练</button>
-            <button class="grow {{newStaffRole === 'gym_admin' ? 'primary' : ''}}" data-role="gym_admin" bindtap="pickNewStaffRole">角色：馆长</button>
+          <view class="spread">
+            <view>
+              <view class="heading">成员名单 · {{staffList.length}}</view>
+              <view class="muted">网页端与小程序共用账号</view>
+            </view>
+            <button class="chip-btn {{newStaffOpen ? '' : 'primary'}}" bindtap="toggleNewStaff">{{newStaffOpen ? '收起' : '+ 新增成员'}}</button>
           </view>
-          <button class="full primary space" disabled="{{busy}}" bindtap="createStaffAccount">创建教练账号</button>
-        </view>
 
-        <view class="card">
-          <view class="heading">教练团队 · {{staffList.length}}</view>
+          <view wx:if="{{newStaffOpen}}" class="staff-drawer space">
+            <view class="role-segment">
+              <button class="seg-opt {{newStaffRole === 'coach' ? 'active' : ''}}" data-role="coach" bindtap="pickNewStaffRole">教练</button>
+              <button class="seg-opt {{newStaffRole === 'gym_admin' ? 'active' : ''}}" data-role="gym_admin" bindtap="pickNewStaffRole">馆长</button>
+            </view>
+            <view class="muted space-sm">
+              {{newStaffRole === 'gym_admin' ? '馆长可管理全馆学员、教职团队与场馆设置。' : '教练仅查看和编排名下学员，共享本馆动作库与模板。'}}
+            </view>
+            <input class="space" placeholder="姓名（必填）" value="{{newStaffName}}" data-key="newStaffName" bindinput="field" />
+            <input class="space-sm" placeholder="登录账号（必填）" value="{{newStaffUser}}" data-key="newStaffUser" bindinput="field" />
+            <input class="space-sm" placeholder="手机号（选填）" value="{{newStaffPhone}}" data-key="newStaffPhone" bindinput="field" />
+            <input class="space-sm" password placeholder="初始密码（必填）" value="{{newStaffPass}}" data-key="newStaffPass" bindinput="field" />
+            <button class="full primary staff-submit" disabled="{{busy}}" bindtap="createStaffAccount">
+              {{newStaffRole === 'gym_admin' ? '创建馆长账号' : '创建教练账号'}}
+            </button>
+          </view>
+
           <view wx:for="{{staffList}}" wx:key="userId" class="line space">
             <view class="spread">
-              <view>
-                <text class="heading">{{item.displayName}}</text>
+              <view class="row">
+                <text class="staff-name">{{item.displayName}}</text>
                 <text class="pill {{item.role === 'gym_admin' ? 'blue' : ''}}">{{item.role === 'gym_admin' ? '馆长' : '教练'}}</text>
               </view>
-              <text class="{{item.disabled ? 'orange' : 'green'}}">{{item.disabled ? '已停用' : '在职'}}</text>
+              <view class="row">
+                <text class="muted {{item.disabled ? 'orange' : 'green'}}">{{item.disabled ? '已停用' : '在职'}}</text>
+                <button wx:if="{{item.userId !== roster.user.id && !item.isSuperadmin}}" class="link" data-id="{{item.userId}}" bindtap="toggleEditStaff">
+                  {{editingStaffId === item.userId ? '收起' : '管理'}}
+                </button>
+              </view>
             </view>
-            <view class="muted space-sm">账号：{{item.username}}{{item.phone ? ' · ' + item.phone : ''}}</view>
-            <view wx:if="{{item.userId !== roster.user.id && !item.isSuperadmin}}" class="row space-sm">
-              <input class="grow" password placeholder="重置新密码" value="{{resetPassMap[item.userId] || ''}}" data-id="{{item.userId}}" bindinput="inputStaffPass" />
+            <view class="muted space-sm">{{item.username}}{{item.phone ? ' · ' + item.phone : ''}}</view>
+            <view wx:if="{{editingStaffId === item.userId && item.userId !== roster.user.id && !item.isSuperadmin}}" class="row space">
+              <input class="grow" password placeholder="输入新密码" value="{{resetPassMap[item.userId] || ''}}" data-id="{{item.userId}}" bindinput="inputStaffPass" />
               <button class="chip-btn" data-id="{{item.userId}}" data-name="{{item.displayName}}" disabled="{{busy}}" bindtap="resetStaffPass">改密</button>
-              <button class="chip-btn" data-id="{{item.userId}}" data-name="{{item.displayName}}" data-disabled="{{item.disabled}}" disabled="{{busy}}" bindtap="toggleStaffStatus">
+              <button class="chip-btn {{item.disabled ? '' : 'orange-pill'}}" data-id="{{item.userId}}" data-name="{{item.displayName}}" data-disabled="{{item.disabled}}" disabled="{{busy}}" bindtap="toggleStaffStatus">
                 {{item.disabled ? '启用' : '停用'}}
               </button>
             </view>
           </view>
         </view>
 
-        <view class="card" wx:if="{{reassignStudentNames.length && assignCoachNames.length}}">
-          <view class="heading">学员归属重分配</view>
-          <picker class="space" range="{{reassignStudentNames}}" value="{{reassignStudentIndex}}" bindchange="pickReassignStudent">
-            <view class="field">学员：{{reassignStudentNames[reassignStudentIndex]}} ⌄</view>
-          </picker>
-          <picker class="space" range="{{assignCoachNames}}" value="{{reassignCoachIndex}}" bindchange="pickReassignCoach">
-            <view class="field">分配给：{{assignCoachNames[reassignCoachIndex]}} ⌄</view>
-          </picker>
-          <button class="full space" disabled="{{busy}}" bindtap="reassignStudent">确认重新分配</button>
-        </view>
+        <block wx:if="{{reassignStudentNames.length && assignCoachNames.length}}">
+          <view class="caption">学员归属调整</view>
+          <view class="card">
+            <picker range="{{reassignStudentNames}}" value="{{reassignStudentIndex}}" bindchange="pickReassignStudent">
+              <view class="field spread">
+                <text class="muted">学员</text>
+                <text>{{reassignStudentNames[reassignStudentIndex]}} ⌄</text>
+              </view>
+            </picker>
+            <picker class="space-sm" range="{{assignCoachNames}}" value="{{reassignCoachIndex}}" bindchange="pickReassignCoach">
+              <view class="field spread">
+                <text class="muted">负责教练</text>
+                <text>{{assignCoachNames[reassignCoachIndex]}} ⌄</text>
+              </view>
+            </picker>
+            <button class="full space" disabled="{{busy}}" bindtap="reassignStudent">确认调整归属</button>
+          </view>
+        </block>
 
+        <view class="caption">场馆信息</view>
         <view class="card">
-          <view class="heading">场馆品牌与默认周目标</view>
-          <input class="space" placeholder="场馆名称" value="{{brandName}}" data-key="brandName" bindinput="field" />
-          <input class="space" placeholder="场馆口号（选填）" value="{{brandSlogan}}" data-key="brandSlogan" bindinput="field" />
-          <input class="space" type="number" placeholder="默认周目标（1–7）" value="{{brandGoal}}" data-key="brandGoal" bindinput="field" />
+          <input placeholder="场馆名称" value="{{brandName}}" data-key="brandName" bindinput="field" />
+          <input class="space-sm" placeholder="场馆口号（选填）" value="{{brandSlogan}}" data-key="brandSlogan" bindinput="field" />
+          <input class="space-sm" type="number" placeholder="默认周目标（1–7）" value="{{brandGoal}}" data-key="brandGoal" bindinput="field" />
           <button class="full space" disabled="{{busy}}" bindtap="saveGymBrand">保存场馆设置</button>
         </view>
       </block>
 
+      <view class="caption">入馆与账号</view>
       <view class="card">
         <view class="spread">
           <view class="heading">公开入馆码</view>
           <button class="link" disabled="{{busy}}" bindtap="issueJoinCode">{{joinCode ? '刷新' : '生成入馆码'}}</button>
         </view>
         <view wx:if="{{joinCode}}" class="spread space">
-          <text class="heading blue">{{joinCode}}</text>
+          <text class="code-readout">{{joinCode}}</text>
           <button class="link" bindtap="copyJoinCode">复制 6 位码</button>
         </view>
       </view>
@@ -219,11 +280,14 @@
       <view class="card">
         <picker disabled="{{busy || roster.memberships.length < 2}}" range="{{gyms}}" bindchange="gym">
           <view class="spread">
-            <text class="heading">当前场馆：{{roster.activeGym.name}}</text>
-            <text wx:if="{{roster.memberships.length > 1}}" class="blue">切换 ⌄</text>
+            <view>
+              <view class="heading">{{roster.activeGym.name}}</view>
+              <view class="muted">{{roster.user.displayName}} · {{isAdmin ? '馆长' : '教练'}}</view>
+            </view>
+            <text wx:if="{{roster.memberships.length > 1}}" class="blue">切换场馆 ⌄</text>
           </view>
         </picker>
-        <button class="full space" bindtap="logout">退出教练账号</button>
+        <button class="full space" bindtap="logout">退出当前账号</button>
       </view>
     </block>
 
@@ -646,86 +710,105 @@
 
         <!-- SUB-TAB 3: VISUAL TRENDS, SYNTHESIS DEDUCTION & EXPORTABLE POSTER -->
         <block wx:else>
-          <view class="card">
-            <view class="row">
-              <button class="grow {{reportRange === 'week' ? 'primary' : ''}}" data-range="week" bindtap="pickReportRange">周</button>
-              <button class="grow {{reportRange === 'month' ? 'primary' : ''}}" data-range="month" bindtap="pickReportRange">月</button>
-              <button class="grow {{reportRange === 'quarter' ? 'primary' : ''}}" data-range="quarter" bindtap="pickReportRange">季</button>
-              <button class="grow {{reportRange === 'year' ? 'primary' : ''}}" data-range="year" bindtap="pickReportRange">年</button>
-            </view>
+          <view class="role-segment report-range-bar">
+            <button class="seg-opt {{reportRange === 'week' ? 'active' : ''}}" data-range="week" bindtap="pickReportRange">周</button>
+            <button class="seg-opt {{reportRange === 'month' ? 'active' : ''}}" data-range="month" bindtap="pickReportRange">月</button>
+            <button class="seg-opt {{reportRange === 'quarter' ? 'active' : ''}}" data-range="quarter" bindtap="pickReportRange">季</button>
+            <button class="seg-opt {{reportRange === 'year' ? 'active' : ''}}" data-range="year" bindtap="pickReportRange">年</button>
           </view>
 
-          <view wx:if="{{!synthesis}}" class="card muted">正在计算多维体能推演…</view>
+          <view wx:if="{{!synthesis}}" class="card muted">正在计算体能推演…</view>
           <block wx:else>
             <view class="card">
               <view class="spread">
                 <text class="pill {{synthesis.deduction.phaseTone === 'good' ? 'green' : synthesis.deduction.phaseTone === 'warn' ? 'orange' : 'blue'}}">
                   {{synthesis.deduction.phaseLabel}}
                 </text>
-                <text class="muted">{{synthesis.startDay.slice(5)}} 至 {{synthesis.endDay.slice(5)}}</text>
+                <text class="muted">{{synthesis.startDay.slice(5)}} – {{synthesis.endDay.slice(5)}}</text>
               </view>
               <view class="heading space-sm">{{synthesis.deduction.headline}}</view>
               <view class="wrap space-sm">
                 <text wx:for="{{synthesis.deduction.evidenceTags}}" wx:key="*this" class="pill">{{item}}</text>
+              </view>
+              <view wx:if="{{synthesis.deduction.nonStrengthWins.length}}" class="wrap space-sm">
                 <text wx:for="{{synthesis.deduction.nonStrengthWins}}" wx:key="*this" class="pill green">{{item}}</text>
               </view>
             </view>
 
             <view class="card">
               <view class="spread">
-                <view class="heading">五维体能自比雷达</view>
-                <text class="muted">蓝=本期 · 灰=上期</text>
+                <view class="heading">五维体能雷达</view>
+                <text class="muted">蓝 本期 · 灰 上期</text>
               </view>
               <radar-chart axes="{{synthesis.radar}}" />
               <view class="radar-grid space-sm">
                 <view wx:for="{{synthesis.radar}}" wx:key="key" class="radar-cell">
                   <text class="muted">{{item.label}}</text>
-                  <text class="heading blue">{{item.current}}</text>
+                  <text class="radar-score">{{item.current}}</text>
+                </view>
+              </view>
+            </view>
+
+            <view wx:if="{{synthesis.milestones.length}}" class="card">
+              <view class="spread">
+                <view class="heading">核心突破</view>
+                <text class="muted">精选 {{synthesis.milestones.length}} 项</text>
+              </view>
+              <view class="milestone-list space-sm">
+                <view wx:for="{{synthesis.milestones}}" wx:key="index" class="milestone-row">
+                  <view class="grow">
+                    <view class="milestone-title">{{item.name}}</view>
+                    <view class="muted milestone-sub">{{item.kind === 'assessment' ? (item.condition || '专项测评') : '力量表现'}} · {{item.day.slice(5)}}</view>
+                  </view>
+                  <view class="milestone-right">
+                    <text class="milestone-val">{{item.value}} {{item.unit}}</text>
+                    <text wx:if="{{item.delta != null && item.delta !== 0}}" class="milestone-delta">{{item.delta > 0 ? '+' : ''}}{{item.delta}}</text>
+                  </view>
                 </view>
               </view>
             </view>
 
             <view class="card">
-              <view class="heading">六大肌群结构均衡</view>
+              <view class="heading">肌群结构均衡</view>
               <view class="wrap space-sm">
-                <text class="pill">推/拉 {{synthesis.muscleBalance.ratios.pushPullRatio || '—'}} · {{synthesis.muscleBalance.ratios.pushPullStatus}}</text>
-                <text class="pill">上/下肢 {{synthesis.muscleBalance.ratios.upperLowerRatio || '—'}} · {{synthesis.muscleBalance.ratios.upperLowerStatus}}</text>
+                <text class="pill">推拉 {{synthesis.muscleBalance.ratios.pushPullRatio || '—'}} · {{synthesis.muscleBalance.ratios.pushPullStatus}}</text>
+                <text class="pill">上下肢 {{synthesis.muscleBalance.ratios.upperLowerRatio || '—'}} · {{synthesis.muscleBalance.ratios.upperLowerStatus}}</text>
                 <text class="pill">核心 {{synthesis.muscleBalance.ratios.coreSharePct}}%</text>
               </view>
               <view wx:if="{{!muscleRows.length}}" class="muted space">本区间暂无肌群记录</view>
               <view wx:for="{{muscleRows}}" wx:key="group" class="row space-sm">
                 <text class="muscle-label">{{item.group}}</text>
                 <view class="muscle-track grow"><view class="muscle-fill" style="width: {{item.barPct}}%"></view></view>
-                <text class="muted">{{item.sets}}组 ({{item.sharePct}}%)</text>
+                <text class="muted">{{item.sets}}组 · {{item.sharePct}}%</text>
               </view>
             </view>
 
             <view class="card" wx:if="{{analytics}}">
-              <view class="heading">负荷与效率走势</view>
+              <view class="heading">负荷与效率</view>
               <view class="muted space-sm">训练容量（kg）</view>
               <trend-chart points="{{analytics.volumeSeries}}" kind="bar" accent="volume" unit="kg" />
-              <view class="muted space-sm">负荷效率指数（单位 RPE 产出，上升代表耐受增强）</view>
+              <view class="muted space-sm">负荷效率（单位 RPE 产出）</view>
               <trend-chart points="{{efficiencyPoints}}" kind="line" accent="ring" unit="" />
             </view>
 
             <view class="card">
-              <view class="heading blue">体能推演与下阶段方向</view>
+              <view class="heading">阶段结论与建议</view>
               <view wx:for="{{synthesis.deduction.cards}}" wx:key="kind" class="line space-sm">
-                <view class="heading">{{item.title}}</view>
-                <view class="space-sm">{{item.summary}}</view>
-                <view class="green space-sm">建议：{{item.action}}</view>
+                <view class="staff-name">{{item.title}}</view>
+                <view class="muted space-sm">{{item.summary}}</view>
+                <view class="green space-sm">{{item.action}}</view>
               </view>
             </view>
 
             <view class="card">
-              <view class="heading">导出可视化报告长图（发微信/存相册）</view>
-              <view wx:if="{{synthesis.student.isMinor}}" class="muted orange space-sm">未成年学员：默认面向家长/监护人沟通。</view>
-              <view class="row space-sm">
-                <button class="grow {{reportRecipient === 'guardian' ? 'primary' : ''}}" data-recipient="guardian" bindtap="pickReportRecipient">面向家长/监护人</button>
-                <button class="grow {{reportRecipient === 'student' ? 'primary' : ''}}" data-recipient="student" bindtap="pickReportRecipient">面向学员本人</button>
+              <view class="heading">导出视觉报告长图</view>
+              <view wx:if="{{synthesis.student.isMinor}}" class="muted orange space-sm">未成年学员默认面向家长沟通。</view>
+              <view class="role-segment space">
+                <button class="seg-opt {{reportRecipient === 'guardian' ? 'active' : ''}}" data-recipient="guardian" bindtap="pickReportRecipient">面向家长</button>
+                <button class="seg-opt {{reportRecipient === 'student' ? 'active' : ''}}" data-recipient="student" bindtap="pickReportRecipient">面向学员</button>
               </view>
-              <textarea class="space-sm" placeholder="教练复盘寄语（选填，将渲染到导出长图底部）" value="{{reportNote}}" data-key="reportNote" bindinput="field" maxlength="300" />
-              <button class="full primary space" bindtap="togglePoster">{{posterOpen ? '收起报告长图' : '生成高清视觉报告图'}}</button>
+              <textarea class="space" placeholder="教练寄语（选填，将附于长图底部）" value="{{reportNote}}" data-key="reportNote" bindinput="field" maxlength="300" />
+              <button class="full primary staff-submit" bindtap="togglePoster">{{posterOpen ? '收起报告长图' : '生成高清报告图'}}</button>
               <synthesis-poster wx:if="{{posterOpen}}" report="{{synthesis}}" coach-note="{{reportNote}}" recipient="{{reportRecipient}}" />
             </view>
           </block>

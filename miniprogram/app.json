@@ -1,9 +1,9 @@
 {
   "pages": [
+    "pages/login/index",
     "pages/today/index",
     "pages/progress/index",
     "pages/profile/index",
-    "pages/login/index",
     "pages/workout-complete/index",
     "pages/exercise-detail/index",
     "pages/coach/index"

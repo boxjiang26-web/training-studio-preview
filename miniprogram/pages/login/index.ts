@@ -1,7 +1,7 @@
 import { bindCode, logout, wechatLogin } from '../../utils/api';
 import { getApiBaseUrl, setApiBaseUrl } from '../../utils/config';
 import { errorText } from '../../utils/format';
-import { readCode, showToday } from '../../utils/navigation';
+import { hasCoachToken, readCode, showToday } from '../../utils/navigation';
 import type { StudioApp } from '../../utils/navigation';
 import { getSession } from '../../utils/storage';
 
@@ -16,8 +16,10 @@ function loginCode(): Promise<string> {
 
 Page({
   data: {
+    role: '' as '' | 'student',
     signedIn: false,
     hasGym: false,
+    hasCoach: false,
     busy: false,
     dev: false,
     base: '',
@@ -32,13 +34,45 @@ Page({
     const code = readCode(query) || app.scanCode;
     app.scanCode = '';
     const session = getSession();
+    const coachLoggedIn = hasCoachToken();
+    const choose = Boolean(query.choose);
+
+    if (!choose && !code && !query.auto) {
+      if (coachLoggedIn && !app.preferStudent) {
+        wx.reLaunch({ url: '/pages/coach/index' });
+        return;
+      }
+      if (session?.activeMembership) {
+        showToday();
+        return;
+      }
+    }
+
     this.setData({
       code,
+      role: code || query.auto || session ? 'student' : '',
       base: getApiBaseUrl(),
       signedIn: Boolean(session),
       hasGym: Boolean(session?.activeMembership),
+      hasCoach: coachLoggedIn,
     });
     if (!session && (query.auto || code)) void this.signIn(false);
+  },
+
+  chooseCoach() {
+    const app = getApp<StudioApp>();
+    if (app) app.preferStudent = false;
+    wx.reLaunch({ url: '/pages/coach/index' });
+  },
+
+  chooseStudent() {
+    const app = getApp<StudioApp>();
+    if (app) app.preferStudent = true;
+    if (this.data.signedIn && this.data.hasGym && !this.data.code) {
+      showToday();
+      return;
+    }
+    this.setData({ role: this.data.role === 'student' ? '' : 'student', error: '' });
   },
 
   toggleDev() {
@@ -66,7 +100,7 @@ Page({
       if (this.data.dev) setApiBaseUrl(this.data.base);
       const code = dev ? 'dev:' + tag : await loginCode();
       const session = await wechatLogin(code);
-      this.setData({ signedIn: true, hasGym: Boolean(session.activeMembership) });
+      this.setData({ signedIn: true, hasGym: Boolean(session.activeMembership), role: 'student' });
       if (session.activeMembership && !this.data.code) showToday();
     } catch (error) {
       this.setData({ error: errorText(error) });

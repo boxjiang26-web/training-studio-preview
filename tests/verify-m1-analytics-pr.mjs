@@ -74,7 +74,10 @@ export default async function verify(api) {
   assert.equal(overview.lowReadinessAlerts.length, 1);
   assert.equal(overview.highRpeAlerts.length, 2);
   assert.equal(overview.painAlerts.length, 2);
-  assert.equal(overview.recentPrs.length, 8);
+  assert.equal(overview.recentPrs.length, 3);
+  assert.ok(overview.recentPrs.every(row => row.day === day && row.id === student));
+  assert.equal(overview.recentPrs[0].kind, 'max_weight');
+  assert.deepEqual(overview.recentPrs.map(row => row.kind).sort(), ['max_duration', 'max_reps', 'max_weight']);
   assert.deepEqual((await train('2026-12-16', 80, 12, 32)).newPrs, []);
   assert.deepEqual((await train('2026-12-17', 60, 9, 29)).newPrs, []);
   const later = await mp('mp/analytics?day=2026-12-17&range=week');
@@ -122,6 +125,9 @@ export default async function verify(api) {
   assert.equal(estimateOnly.newPrs[0].value, 102);
   assert.equal(estimateOnly.weeklyRing.weekStart, '2026-12-28');
   assert.equal(estimateOnly.weeklyRing.weekEnd, '2027-01-03');
+  await lift('2027-01-06', 130, 6);
+  const latest = await coach('coach/overview?day=2027-01-06');
+  assert.deepEqual(latest.recentPrs.map(row => [row.day, row.kind]), [['2027-01-06', 'e1rm']]);
   await mp('mp/analytics?range=invalid&day=2027-01-02', undefined, 400);
   await mp('mp/analytics?range=week&day=2027-02-29', undefined, 400);
 }

@@ -23,6 +23,17 @@ interface TrainingReportModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
+function formatMetric(value: number | null | undefined, digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return String(Number(value.toFixed(digits)));
+}
+
+function formatSigned(value: number | null | undefined, suffix = '', digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const rounded = Number(value.toFixed(digits));
+  return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`;
+}
+
 function shiftDate(day: string, delta: number): string {
   const date = new Date(day + 'T12:00:00Z');
   date.setUTCDate(date.getUTCDate() + delta);
@@ -362,8 +373,8 @@ function renderReportCanvasPages(
 
     // Header banner
     const grad = ctx.createLinearGradient(0, 0, W, 150);
-    grad.addColorStop(0, '#102A43');
-    grad.addColorStop(1, '#1E4E79');
+    grad.addColorStop(0, '#111827');
+    grad.addColorStop(1, '#1F2937');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, 148);
 
@@ -440,24 +451,24 @@ function renderReportCanvasPages(
   // 4 KPI Cards
   const ov = report.overview;
   const kpis = [
-    ['完成课次 / 达标率', `${ov.sessionsCompleted} 场`, `出勤达标 ${ov.adherencePct}%`],
+    ['完成课次 / 达标率', `${ov.sessionsCompleted} 场`, `出勤达标 ${formatMetric(ov.adherencePct, 1)}%`],
     [
       '有效负荷',
-      ov.totalVolumeKg > 0 ? `${ov.totalVolumeKg} kg` : `${ov.completedSets} 组`,
+      ov.totalVolumeKg > 0 ? `${Math.round(ov.totalVolumeKg).toLocaleString()} kg` : `${ov.completedSets} 组`,
       ov.volumeDeltaPct != null
-        ? `较上期 ${ov.volumeDeltaPct >= 0 ? '+' : ''}${ov.volumeDeltaPct}%`
+        ? `较上期 ${formatSigned(ov.volumeDeltaPct, '%', 1)}`
         : `完成 ${ov.completedSets} 组`,
     ],
     [
       '平均 RPE',
-      ov.avgRpe != null ? `${ov.avgRpe}` : '—',
-      ov.rpeDelta != null ? `较上期 ${ov.rpeDelta >= 0 ? '+' : ''}${ov.rpeDelta}` : '主观强度均值',
+      ov.avgRpe != null ? formatMetric(ov.avgRpe, 1) : '—',
+      ov.rpeDelta != null ? `较上期 ${formatSigned(ov.rpeDelta, '', 1)}` : '主观强度均值',
     ],
     [
       '负荷效率指数',
-      ov.efficiencyIndex != null ? `${ov.efficiencyIndex}` : '—',
+      ov.efficiencyIndex != null ? formatMetric(ov.efficiencyIndex, 2) : '—',
       ov.efficiencyDeltaPct != null
-        ? `较上期 ${ov.efficiencyDeltaPct >= 0 ? '+' : ''}${ov.efficiencyDeltaPct}%`
+        ? `较上期 ${formatSigned(ov.efficiencyDeltaPct, '%', 1)}`
         : '单位 RPE 产出',
     ],
   ];
@@ -548,28 +559,28 @@ function renderReportCanvasPages(
   }
 
   const mx = 48 + halfW + 16;
-  card(ctx2, mx, y, halfW, 470, '区间代表表现与里程碑');
+  card(ctx2, mx, y, halfW, 470, '核心突破（精选）');
   if (!report.milestones.length) {
     ctx2.fillStyle = '#8E8E93';
     ctx2.font = '20px "Microsoft YaHei", sans-serif';
-    ctx2.fillText('完成更多训练后将自动汇总里程碑', mx + 24, y + 96);
+    ctx2.fillText('完成更多训练后将自动汇总突破', mx + 24, y + 96);
   } else {
-    let my = y + 72;
-    for (const item of report.milestones.slice(0, 7)) {
+    let my = y + 78;
+    for (const item of report.milestones.slice(0, 4)) {
       ctx2.fillStyle = '#1C1C1E';
-      ctx2.font = 'bold 20px "Microsoft YaHei", sans-serif';
-      const sub = item.kind === 'assessment' && item.condition ? `(${item.condition})` : '';
+      ctx2.font = 'bold 21px "Microsoft YaHei", sans-serif';
+      const sub = item.kind === 'assessment' && item.condition ? ` · ${item.condition}` : '';
       ctx2.fillText(`${item.name}${sub}`, mx + 24, my);
       ctx2.fillStyle = '#6E6E73';
       ctx2.font = '17px "Microsoft YaHei", sans-serif';
-      ctx2.fillText(item.day, mx + 24, my + 24);
+      ctx2.fillText(item.day, mx + 24, my + 26);
       ctx2.textAlign = 'right';
-      ctx2.fillStyle = '#007AFF';
-      ctx2.font = 'bold 20px "Microsoft YaHei", sans-serif';
-      const deltaStr = item.delta != null ? ` (${item.delta >= 0 ? '+' : ''}${item.delta})` : '';
-      ctx2.fillText(`${item.value} ${item.unit}${deltaStr}`, mx + halfW - 24, my + 8);
+      ctx2.fillStyle = '#1C1C1E';
+      ctx2.font = 'bold 21px "Microsoft YaHei", sans-serif';
+      const deltaStr = item.delta != null && item.delta !== 0 ? ` (${formatSigned(item.delta, '', 1)})` : '';
+      ctx2.fillText(`${item.value} ${item.unit}${deltaStr}`, mx + halfW - 24, my + 10);
       ctx2.textAlign = 'left';
-      my += 56;
+      my += 84;
     }
   }
   y += 494;
@@ -917,40 +928,59 @@ export function TrainingReportModal({
                 <div>
                   <small>完成课次</small>
                   <strong>{report.overview.sessionsCompleted} 场</strong>
-                  <small>达标率 {report.overview.adherencePct}%</small>
+                  <small>达标率 {formatMetric(report.overview.adherencePct, 1)}%</small>
                 </div>
                 <div>
                   <small>有效负荷</small>
                   <strong>
                     {report.overview.totalVolumeKg > 0
-                      ? `${report.overview.totalVolumeKg} kg`
+                      ? `${Math.round(report.overview.totalVolumeKg).toLocaleString()} kg`
                       : `${report.overview.completedSets} 组`}
                   </strong>
                   <small>
                     {report.overview.volumeDeltaPct != null
-                      ? `较上期 ${report.overview.volumeDeltaPct >= 0 ? '+' : ''}${report.overview.volumeDeltaPct}%`
+                      ? `较上期 ${formatSigned(report.overview.volumeDeltaPct, '%', 1)}`
                       : `共 ${report.overview.completedSets} 组`}
                   </small>
                 </div>
                 <div>
                   <small>平均 RPE</small>
-                  <strong>{report.overview.avgRpe ?? '—'}</strong>
+                  <strong>{formatMetric(report.overview.avgRpe, 1)}</strong>
                   <small>
                     {report.overview.rpeDelta != null
-                      ? `较上期 ${report.overview.rpeDelta >= 0 ? '+' : ''}${report.overview.rpeDelta}`
+                      ? `较上期 ${formatSigned(report.overview.rpeDelta, '', 1)}`
                       : '主观强度'}
                   </small>
                 </div>
                 <div>
                   <small>负荷效率指数</small>
-                  <strong>{report.overview.efficiencyIndex ?? '—'}</strong>
+                  <strong>{formatMetric(report.overview.efficiencyIndex, 2)}</strong>
                   <small>
                     {report.overview.efficiencyDeltaPct != null
-                      ? `较上期 ${report.overview.efficiencyDeltaPct >= 0 ? '+' : ''}${report.overview.efficiencyDeltaPct}%`
+                      ? `较上期 ${formatSigned(report.overview.efficiencyDeltaPct, '%', 1)}`
                       : '单位 RPE 产出'}
                   </small>
                 </div>
               </div>
+
+              {report.milestones.length > 0 && (
+                <div className="report-milestones" aria-label="核心突破">
+                  {report.milestones.map((item) => (
+                    <div key={`${item.kind}-${item.name}-${item.day}`} className="report-milestone-card">
+                      <div className="report-milestone-top">
+                        <strong>{item.name}</strong>
+                        <span className="report-milestone-val">
+                          {item.value} {item.unit}
+                        </span>
+                      </div>
+                      <small>
+                        {item.kind === 'assessment' ? item.condition || '专项测评' : '代表表现'} · {item.day}
+                        {item.delta != null && item.delta !== 0 ? ` · ${formatSigned(item.delta, '', 1)}` : ''}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="report-chart-grid">
                 <section className="health-card">

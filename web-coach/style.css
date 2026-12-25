@@ -1,15 +1,27 @@
 :root {
   --action: #0065d1;
+  --ink-btn: #1c1c1e;
+  --ink-btn-text: #ffffff;
+  --rail-bg: rgba(118, 118, 128, 0.12);
+  --pill-active-bg: #ffffff;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 4%), 0 8px 24px rgb(15 23 42 / 3.5%);
+  --shadow-pill: 0 1px 3px rgb(15 23 42 / 10%), 0 2px 6px rgb(15 23 42 / 6%);
   --success: #186e36;
   --warning: #944a00;
   --danger: #bc2820;
-  --tint: color-mix(in srgb, var(--accent-strength) 10%, var(--bg-card));
-  --success-bg: color-mix(in srgb, var(--accent-ring) 13%, var(--bg-card));
-  --warning-bg: color-mix(in srgb, var(--accent-orange) 13%, var(--bg-card));
-  --danger-bg: color-mix(in srgb, var(--accent-volume) 12%, var(--bg-card));
+  --tint: color-mix(in srgb, var(--accent-strength) 9%, var(--bg-card));
+  --success-bg: color-mix(in srgb, var(--accent-ring) 12%, var(--bg-card));
+  --warning-bg: color-mix(in srgb, var(--accent-orange) 12%, var(--bg-card));
+  --danger-bg: color-mix(in srgb, var(--accent-volume) 11%, var(--bg-card));
 }
 :root[data-theme='dark'] {
   --action: #69b5ff;
+  --ink-btn: #f5f5f7;
+  --ink-btn-text: #111113;
+  --rail-bg: rgba(255, 255, 255, 0.09);
+  --pill-active-bg: #3a3a3c;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 28px rgb(0 0 0 / 28%);
+  --shadow-pill: 0 1px 4px rgb(0 0 0 / 40%);
   --success: #69dd89;
   --warning: #ffb75b;
   --danger: #ff8680;
@@ -34,25 +46,37 @@ body {
 }
 
 header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 14px max(3vw, 20px);
-  background: color-mix(in srgb, var(--bg-card) 80%, transparent);
-  backdrop-filter: saturate(160%) blur(22px);
+  padding: 12px max(3vw, 22px);
+  background: color-mix(in srgb, var(--bg-card) 84%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--border-subtle);
 }
 header nav {
   margin-right: auto;
   display: flex;
   flex-wrap: wrap;
+  gap: 4px;
 }
 header button {
   background: transparent;
-  color: var(--action);
+  color: var(--text-secondary);
   margin: 0;
-  padding: 7px 10px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 550;
+}
+header button:not(:disabled):hover {
+  background: var(--rail-bg);
+  color: var(--text-primary);
+  box-shadow: none;
 }
 main {
   max-width: 970px;
@@ -64,8 +88,8 @@ section {
   background: var(--bg-card);
   padding: 22px;
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  box-shadow: 0 3px 14px rgb(0 0 0 / 4%);
+  border-radius: 18px;
+  box-shadow: var(--shadow-card);
   margin: 14px 0;
 }
 
@@ -107,22 +131,24 @@ label {
 }
 
 button {
-  background: #0065d1;
-  color: white;
+  background: var(--ink-btn);
+  color: var(--ink-btn-text);
   border-color: transparent;
   font-weight: 550;
   cursor: pointer;
   margin: 4px;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease, transform 120ms ease;
 }
 
 button:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: default;
 }
 
 button.alt {
-  background: var(--tint);
-  color: var(--action);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
 }
 
 article {
@@ -776,7 +802,7 @@ main.coach-container {
 }
 .kpi-pr,
 .record-wall button > b {
-  color: var(--action);
+  color: var(--text-primary);
 }
 .alert-list,
 .alert-strip {
@@ -842,9 +868,15 @@ main.coach-container {
   background: var(--bg-elevated);
   color: var(--text-primary);
   border-radius: 14px;
-  padding: 13px;
+  padding: 14px;
   font-size: 14px;
   margin: 0;
+  transition: border-color 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+.record-wall button:hover {
+  border-color: color-mix(in srgb, var(--text-primary) 22%, transparent);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-pill);
 }
 .record-head .pill {
   font-size: 12px;
@@ -1278,24 +1310,34 @@ h1 {
 .brand b {
   display: grid;
   place-items: center;
-  background: #0065d1;
-  color: white;
-  font-size: 22px;
+  background: var(--ink-btn);
+  color: var(--ink-btn-text);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
 }
 .segments {
-  background: var(--bg-canvas);
+  background: var(--rail-bg);
   padding: 3px;
-  border-radius: 11px;
+  border-radius: 12px;
   gap: 2px;
 }
 .segments button {
+  background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 9px;
+}
+.segments button:not(:disabled):hover {
+  box-shadow: none;
+  color: var(--text-primary);
 }
 .segments [aria-pressed='true'] {
-  background: var(--bg-card);
+  background: var(--pill-active-bg);
   color: var(--text-primary);
-  box-shadow: 0 1px 5px #0002;
+  box-shadow: var(--shadow-pill);
 }
 .login {
   padding: 36px;
@@ -2241,8 +2283,8 @@ dialog::backdrop {
 }
 
 .deduction-card {
-  padding: 12px;
-  border-radius: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
@@ -2250,18 +2292,49 @@ dialog::backdrop {
 .deduction-card h4 {
   margin: 0 0 6px;
   font-size: 14px;
-  color: var(--accent-strength);
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .deduction-card p {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
 
 .deduction-card small {
-  color: var(--accent-ring);
+  color: var(--success);
   font-weight: 600;
+}
+
+.report-milestones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.report-milestone-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.report-milestone-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.report-milestone-val {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
 .report-note-box {

@@ -7,7 +7,7 @@ import {
 import {
   accumulateMuscles, checkDay, compareMuscles, decodeSession, plannedSetsFor, sessionBests, shift,
 } from './training-metrics.mjs';
-import { summarizeTraining, trainingSession } from './synthesis.mjs';
+import { recordPriority, summarizeTraining, trainingSession } from './synthesis.mjs';
 import { check } from './auth.mjs';
 import { decodeJson, isPainAlert } from './profile-pain.mjs';
 import { isLowReadiness } from './readiness.mjs';
@@ -428,16 +428,26 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     }
     if (rows.filter((row) => row.day >= weekStart).length >= student.weekly_goal) achieved++;
     const records = new Map();
+    const recentByExercise = new Map();
     const track = divergenceTracker(student, scoresByStudent.get(id) ?? [], divergenceAlerts);
     for (const row of rows) {
       const completed = decodeSession(row, aliases.exercise);
       const changes = recordChanges(records, sessionBests(completed.items, completed.logs, completed.sets), row.day);
       track(completed, changes);
       if (row.day < since) continue;
-      for (const change of changes) recentPrs.push({ ...label, ...change });
+      for (const change of changes) {
+        const selected = recentByExercise.get(change.exercise);
+        if (!selected || change.day > selected.day ||
+            (change.day === selected.day && recordPriority(change) > recordPriority(selected))) {
+          recentByExercise.set(change.exercise, change);
+        }
+      }
       if (row.rpe >= 9) highRpeAlerts.push({ ...label, day: row.day, rpe: row.rpe });
       const pain = decodeJson(row.pain_flags);
       if (isPainAlert(pain)) painAlerts.push({ ...label, day: row.day, ...pain });
+    }
+    for (const record of recentByExercise.values()) {
+      recentPrs.push({ ...label, ...record });
     }
     const today = lastDay === day ? rows.at(-1) : null;
     const status = today ? 'completed' : student.plan_id ? 'pending' : student.draft_rev ? 'draft' : 'rest';
@@ -458,7 +468,14 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
       readinessScore: student.score,
     };
   });
-  for (const list of [highRpeAlerts, painAlerts, recentPrs, divergenceAlerts]) list.sort((a, b) => b.day.localeCompare(a.day));
+  recentPrs.sort((a, b) =>
+    b.day.localeCompare(a.day) ||
+    Number(b.delta > 0) - Number(a.delta > 0) ||
+    (b.delta ?? 0) - (a.delta ?? 0)
+  );
+  for (const list of [highRpeAlerts, painAlerts, divergenceAlerts]) {
+    list.sort((a, b) => b.day.localeCompare(a.day));
+  }
   const totalStudents = students.length;
   const weeklyCompletionRate = totalStudents ? Math.round((achieved * 100) / totalStudents) : 0;
   return {

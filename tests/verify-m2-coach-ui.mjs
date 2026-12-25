@@ -230,12 +230,11 @@ async function verifyOverview(page) {
   await expect(overview.getByRole('img', { name: '本周闭环率 50%' })).toBeVisible();
   await expect(overview.locator('.kpi-progress')).toHaveText('1 · 待练 0');
   await expect(overview.locator('.kpi-risk')).toHaveText('5');
-  await expect(overview.locator('.kpi-pr')).toHaveText('8');
+  await expect(overview.locator('.kpi-pr')).toHaveText('4');
   await expect(wall.locator('.record-wall button')).toHaveCount(4);
-  await wall.getByRole('button', { name: '查看全部 8 项纪录' }).click();
-  await expect(wall.locator('.record-wall button')).toHaveCount(8);
-  await expect(wall).toContainText('预估 1RM · 96 kg');
-  await expect(wall).toContainText('+12 kg');
+  await expect(wall.getByRole('button', { name: /查看全部/ })).toHaveCount(0);
+  await expect(wall).not.toContainText('预估 1RM · 96 kg');
+  await expect(wall).toContainText('+10 kg');
   await expect(wall).toContainText('最大重量 · 80 kg');
   const idleChip = button(alerts, idle + ' · 尚未打卡');
   await expect(idleChip).toBeVisible();
@@ -269,7 +268,7 @@ async function verifyOverview(page) {
     await expect(page.locator('.workspace-head h2')).toHaveText(athlete);
     await expect(day).toHaveValue(expectedDay);
   }
-  await wall.getByRole('button').filter({ hasText: '+12 kg' }).click();
+  await wall.getByRole('button').filter({ hasText: '+10 kg' }).click();
   await expect(day).toHaveValue(today);
   await button(overview, '展开今日明细').click();
   const table = overview.getByRole('table', { name: '今日训练明细' });

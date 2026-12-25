@@ -25,11 +25,11 @@
     <view class="card">
       <view class="spread">
         <view class="grow">
-          <view class="heading">教练入口</view>
-          <view class="muted">现场带课、排课编排、趋势推演与场馆管理</view>
+          <view class="heading">教练与馆长工作台</view>
+          <view class="muted">现场带课、排课编排、趋势推演与团队管理</view>
         </view>
       </view>
-      <button class="full space" bindtap="openCoach">进入教练工作台 ›</button>
+      <button class="full space" bindtap="openCoach">切换至教练 / 馆长端 ›</button>
     </view>
   </block>
 </view>

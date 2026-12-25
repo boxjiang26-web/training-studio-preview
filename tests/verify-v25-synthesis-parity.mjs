@@ -256,11 +256,14 @@ async function verifySynthesis({ mobile, web }) {
   ]);
   for (const axis of radar) {
     assert.ok([axis.current, axis.prior].every(score => score >= 0 && score <= 100));
+    assert.ok([axis.current, axis.prior].every(score => Number.isInteger(score * 10)));
   }
   assert.ok(radar[2].current > radar[2].prior);
   assert.equal(deduction.phase, 'efficient_adaptation');
   assert.ok(deduction.headline.length <= 40);
   assert.ok(deduction.evidenceTags.length >= 2 && deduction.evidenceTags.length <= 4);
+  assert.ok(deduction.evidenceTags.includes('效率 +28.6%'));
+  assert.match(deduction.cards[0].summary, /\+28\.6%/);
   assert.match(deduction.nonStrengthWins.join(' '), /耐受/);
   assert.deepEqual(deduction.cards.map(card => card.kind), ['adaptation', 'balance', 'next_phase']);
   assert.equal(muscleBalance.ratios.pushSets, 7);
@@ -276,7 +279,7 @@ async function verifySynthesis({ mobile, web }) {
   assert.deepEqual([jump.count, jump.delta, jump.deltaPct], [2, 5, 20]);
   assert.deepEqual(jump.points.map(row => row.note), ['基线', '复测']);
   assert.ok(milestones.some(row => row.name === '垂直跳' && row.delta === 5));
-  assert.ok(milestones.some(row => row.kind === 'exercise' && row.name === '平板支撑' && row.value === 30));
+  assert.deepEqual(milestones.map(row => row.kind), ['assessment', 'assessment', 'exercise', 'exercise']);
   assert.ok(milestones.some(row => row.name === '30米跑' && row.delta === -0.2));
   const trend = await mobile(`analytics?student=${student}&range=week&day=${end}`);
   assert.deepEqual(trend.radar, radar);
@@ -304,7 +307,15 @@ async function verifySynthesis({ mobile, web }) {
   assert.equal(heavier.overview.rpeDelta, 0);
   assert.ok(heavier.overview.efficiencyDeltaPct > 0);
   assert.ok(heavier.radar[2].current > heavier.radar[2].prior);
-  assert.ok(heavier.milestones.some(row => row.metric === 'max_weight' && row.delta === 5));
+  assert.deepEqual(heavier.milestones.map(row => [row.metric, row.delta]), [['max_weight', 5]]);
+  await log('2026-12-27', 7, [{ name: '硬拉', load: 65, reps: 8 }]);
+  const moreReps = await oneDay('2026-12-27');
+  assert.deepEqual(moreReps.milestones.map(row => row.metric), ['e1rm']);
+  assert.ok(moreReps.milestones[0].delta > 0);
+  assert.equal(moreReps.radar.find(axis => axis.key === 'performance').current, 58.6);
+  const recent = await mobile('overview?day=2026-12-27');
+  assert.deepEqual(recent.recentPrs.filter(row => row.id === student && row.exercise === '硬拉')
+    .map(row => row.kind), ['e1rm']);
   for (let index = 1; index <= 17; index++) {
     await log('2027-02-' + String(index).padStart(2, '0'), 7, [
       { name: '平板支撑', unit: '秒', reps: 30 + index },
@@ -318,7 +329,7 @@ async function verifySynthesis({ mobile, web }) {
   assert.deepEqual(long.loadSeries.map(row => row.sessions), [7, 7, 3]);
   assert.equal(long.overview.streakWeeks, 3);
   assert.ok(long.milestones.some(row => row.kind === 'exercise' && row.value === 47));
-  assert.ok(long.milestones.length <= 8);
+  assert.ok(long.milestones.length <= 4);
 }
 
 export default async function verify(api, base) {

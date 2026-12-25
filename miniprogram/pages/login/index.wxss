@@ -1,49 +1,133 @@
-.intro {
-  padding: 108rpx 20rpx 60rpx;
+.portal-screen {
+  min-height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
 }
 
-.intro .title {
-  font-size: 76rpx;
-  letter-spacing: 4rpx;
+.portal-hero {
+  padding: 96rpx 8rpx 52rpx;
 }
 
 .mark {
   align-items: flex-end;
-  height: 88rpx;
+  height: 76rpx;
   gap: 10rpx;
+  margin-bottom: 24rpx;
 }
 
 .stroke {
-  width: 24rpx;
-  height: 44rpx;
-  border-radius: 12rpx;
-  background: var(--accent-strength);
+  width: 20rpx;
+  height: 36rpx;
+  border-radius: 10rpx;
+  background: var(--text-primary);
+  opacity: 0.35;
 }
 
 .middle {
-  height: 66rpx;
-  background: var(--accent-recovery);
+  height: 54rpx;
+  background: var(--text-primary);
+  opacity: 0.65;
 }
 
 .last {
-  height: 88rpx;
-  background: var(--accent-ring);
+  height: 76rpx;
+  background: var(--accent-strength);
+  opacity: 1;
+}
+
+.portal-brand {
+  font-size: 64rpx;
+  font-weight: 700;
+  letter-spacing: -1.5rpx;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.portal-sub {
+  margin-top: 12rpx;
+  font-size: 28rpx;
+  color: var(--text-secondary);
+}
+
+.portal-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0 8rpx 16rpx;
+  letter-spacing: 0.6rpx;
+}
+
+.role-card {
+  padding: 34rpx 32rpx;
+  border-radius: 28rpx;
+  background: var(--bg-card);
+  border: 1rpx solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 20rpx;
+}
+
+.role-primary {
+  background: var(--ink-btn);
+  border-color: transparent;
+  box-shadow: 0 12rpx 32rpx rgba(15, 23, 42, 0.14);
+}
+
+.role-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: var(--ink-btn-text);
+  letter-spacing: -0.5rpx;
+}
+
+.role-title-plain {
+  font-size: 34rpx;
+  font-weight: 650;
+  color: var(--text-primary);
+  letter-spacing: -0.4rpx;
+}
+
+.role-desc-inv {
+  margin-top: 10rpx;
+  font-size: 25rpx;
+  color: var(--ink-btn-text);
+  opacity: 0.72;
+}
+
+.role-tag-inv {
+  display: inline-block;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 21rpx;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--ink-btn-text);
+}
+
+.role-arrow-inv {
+  font-size: 44rpx;
+  line-height: 1;
+  color: var(--ink-btn-text);
+  opacity: 0.75;
+  padding-left: 16rpx;
+}
+
+.role-arrow {
+  font-size: 40rpx;
+  line-height: 1;
+  color: var(--text-secondary);
+  padding-left: 16rpx;
 }
 
 .code {
   letter-spacing: 14rpx;
   text-align: center;
-  font-size: 40rpx;
+  font-size: 38rpx;
+  font-weight: 600;
 }
 
-
-.coach-hero {
-  display: block;
+.portal-foot {
+  margin-top: auto;
+  padding-top: 32rpx;
   text-align: center;
-  padding: 24rpx 28rpx;
-  border-radius: 22rpx;
-  background: var(--accent-strength);
-  color: #FFFFFF;
-  font-size: 32rpx;
-  font-weight: 700;
 }

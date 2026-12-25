@@ -280,6 +280,7 @@ Page({
     // V2.5 Overview tab
     overview: null as CoachOverviewResponse | null,
     churnDays: 7 as 7 | 14 | 30,
+    showAllPrs: false,
     // V2.5 Plan / Draft editor sub-tab
     weekDays: [] as Array<ReturnType<typeof buildWeekDays>[number] & { dirty?: boolean }>,
     draftItems: [] as DraftItemView[],
@@ -317,6 +318,8 @@ Page({
     distStudentOptions: [] as Array<{ id: number; name: string; selected: boolean }>,
     // V2.5 Gym Admin Manage tab
     staffList: [] as GymStaff[],
+    newStaffOpen: false,
+    editingStaffId: 0,
     newStaffName: '',
     newStaffUser: '',
     newStaffPhone: '',
@@ -531,7 +534,11 @@ Page({
     const overview = await request<CoachOverviewResponse>(
       `overview?day=${this.data.todayDate || this.data.day}&churnDays=${targetDays}`,
     );
-    this.setData({ overview, churnDays: targetDays });
+    this.setData({ overview, churnDays: targetDays, showAllPrs: false });
+  },
+
+  toggleShowAllPrs() {
+    this.setData({ showAllPrs: !this.data.showAllPrs });
   },
 
   pickChurnDays(event: WechatMiniprogram.Tap<{ days: number }>) {
@@ -1301,6 +1308,15 @@ Page({
     this.setData({ staffList: res.staff });
   },
 
+  toggleNewStaff() {
+    this.setData({ newStaffOpen: !this.data.newStaffOpen });
+  },
+
+  toggleEditStaff(event: WechatMiniprogram.Tap<{ id: number }>) {
+    const id = Number(event.currentTarget.dataset.id);
+    this.setData({ editingStaffId: this.data.editingStaffId === id ? 0 : id });
+  },
+
   pickNewStaffRole(event: WechatMiniprogram.Tap<{ role: Role }>) {
     this.setData({ newStaffRole: event.currentTarget.dataset.role });
   },
@@ -1311,6 +1327,7 @@ Page({
     const password = this.data.newStaffPass;
     const phone = this.data.newStaffPhone.trim();
     if (!displayName || !username || !password) return notify('请填写姓名、账号与初始密码');
+    const roleLabel = this.data.newStaffRole === 'gym_admin' ? '馆长' : '教练';
     void this.run(async () => {
       await request('gym/staff/create', {
         displayName,
@@ -1319,9 +1336,15 @@ Page({
         password,
         role: this.data.newStaffRole,
       });
-      this.setData({ newStaffName: '', newStaffUser: '', newStaffPhone: '', newStaffPass: '' });
+      this.setData({
+        newStaffOpen: false,
+        newStaffName: '',
+        newStaffUser: '',
+        newStaffPhone: '',
+        newStaffPass: '',
+      });
       await Promise.all([this.loadStaff(), this.loadRoster()]);
-      notify('教练账号已创建');
+      notify(`${roleLabel}账号已创建`);
     });
   },
 
@@ -1828,13 +1851,11 @@ Page({
     });
   },
 
-  // Non-blocking student switch & logout
+  // Non-blocking role switch & logout
   student() {
     const go = async () => {
       if (this.data.dirty && !await this.trySaveOrDiscard()) return;
-      const app = getApp<StudioApp>();
-      if (app) app.preferStudent = true;
-      wx.reLaunch({ url: '/pages/today/index' });
+      wx.reLaunch({ url: '/pages/login/index?choose=1' });
     };
     void go();
   },

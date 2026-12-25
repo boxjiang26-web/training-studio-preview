@@ -183,3 +183,22 @@
 #### 遗留风险与后续
 - 当前改动仅在本地完成，尚未 commit / push / 部署至 Render 或重新打包上传微信体验版（待用户确认后用隔离 release worktree 发布，继续排除 `TASK-021`）。
 - PostgreSQL 与 Docker 镜像已通过静态校验，尚未在真实 PG 容器中跑端到端运行测试。
+
+#### 2026-12-25 交接记录 · 教练总览与推演报告
+
+- `server/analytics.mjs` 按学员和动作保留近七日最新 PR，同日优先正增量、再优先真实重量。个人记录与历史曲线保持完整。
+- `server/synthesis.mjs` 每个动作按同指标对比上期，仅选一项计分。里程碑优先专项测评进步、其次动作突破，最多四项。效率文案和雷达分数最多一位小数，原始变化率精度不变。
+- 更新 M1 统计、M2 看板与 V2.5 推演测试。通过隔离服务执行 `verify-m1-analytics-pr.mjs` 和 `verify-v25-synthesis-parity.mjs` 均通过。`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd run verify:all` 全部通过（15 个套件）。
+- 未改 SQL 或前端源码。使用合成数据与临时 SQLite 实例，PG 仅做静态校验，未做真机复测。
+
+#### 2026-12-25 交接记录 · V2.5.1 小程序双身份首屏、工作台精简与双端视觉质感升级（Antigravity）
+
+- **小程序双身份首屏入口**：将 `miniprogram/app.json` 首页切至 `pages/login/index`，重构 `miniprogram/pages/login/{index.ts,index.wxml,index.wxss}` 为「我是教练 / 馆长」与「我是学员」双身份选择页；已登录教职/学员自动直达对应工作台，切换身份无学员 TabBar 闪烁。
+- **统一工作台身份与管理页重构**：重构 `miniprogram/pages/coach/{index.ts,index.wxml,index.wxss}` 顶栏展示为「场馆名 + 极简身份徽标（馆长/教练）+ 切换身份」，四栏改为 iOS 分段控件（`带课 | 总览 | 模板 | 管理/账号`）；将「新增成员」收口为可折叠抽屉 + iOS 角色分段开关 + 动态按钮文案（创建教练账号/创建馆长账号），彻底消除双蓝按钮撞色与表单堆叠；员工列表改为点击「管理」展开改密与停用。
+- **里程碑化繁为简**：结合 Codex 后端去重，小程序总览「近期突破」默认精选 Top 4（可展开全部），行内采用左动作/学员 + 右数值/绿色增量徽标；趋势与报告页增加精选「核心突破（最多 4 项）」，Web 报告弹窗与导出 PDF/PNG 同步精简数字小数位并展示精选突破卡片。
+- **Web + 小程序双端高级感视觉升级**：在完整保留 `web-coach/theme.css` 与 `miniprogram/app.wxss` 基础浅/深双主题 Token 契约的前提下，将全局主按钮由高饱和亮蓝收口为克制石墨黑/象牙白（`--ink-btn`）、引入 iOS/Linear 质感分段控件与轻阴影卡片层次、Web 顶栏毛玻璃吸顶、PDF 导出升级深墨色标题栏。
+- **验证结果**：
+  - `npm.cmd run typecheck`（Web + 小程序 strict TS）：通过（0 报错）
+  - `npm.cmd run build`（`web-coach/dist/app.js`）：通过
+  - `npm.cmd run verify:all`：**15/15 套件全部通过**（含 Playwright 浏览器实测 `m2-coach-ui`、微信 `wcc.exe` & `wcsc.exe` 编译 7 页 + 5 组件 exit 0、`m3-miniprogram`、`v25-synthesis-parity`）
+- **隔离性**：未触碰 `data/studio.sqlite` 与暂缓中的 `TASK-021` 文件；尚未 push 上云或重新打包体验版，待用户确认后发布。

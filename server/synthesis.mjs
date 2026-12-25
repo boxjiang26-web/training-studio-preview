@@ -165,18 +165,31 @@ function period(sessions, tests, targetSessions) {
   };
 }
 
+export function recordPriority(record) {
+  return Number(record.delta > 0) * 2 + Number(record.kind === 'max_weight');
+}
+
 // Compare like with like. An elapsed race time has the opposite direction
 // from endurance holds. Signed raw deltas stay unchanged in assessments.
 function performance(current, prior) {
   const exercises = [];
   const tests = [];
   const changes = [];
+  const representatives = new Map();
   for (const [key, best] of current.records) {
     const previous = prior.records.get(key)?.value;
-    if (previous) changes.push(change(best.value, previous));
+    const delta = previous ? round(best.value - previous, 2) : null;
+    const candidate = { ...best, previous, delta };
+    const selected = representatives.get(best.exercise);
+    if (!selected || recordPriority(candidate) > recordPriority(selected)) {
+      representatives.set(best.exercise, candidate);
+    }
+  }
+  for (const best of representatives.values()) {
+    if (best.previous) changes.push(change(best.value, best.previous));
     exercises.push({
       kind: 'exercise', day: best.day, name: best.exercise, metric: best.kind,
-      value: best.value, unit: best.unit, delta: previous ? round(best.value - previous, 2) : null,
+      value: best.value, unit: best.unit, delta: best.delta,
     });
   }
   const previousTests = new Map(prior.assessments.map(row => [assessmentKey(row), row]));
@@ -198,7 +211,7 @@ function performance(current, prior) {
   const recentFirst = (a, b) => b.day.localeCompare(a.day);
   exercises.sort((a, b) => Number(b.delta > 0) - Number(a.delta > 0) || recentFirst(a, b));
   tests.sort(recentFirst);
-  const milestones = [...tests.slice(0, 4), ...exercises, ...tests.slice(4)].slice(0, 8).sort(recentFirst);
+  const milestones = [...tests, ...exercises].slice(0, 4);
   const baseline = data => data.records.size || data.assessments.length ? 50 : 0;
   const gains = changes.map(value => Math.max(-50, Math.min(50, value)));
   return {
@@ -211,11 +224,11 @@ function performance(current, prior) {
 
 function radarAxes(current, prior, balance, previousBalance, results) {
   function axis(key, label, now, before, detail) {
-    return { key, label, current: now, prior: before, detail };
+    return { key, label, current: round(now, 1), prior: round(before, 1), detail };
   }
   function relative(key, label, now, before, detail) {
     const peak = Math.max(now ?? 0, before ?? 0);
-    const score = value => peak ? round(100 * (value ?? 0) / peak, 5) : 0;
+    const score = value => peak ? 100 * (value ?? 0) / peak : 0;
     return axis(key, label, score(now), score(before), detail);
   }
   return [
@@ -249,7 +262,9 @@ function deduce(current, prior, balance, previousBalance, results, efficiencyDel
   const [phaseLabel, phaseTone, headline, next] = phases[phase];
   const evidenceTags = [`完成 ${current.sessions} 课`, `${current.sets} 组`];
   if (current.rpe != null) evidenceTags.push(`RPE ${current.rpe}`);
-  if (efficiencyDeltaPct != null) evidenceTags.push(`效率 ${efficiencyDeltaPct > 0 ? '+' : ''}${efficiencyDeltaPct}%`);
+  const displayedDelta = efficiencyDeltaPct == null ? null : round(efficiencyDeltaPct, 1);
+  const efficiencyText = `${displayedDelta > 0 ? '+' : ''}${displayedDelta}%`;
+  if (displayedDelta != null) evidenceTags.push(`效率 ${efficiencyText}`);
   const nonStrengthWins = [];
   if (prior.sessions && current.adherence > prior.adherence) nonStrengthWins.push('出勤更稳定');
   if (efficiencyDeltaPct > 0) nonStrengthWins.push('负荷效率提高');
@@ -266,7 +281,7 @@ function deduce(current, prior, balance, previousBalance, results, efficiencyDel
     {
       kind: 'adaptation',
       title: phaseLabel,
-      summary: efficiencyDeltaPct == null ? '两期效率数据不足，暂不判断耐受变化。' : `单位用力产出较上期变化 ${efficiencyDeltaPct}%。`,
+      summary: efficiencyDeltaPct == null ? '两期效率数据不足，暂不判断耐受变化。' : `单位用力产出较上期变化 ${efficiencyText}。`,
       action: '用相同动作和测试条件跟踪实际完成量与用力感。',
     },
     {
