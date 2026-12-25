@@ -1,5 +1,4 @@
 <view class="screen">
-  <navigator class="coach-entry" url="/pages/coach/index">进入教练工作台 ›</navigator>
   <view class="intro">
     <view class="mark row">
       <view class="stroke"></view>
@@ -7,12 +6,18 @@
       <view class="stroke last"></view>
     </view>
     <view class="title">Bodywork</view>
-    <view class="muted">记录每一组，看见每一周的进步。</view>
+    <view class="muted">体能训练工作台 · 现场带课、排课与多维推演</view>
+  </view>
+  <view class="card">
+    <view class="heading">教练与馆长端（主力工作台）</view>
+    <view class="muted space">支持现场 1–3 人带课、完整排课与模板分发、多维推演报告导出及馆长团队管理。</view>
+    <navigator class="coach-hero space" url="/pages/coach/index">进入教练工作台 ›</navigator>
   </view>
   <view wx:if="{{error}}" class="card red">{{error}}</view>
   <view wx:if="{{!signedIn}}" class="card">
-    <view wx:if="{{code}}" class="muted">已识别绑定码 {{code}}，登录后确认绑定。</view>
-    <button class="primary full" loading="{{busy}}" disabled="{{busy}}" bindtap="wechat">微信一键登录</button>
+    <view class="heading">学员端入口</view>
+    <view wx:if="{{code}}" class="muted space">已识别绑定码 {{code}}，登录后确认绑定。</view>
+    <button class="full space" loading="{{busy}}" disabled="{{busy}}" bindtap="wechat">学员微信一键登录</button>
     <button class="link full space" bindtap="toggleDev">本地开发联调 {{dev ? '−' : '＋'}}</button>
     <block wx:if="{{dev}}">
       <view class="muted">服务器地址（仅填写可信服务）</view>

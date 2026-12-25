@@ -1,5 +1,5 @@
 import { computeSessionMetrics } from './strength.mjs';
-import { plannedSetsFor } from './analytics.mjs';
+import { plannedSetsFor } from './training-metrics.mjs';
 import { aliasMaps, canonicalItems, canonicalTests } from './aliases.mjs';
 
 function parseJson(value) {

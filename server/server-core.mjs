@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { studentReports } from './cycle-reports.mjs';
 import { publishedWeeks } from './cycles.mjs';
-import { coachTools, saveProfile } from './coach-tools.mjs';
+import { coachTools, gymCoaches, saveProfile } from './coach-tools.mjs';
 import { recordFloor } from './floor.mjs';
 import { checkWorkoutRevision, hasStartedWorkout, publishDay, readWorkout, saveWorkout } from './workout.mjs';
 import { allowPreview } from './preview-access.mjs';
@@ -108,6 +108,10 @@ function serveStaticAsset(pathname, req, res) {
 
 async function readJsonBody(req, pathname) {
   check(isJsonContentType(req.headers['content-type']), '请求格式无效', 415);
+  if (pathname.startsWith('/api/mp/coach/')) {
+    const target = mobileRoutes.get(pathname.slice('/api/mp/coach/'.length));
+    if (target) pathname = '/api/' + target;
+  }
   const training = pathname.endsWith('/feedback') || pathname.endsWith('/workout') ||
     pathname.endsWith('/adhoc/save') || pathname === '/api/draft';
   const maxBytes = pathname.startsWith('/api/coach/cycle/') ? 2097152 : training ? 524288 : 65536;
@@ -173,7 +177,7 @@ const routeGroups = {
     'personal-report',
     'profile',
   ],
-  'coach/student': ['update', 'archive', 'analytics', 'bind-code', 'unbind', 'coaches'],
+  'coach/student': ['update', 'archive', 'analytics', 'synthesis', 'bind-code', 'unbind', 'coaches'],
   'coach/teams': ['', 'create', 'list', 'update', 'delete'],
   'coach/templates': ['', 'create', 'list', 'update', 'delete'],
   'coach/cycle': [
@@ -201,8 +205,36 @@ const mobileRoutes = new Map([
   ['replace-exercise', 'replace-exercise'], ['reschedule', 'reschedule'],
   ['bind-code', 'coach/student/bind-code'], ['readiness', 'readiness'],
   ['logout', 'auth/coach/logout'], ['switch-gym', 'auth/coach/switch-gym'],
+  ['analytics', 'coach/student/analytics'],
+  ['synthesis', 'coach/student/synthesis'],
+  ['calendar', 'calendar'],
+  ['students', 'students'],
+  ['publish', 'publish'],
+]);
+for (const action of routeGroups.draft) {
+  const path = action ? 'draft/' + action : 'draft';
+  mobileRoutes.set(path, path);
+}
+for (const action of routeGroups.gym) {
+  mobileRoutes.set('gym/' + action, 'gym/' + action);
+}
+const readOnlyMobile = new Set([
+  'me', 'overview', 'analytics', 'synthesis', 'calendar', 'gym-coaches', 'resources', 'gym/staff',
+]);
+const postOnlyMobile = new Set([
+  'readiness', 'bind-code', 'students', 'student/update', 'student/archive', 'student/unbind',
+  'student/coaches', 'gym-join-code', 'publish', 'draft', 'draft/delete', 'draft/copy',
+  'draft/import-template', 'exercises/delete', 'distribute',
+  'templates/create', 'templates/update', 'templates/delete', 'teams/create', 'teams/update', 'teams/delete',
+  'gym/staff/create', 'gym/staff/attach', 'gym/staff/status', 'gym/staff/reset-password', 'gym/students/reassign',
 ]);
 const sharedCoachRoutes = [
+  'overview', 'student/update', 'student/archive', 'student/unbind', 'student/coaches',
+  'profile', 'gym-join-code', 'gym-coaches', 'exercises', 'exercises/delete', 'resources',
+  'templates/create', 'templates/update', 'templates/delete',
+  'teams/create', 'teams/update', 'teams/delete', 'distribute',
+  'cycle/list', 'cycle/create', 'cycle/load', 'cycle/save', 'cycle/publish',
+  'cycle/preview-report', 'cycle/send-report', 'cycle/confirm-review',
   'adhoc/save', 'floor/append',
   'assessments/history', 'assessments/create', 'assessments/update', 'assessments/delete',
   'aliases', 'aliases/preview', 'aliases/set', 'aliases/delete',
@@ -276,9 +308,11 @@ async function handleApi(db, url, body, isPost, req, res) {
     }
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1];
     check(token, '请先登录教练账号', 401);
-    const target = mobileRoutes.get(url.pathname.slice('/api/mp/coach/'.length));
+    const action = url.pathname.slice('/api/mp/coach/'.length);
+    const target = mobileRoutes.get(action);
     check(target, '接口不存在', 404);
-    if (target === 'readiness' || target === 'coach/student/bind-code') check(isPost, '仅支持提交', 405);
+    if (postOnlyMobile.has(action)) check(isPost, '仅支持提交', 405);
+    if (readOnlyMobile.has(action)) check(!isPost, '仅支持读取', 405);
     url.pathname = '/api/' + target;
     req = { headers: {}, mobileToken: mobileCoachSession(token) };
   }
@@ -296,16 +330,19 @@ async function handleApi(db, url, body, isPost, req, res) {
       check(session.channel === (mp ? 'mp_student' : 'web_coach'), '登录渠道无效', 403);
       check(session.activeGymId && session.activeGym?.status === 'active', '请选择有效场馆', 403);
       if (req.mobileToken && route === '/api/me') {
-        check(!isPost, '仅支持读取', 405);
         const day = url.searchParams.get('day');
         checkDay(day);
-        const students = await mobileRoster(tx, session, day);
+        const roster = await mobileRoster(tx, session, day);
         const custom = await listCustomExercises(tx.all, session.activeGymId);
         return {
+          user: session.user,
+          gymRole: session.gymRole,
+          customExercises: custom,
+          coaches: await gymCoaches(tx, session.activeGymId),
           activeGym: session.activeGym,
           memberships: session.memberships,
           moves: [...new Set([...builtinNames, ...custom.map(item => item.name)])],
-          students,
+          ...roster,
         };
       }
       return businessRoute(tx, url, body, isPost, session, mp);
@@ -317,8 +354,9 @@ async function handleApi(db, url, body, isPost, req, res) {
 
 async function mobileRoster(db, session, day) {
   const { where, params } = studentScope(session);
-  const roster = await db.all(
-    `SELECT s.id,s.gym_id,s.name,s.profile,s.user_id,s.coach_user_id,r.score,r.sleep,r.soreness,r.fatigue,
+  const roster = await visibleStudents(db, session, true);
+  const statuses = await db.all(
+    `SELECT s.id,r.score,r.sleep,r.soreness,r.fatigue,
        p.id AS plan_id,f.id AS completed,w.set_logs,CASE WHEN w.rev IS NOT NULL THEN p.items END AS items
      FROM students s LEFT JOIN readiness r ON r.student=s.id AND r.day=?
      LEFT JOIN plans p ON p.owner=s.id AND p.day=?
@@ -328,23 +366,36 @@ async function mobileRoster(db, session, day) {
     day, day, ...params,
   );
   const recent = await recentRecords(db, session, day);
-  return Promise.all(roster.map(async row => {
-    const profile = decodeJson(row.profile);
+  const byId = new Map(statuses.map(row => [row.id, row]));
+  const summary = row => ({
+    id: row.id,
+    name: row.name,
+    weeklyGoal: row.weekly_goal,
+    coachUserId: row.coach_user_id,
+    coachName: row.coach_name,
+    profileRev: profileRevision(row),
+    isMinor: Boolean(decodeJson(row.profile)?.isMinor),
+    substituteCoaches: row.substituteCoaches,
+    isSubstitute: row.isSubstitute,
+    bound: row.user_id != null,
+  });
+  const archivedStudents = roster.filter(row => row.archived).map(summary);
+  const students = await Promise.all(roster.filter(row => !row.archived).map(async student => {
+    const row = byId.get(student.id);
+    const profile = decodeJson(student.profile);
     const inProgress = Boolean(row.set_logs && !row.completed &&
-      await hasStartedWorkout(db, row, day, row.items, row.set_logs));
+      await hasStartedWorkout(db, student, day, row.items, row.set_logs));
     return {
-      id: row.id,
-      name: row.name,
+      ...summary(student),
       status: !row.plan_id ? '未排课' : row.completed ? '已完成' : inProgress ? '训练中' : '待训练',
       inProgress,
       injuryTags: profile?.injuryTags ?? [],
       lowReadiness: row.score != null && isLowReadiness(row),
       readinessScore: row.score,
-      isSubstitute: session.gymRole === 'coach' && session.user.id !== row.coach_user_id,
-      bound: row.user_id != null,
       ...recent(row.id),
     };
   }));
+  return { students, archivedStudents };
 }
 
 async function businessRoute(db, url, body, isPost, session, mp) {
@@ -884,7 +935,7 @@ export function startServer(db, options = {}) {
       const url = new URL(req.url, 'http://localhost');
 
       if (url.pathname === '/healthz') {
-        res.setHeader('X-Bodywork-API', '2.4');
+        res.setHeader('X-Bodywork-API', '2.5');
         const commit = process.env.RENDER_GIT_COMMIT;
         if (/^[0-9a-f]{40}$/i.test(commit ?? '')) {
           res.setHeader('X-Bodywork-Revision', commit.slice(0, 12));

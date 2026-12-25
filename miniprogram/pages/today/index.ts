@@ -4,7 +4,7 @@ import {
 } from '../../utils/api';
 import type { TodayIdentity, Readiness, ReadinessRow } from '../../utils/api';
 import { buildWeekDays, errorText, formatLocalDate, notify, PAIN_AREAS, shiftDay } from '../../utils/format';
-import { requireMembership } from '../../utils/navigation';
+import { hasCoachToken, requireMembership } from '../../utils/navigation';
 import type { StudioApp, WorkoutCompletion } from '../../utils/navigation';
 import {
   alignDraft, clearDraft, getSession, loadDraftState, loadPlanCache, saveDraft, savePlanCache,
@@ -155,9 +155,13 @@ Page({
   readGeneration: 0,
 
   onShow() {
+    const app = getApp<StudioApp>();
+    if (!app.scanCode && !app.preferStudent && hasCoachToken()) {
+      wx.reLaunch({ url: '/pages/coach/index' });
+      return;
+    }
     const owner = requireMembership();
     if (!owner) return;
-    const app = getApp<StudioApp>();
     const sameStudent = activeStudent(this.data.me);
     const todayDate = formatLocalDate();
     const day = app.jumpDay || (sameStudent && this.data.day) || todayDate;
@@ -942,5 +946,14 @@ Page({
     clearInterval(this.timer);
     this.deadline = 0;
     this.setData({ paused: false, remaining: 0, remainingText: '' });
+  },
+
+  openProgress() {
+    wx.switchTab({ url: '/pages/progress/index' });
+  },
+
+  openCoach() {
+    getApp<StudioApp>().preferStudent = false;
+    wx.reLaunch({ url: '/pages/coach/index' });
   },
 });

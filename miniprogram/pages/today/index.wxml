@@ -1,282 +1,35 @@
-<template name="focused-set">
-  <view class="card focus-card">
-    <view class="spread">
-      <view class="title grow">{{move.name}}</view>
-      <button class="link" bindtap="demo" data-name="{{move.name}}">示范 ›</button>
-    </view>
-    <view class="wrap">
-      <text wx:for="{{row.tags}}" wx:key="*this" class="pill">{{item}}</text>
-    </view>
-    <view wx:if="{{move.cue}}" class="muted space">{{move.cue}}</view>
-    <scroll-view scroll-x class="strip" scroll-into-view="set-{{j}}">
-      <button wx:for="{{row.sets}}" wx:key="index" id="set-{{index}}" data-exercise="{{i}}" data-set="{{index}}"
-        bindtap="jump" class="set-chip {{item.done ? 'checked' : ''}} {{j === index ? 'current' : ''}}">
-        {{item.done ? '✓ ' : ''}}{{item.warmup ? '热身 ' : ''}}{{index + 1}}
-      </button>
-    </scroll-view>
-    <view class="target">
-      <view class="spread">
-        <text class="heading">{{row.sets[j].label}}{{row.sets[j].warmup ? ' · 热身' : ''}}</text>
-        <text class="muted">{{row.count}} / {{move.sets}} 组完成</text>
-      </view>
-      <view class="blue">{{row.sets[j].target}}</view>
-      <view wx:if="{{prevText}}" class="muted space-sm">{{prevText}}</view>
-    </view>
-    <view wx:if="{{submitted}}" class="heading center space">
-      {{entry.done ? '已完成' : '未完成'}} ·
-      <text wx:if="{{entry.weight != null}}">{{entry.weight}} {{entry.unit}} × </text>
-      {{entry.reps == null ? '—' : entry.reps}} {{move.unit}}
-    </view>
-    <block wx:else>
-      <block wx:if="{{showWeightRow}}">
-        <view class="row stepper">
-          <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="-0.5" bindtap="step">−0.5</button>
-          <input class="grow" type="digit" value="{{weightText}}"
-            placeholder="{{move.loadUnit === '自重' ? '自重' : entry.unit}}"
-            aria-label="实际重量" data-exercise="{{i}}" data-set="{{j}}" data-field="weight" bindinput="inputSet" />
-          <button data-exercise="{{i}}" data-set="{{j}}" data-field="weight" data-delta="0.5" bindtap="step">+0.5</button>
-          <button class="link" aria-label="切换重量单位" data-exercise="{{i}}" data-set="{{j}}" bindtap="toggleUnit">{{entry.unit}} ⇄</button>
-        </view>
-        <view class="row quick-steps">
-          <button class="quick-btn" data-exercise="{{i}}" data-set="{{j}}" data-field="weight"
-            data-delta="{{entry.unit === 'lb' ? -5 : -2.5}}" bindtap="step">{{entry.unit === 'lb' ? '−5' : '−2.5'}}</button>
-          <button class="quick-btn" data-exercise="{{i}}" data-set="{{j}}" data-field="weight"
-            data-delta="{{entry.unit === 'lb' ? 5 : 2.5}}" bindtap="step">{{entry.unit === 'lb' ? '+5' : '+2.5'}}</button>
-          <button wx:if="{{j + 1 < move.sets}}" class="link grow" bindtap="applyToRemaining">套用到后续组</button>
-        </view>
-      </block>
-      <view wx:else class="spread muted">
-        <text>自重动作</text>
-        <button class="link" bindtap="addWeight">＋添加负重</button>
-      </view>
-      <view class="row stepper">
-        <button data-exercise="{{i}}" data-set="{{j}}" data-field="reps" data-delta="-1" bindtap="step">−1</button>
-        <input class="grow" type="number" value="{{entry.reps == null ? '' : entry.reps}}" placeholder="数量"
-          aria-label="实际数量" data-exercise="{{i}}" data-set="{{j}}" data-field="reps" bindinput="inputSet" />
-        <button data-exercise="{{i}}" data-set="{{j}}" data-field="reps" data-delta="1" bindtap="step">+1</button>
-        <text class="center muted">{{move.unit}}</text>
-      </view>
-      <button wx:if="{{move.unit === '秒'}}" class="full space" bindtap="toggleSetTimer">
-        {{setTimerRemaining > 0 ? '停止组内计时 · ' + setTimerText : '开始本组倒计时（' + (entry.reps || move.qty) + ' 秒）'}}
-      </button>
-      <button class="full action {{entry.done ? 'checked' : 'primary'}}" data-exercise="{{i}}" data-set="{{j}}"
-        disabled="{{busy}}" bindtap="toggleSet">{{entry.done ? '✓ 已完成 · 撤销' : '完成本组'}}</button>
-      <button wx:if="{{entry.done}}" class="full link" bindtap="resume">继续训练 ›</button>
-      <view wx:else class="muted center space">{{nextLabel ? '接下来 · ' + nextLabel : '完成后核对训练记录'}}</view>
-    </block>
-  </view>
-  <view class="spread muted">
-    <text wx:if="{{metric.volumeKg > 0}}">动作容量 {{metric.volumeKg}} kg</text>
-    <text wx:else>已完成 {{row.count}} / {{move.sets}} 组</text>
-    <text wx:if="{{metric.bestE1rmKg}}" class="blue">预估 1RM {{metric.bestE1rmKg}} kg</text>
-  </view>
-</template>
 <view class="screen">
-  <view wx:if="{{loading}}" class="card muted">正在读取训练计划…</view>
+  <view wx:if="{{loading}}" class="card muted">正在读取场馆信息…</view>
   <view wx:elif="{{error}}" class="card">
     <view>{{error}}</view>
     <button class="full space" bindtap="reload">重新加载</button>
   </view>
   <block wx:else>
-    <view wx:if="{{notice}}" class="card spread muted">
-      <text class="grow">{{notice}}</text>
-      <button class="link" bindtap="dismissNotice">关闭</button>
+    <view class="row brand" wx:if="{{me}}">
+      <image wx:if="{{me.gymBrand.logoUrl}}" src="{{me.gymBrand.logoUrl}}" mode="aspectFill" />
+      <view class="grow">
+        <view class="title">{{me.gymBrand.name}}</view>
+        <view wx:if="{{me.gymBrand.slogan}}" class="muted">{{me.gymBrand.slogan}}</view>
+      </view>
+      <text class="pill blue">教练 · {{me.coachName}}</text>
     </view>
-    <view wx:if="{{localError}}" class="card orange">{{localError}}</view>
-    <view wx:if="{{syncError}}" class="card spread">
-      <text class="grow">{{syncError}}</text>
-      <button class="link" bindtap="syncDay">重试</button>
+
+    <view class="card">
+      <view class="heading">训练由教练现场带领与记录</view>
+      <view class="muted space">
+        当前版本已隐藏学员端直接查看训练计划的功能。每次训练完成后，你可以在「成果」页查看你的多维体能趋势与阶段成长记录。
+      </view>
+      <button class="full primary space" bindtap="openProgress">查看我的训练成果 ›</button>
     </view>
-    <view wx:if="{{conflicts.length}}" class="card">
-      <view class="heading">两端都修改了组次</view>
-      <view class="muted space">自动同步已暂停。请核对差异，选择要保留的整份记录。</view>
-      <view wx:for="{{conflicts}}" wx:key="index" class="line space">{{item}}</view>
-      <view class="row">
-        <button class="grow primary" data-choice="cloud" bindtap="resolveConflict">采用云端</button>
-        <button class="grow" data-choice="local" bindtap="resolveConflict">保留本机</button>
-      </view>
-    </view>
-    <block wx:elif="{{view === 'home'}}">
-      <view class="row brand">
-        <image wx:if="{{me.gymBrand.logoUrl}}" src="{{me.gymBrand.logoUrl}}" mode="aspectFill" />
-        <view class="grow">
-          <view class="title">{{me.gymBrand.name}}</view>
-          <view wx:if="{{me.gymBrand.slogan}}" class="muted">{{me.gymBrand.slogan}}</view>
-        </view>
-        <text class="pill blue">教练 · {{me.coachName}}</text>
-      </view>
-      <view class="card calendar">
-        <view class="spread">
-          <button class="link" data-offset="-7" bindtap="changeDay" aria-label="上一周">‹</button>
-          <view class="heading">{{day}}</view>
-          <button class="link" bindtap="changeDay">回今天</button>
-          <button class="link" data-offset="7" bindtap="changeDay" aria-label="下一周">›</button>
-        </view>
-        <view class="spread days">
-          <button wx:for="{{week}}" wx:key="day" bindtap="changeDay" data-date="{{item.day}}"
-            class="date {{item.day === day ? 'active' : ''}}">
-            <text class="muted">{{item.label}}</text>
-            <text>{{item.number}}</text>
-            <view class="dot {{item.completed ? 'done' : item.published ? 'published' : ''}}"></view>
-          </button>
-        </view>
-        <view class="row legend muted">
-          <view class="dot published"></view>已排课
-          <view class="dot done"></view>已完成
-        </view>
-      </view>
 
-      <view wx:if="{{!planned}}" class="card">
-        <view class="heading">当天暂无训练计划</view>
-        <view class="muted">选择周历中带圆点的日期查看训练。</view>
-      </view>
-      <view wx:else class="card summary">
-        <view class="spread">
-          <view class="heading">{{submitted ? (byCoach ? (plan.kind === 'adhoc' ? '教练临场记录' : '教练已代结课') : '已完成训练') : (plan.kind === 'adhoc' ? '临场训练记录' : '本次训练')}}</view>
-          <button class="link" bindtap="directory">动作目录 ›</button>
-        </view>
-        <view class="row stats">
-          <view class="grow"><view class="metric">{{plan.items.length}}</view><text class="muted">动作</text></view>
-          <view class="grow"><view class="metric">{{completed}}<text class="muted"> / {{planned}}</text></view><text class="muted">已完成组数</text></view>
-          <view wx:if="{{metrics.totalVolumeKg > 0}}" class="grow"><view class="volume">{{metrics.totalVolumeKg}}</view><text class="muted">容量 kg</text></view>
-          <view wx:else class="grow"><view class="metric">{{percent}}%</view><text class="muted">完成率</text></view>
-        </view>
-        <view class="track"><view class="fill" style="width: {{percent}}%"></view></view>
-        <button class="full primary action" disabled="{{busy}}" bindtap="resume">
-          {{submitted ? '查看记录' : completed === planned ? '核对并结课' : (completed || status) ? '继续训练' : '开始训练'}}
-        </button>
-        <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练总结 / 记录卡</button>
-        <view wx:if="{{status && !submitted}}" class="muted center space">{{status}}</view>
-      </view>
-
-      <view wx:if="{{day <= todayDate && (planned || score)}}" class="card">
-        <view class="spread">
-          <view class="heading purple">课前状态</view>
-          <text wx:if="{{score}}" class="muted">{{score}} / 5</text>
-          <button class="link" bindtap="toggleReady">{{editingReady ? '收起细分' : '详细打分'}}</button>
-        </view>
-        <view class="row space">
-          <button class="grow {{readyLevel === 'good' ? 'primary' : ''}}" disabled="{{busy}}" data-level="good" bindtap="quickReady">满电</button>
-          <button class="grow {{readyLevel === 'normal' ? 'primary' : ''}}" disabled="{{busy}}" data-level="normal" bindtap="quickReady">正常</button>
-          <button class="grow {{readyLevel === 'tired' ? 'primary' : ''}}" disabled="{{busy}}" data-level="tired" bindtap="quickReady">偏累</button>
-        </view>
-        <view wx:if="{{tiredOpen}}" class="space">
-          <view class="muted">主要原因（可选）</view>
-          <view class="wrap space-sm">
-            <button wx:for="{{tiredReasons}}" wx:key="key" data-key="{{item.key}}"
-              class="{{item.selected ? 'selected' : ''}}" bindtap="toggleTiredReason">{{item.label}}</button>
-          </view>
-          <button class="full primary space" disabled="{{busy}}" bindtap="saveTired">保存状态</button>
-        </view>
-        <view wx:if="{{low}}" class="orange space">按计划先热身，看前 2 组实际完成度再由教练决定是否调重。</view>
-        <block wx:if="{{editingReady}}">
-          <block wx:for="{{ratings}}" wx:key="key" wx:for-item="rating">
-            <view class="spread space">{{rating.label}}<text class="muted">{{rating.ends}}</text></view>
-            <view class="choices">
-              <button wx:for="{{scale}}" wx:key="*this" data-key="{{rating.key}}" data-value="{{item}}"
-                class="{{ready[rating.key] === item ? 'selected' : ''}}" bindtap="rate">{{item}}</button>
-            </view>
-          </block>
-          <textarea value="{{ready.note}}" bindinput="readyNote" maxlength="300" placeholder="备注（选填）" />
-          <button class="full primary space" disabled="{{busy}}" bindtap="checkIn">保存详细状态</button>
-        </block>
-      </view>
-
-    </block>
-    <block wx:elif="{{plan && planned}}">
+    <view class="card">
       <view class="spread">
-        <button class="link" bindtap="home">‹ 今日</button>
-        <view class="muted">{{completed}} / {{planned}} 组 · {{percent}}%</view>
-        <button wx:if="{{view === 'directory'}}" class="link" bindtap="resume">继续 ›</button>
-        <button wx:else class="link" bindtap="directory">目录 ›</button>
-      </view>
-      <view class="track"><view class="fill" style="width: {{percent}}%"></view></view>
-      <view class="spread subhead">
-        <view class="muted">{{submitted ? (byCoach ? '教练已代结课' : '已结课') : status || '组次自动同步'}}</view>
-        <button wx:if="{{view !== 'review'}}" class="link" bindtap="review">{{submitted ? '训练日志' : '核对结课'}}</button>
-        <button wx:elif="{{!submitted && completed < planned}}" class="link" bindtap="resume">继续训练 ›</button>
-      </view>
-      <template wx:if="{{view === 'focus'}}" is="focused-set"
-        data="{{move: plan.items[focus.exercise], row: directory[focus.exercise], i: focus.exercise, j: focus.set, entry: focus.entry, weightText: weightText, showWeightRow: showWeightRow, prevText: prevText, setTimerRemaining: setTimerRemaining, setTimerText: setTimerText, submitted: submitted, busy: busy, metric: metrics.exercises[focus.exercise], nextLabel: focus.nextLabel}}" />
-      <view wx:elif="{{view === 'directory'}}" class="card">
-        <view class="heading">动作目录</view>
-        <view wx:for="{{plan.items}}" wx:key="index" wx:for-item="move" wx:for-index="i" class="line space">
-          <button class="link full" data-exercise="{{i}}" data-set="{{directory[i].resume}}" bindtap="jump">
-            <text class="grow move-name">{{i + 1}}. {{move.name}}</text>
-            <text class="muted">{{directory[i].count}} / {{move.sets}} 组 ›</text>
-          </button>
-          <view class="wrap">
-            <text wx:for="{{directory[i].tags}}" wx:key="*this" class="pill">{{item}}</text>
-          </view>
-          <view class="wrap space">
-            <button wx:for="{{directory[i].sets}}" wx:key="index" data-exercise="{{i}}" data-set="{{index}}"
-              bindtap="jump" class="jump-set {{item.done ? 'checked' : ''}}">
-              {{item.done ? '✓ ' : ''}}{{item.warmup ? '热身 ' : ''}}{{index + 1}}
-            </button>
-          </view>
+        <view class="grow">
+          <view class="heading">教练入口</view>
+          <view class="muted">现场带课、排课编排、趋势推演与场馆管理</view>
         </view>
       </view>
-      <block wx:else>
-        <view class="card">
-          <view class="spread">
-            <text class="heading">{{completed}} / {{planned}} 组</text>
-            <text wx:if="{{metrics.totalVolumeKg > 0}}" class="heading red">{{metrics.totalVolumeKg}} kg</text>
-            <text wx:else class="heading green">{{percent}}%</text>
-          </view>
-          <view class="muted space">{{submitted ? '从目录查看每组记录' : '结课前可从目录回看和修改每一组'}}</view>
-          <button wx:if="{{submitted}}" class="full space" disabled="{{busy}}" bindtap="openPoster">查看训练总结 / 记录卡</button>
-        </view>
-        <view wx:if="{{submitted}}" class="card">
-          <view class="heading">{{byCoach ? '教练代结课' : '训练日志'}} · {{workout.rpe ? 'RPE ' + workout.rpe : '未报告 RPE'}}</view>
-          <view class="space">{{workout.note || '无备注'}}</view>
-          <block wx:if="{{workout.painFlags}}">
-            <view class="orange space">疼痛 {{workout.painFlags.level}} / 10</view>
-            <text wx:for="{{workout.painFlags.areas}}" wx:key="*this" class="pill">{{item}}</text>
-            <view>{{workout.painFlags.note}}</view>
-          </block>
-        </view>
-        <view wx:else class="card">
-          <view class="heading">训练感受 · RPE</view>
-          <view class="muted">RPE、日志和疼痛说明仅在手动结课时提交。</view>
-          <view class="spread muted space"><text>轻松</text><text>竭尽全力</text></view>
-          <view class="choices">
-            <button wx:for="{{scores}}" wx:key="*this" class="{{workout.rpe === item ? 'selected' : ''}}"
-              data-value="{{item}}" bindtap="selectRpe">{{item}}</button>
-          </view>
-          <textarea maxlength="1000" placeholder="单向训练日志（选填）" value="{{workout.note}}" bindinput="note" />
-          <view class="spread space">
-            <text>疼痛标记 {{workout.painFlags ? '· 已标记' : ''}}</text>
-            <button class="link" bindtap="togglePain">{{painOpen ? '收起' : '展开'}}</button>
-          </view>
-          <block wx:if="{{painOpen}}">
-            <view class="wrap">
-              <button wx:for="{{painAreas}}" wx:key="name" data-name="{{item.name}}" bindtap="toggleArea"
-                class="{{item.selected ? 'selected' : ''}}">{{item.name}}</button>
-            </view>
-            <view class="space">疼痛程度（1 轻微 → 10 剧烈）</view>
-            <view class="choices">
-              <button wx:for="{{scores}}" wx:key="*this" data-value="{{item}}" bindtap="painLevel"
-                class="{{workout.painFlags.level === item ? 'selected' : ''}}">{{item}}</button>
-            </view>
-            <textarea maxlength="200" value="{{workout.painFlags.note || ''}}" placeholder="疼痛说明（选填）" bindinput="painNote" />
-            <button class="link full" bindtap="clearPain">清除疼痛标记</button>
-          </block>
-          <button class="primary full space" loading="{{busy}}" disabled="{{busy}}" bindtap="confirmSubmit">确认结课</button>
-        </view>
-      </block>
-    </block>
-    <view wx:if="{{plan && !submitted && !conflicts.length && (view === 'focus' || remaining)}}" class="timer spread">
-      <block wx:if="{{remaining}}">
-        <text class="heading blue">{{remainingText}}</text>
-        <button data-delta="-15" bindtap="adjustTimer">−15s</button>
-        <button data-delta="15" bindtap="adjustTimer">+15s</button>
-        <button bindtap="pauseTimer">{{paused ? '继续' : '暂停'}}</button>
-        <button class="link" bindtap="skip">跳过</button>
-      </block>
-      <block wx:else>
-        <text class="muted">组间休息</text>
-        <button wx:for="{{manualRest}}" wx:key="*this" data-seconds="{{item}}" bindtap="manualTimer">{{item}}s</button>
-      </block>
+      <button class="full space" bindtap="openCoach">进入教练工作台 ›</button>
     </view>
   </block>
 </view>

@@ -15,6 +15,16 @@ import { profileRevision, requirePrimaryCoach, requireStudent, visibleStudents }
 import { checkDay, computeStudentAnalytics, computeCoachOverview, plannedSetsFor } from './analytics.mjs';
 import { aliasMaps, canonicalItems, canonicalTests, handleAliases } from './aliases.mjs';
 import { stageSummary } from './stage-summary.mjs';
+import { computeTrainingSynthesis } from './synthesis.mjs';
+
+export async function gymCoaches(db, gymId) {
+  const rows = await db.all(
+    `SELECT u.id, u.display_name, g.role FROM gym_staff g JOIN users u ON u.id=g.user_id
+     WHERE g.gym_id=? AND g.disabled=0 AND u.disabled=0 ORDER BY u.id`,
+    gymId,
+  );
+  return rows.map(row => ({ id: row.id, displayName: row.display_name, role: row.role }));
+}
 
 function cleanName(value) {
   requireValue(
@@ -91,12 +101,7 @@ export async function coachTools(db, route, body, url, post, session) {
   }
   if (route === '/api/coach/gym-join-code' && post) return issueGymJoinCode(db, session, body.coachUserId);
   if (route === '/api/coach/gym-coaches' && !post) {
-    const rows = await all(
-      `SELECT u.id, u.display_name, g.role FROM gym_staff g JOIN users u ON u.id=g.user_id
-       WHERE g.gym_id=? AND g.disabled=0 AND u.disabled=0 ORDER BY u.id`,
-      gymId,
-    );
-    return { coaches: rows.map(row => ({ id: row.id, displayName: row.display_name, role: row.role })) };
+    return { coaches: await gymCoaches(db, gymId) };
   }
   if (route === '/api/coach/student/coaches' && post) {
     const student = await requireStudent(db, session, body.student);
@@ -204,6 +209,17 @@ export async function coachTools(db, route, body, url, post, session) {
       url.searchParams.get('range') ?? 'month',
       day,
     );
+  }
+  if (route === '/api/coach/student/synthesis') {
+    requireValue(!post, '仅支持读取', 405);
+    const student = await requireStudent(db, session, query.student);
+    const { name, logoUrl, slogan } = session.activeGym;
+    return computeTrainingSynthesis(db, student, {
+      startDay: url.searchParams.get('start'),
+      endDay: url.searchParams.get('end'),
+      cycleId: query.cycle,
+      gymBrand: { name, logoUrl, slogan },
+    });
   }
   if (route === '/api/coach/personal-report' && !post) {
     const id = query.student,

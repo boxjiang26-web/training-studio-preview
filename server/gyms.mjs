@@ -27,17 +27,17 @@ function settings(body, current = {}) {
 
 async function createStaff(tx, gymId, body) {
   const username = requiredText(body.username);
-  const phone = body.phone ? requiredText(body.phone) : null;
+  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const phone = rawPhone || null;
   const displayName = requiredText(body.displayName);
   const role = body.role;
   check(role === 'coach' || role === 'gym_admin', '教职角色无效');
-  const conflict = await tx.one(
-    'SELECT id FROM users WHERE username IN (?, ?) OR phone IN (?, ?)',
-    username,
-    phone,
-    username,
-    phone,
-  );
+  const conflict = phone
+    ? await tx.one(
+        'SELECT id FROM users WHERE username IN (?, ?) OR phone IN (?, ?)',
+        username, phone, username, phone,
+      )
+    : await tx.one('SELECT id FROM users WHERE username = ? OR phone = ?', username, username);
   check(!conflict, '账号或手机号已存在', 409);
   const now = new Date().toISOString();
   const user = await tx.one(
@@ -152,7 +152,7 @@ async function updateStaff(tx, session, body, resetPassword) {
 
 async function gymRoute(tx, session, route, body, isPost) {
   const gymId = session.activeGymId;
-  const reassign = route === '/api/gym/students/reassign' && isPost;
+  const reassign = !session.mobileCoach && route === '/api/gym/students/reassign' && isPost;
   check(gymId && session.activeGym?.status === 'active' &&
     (session.gymRole === 'gym_admin' || session.isSuperadmin || reassign), '需要馆长权限', 403);
   if (route === '/api/gym/settings') {
@@ -204,7 +204,7 @@ async function gymRoute(tx, session, route, body, isPost) {
       return updateStaff(tx, session, body, route.endsWith('/reset-password'));
     case '/api/gym/students/reassign': {
       check(Number.isSafeInteger(body.studentId), '学员编号无效');
-      if (!session.isSuperadmin && session.gymRole !== 'gym_admin') {
+      if (session.mobileCoach || (!session.isSuperadmin && session.gymRole !== 'gym_admin')) {
         requirePrimaryCoach(session, await requireStudent(tx, session, body.studentId, true));
       }
       await requireActiveCoach(tx, gymId, body.coachUserId);
@@ -235,6 +235,7 @@ export async function handleGymRoute(db, route, body, isPost, req) {
   try {
     return await db.transaction(isPost, async (tx) => {
       const session = await resolveSession(tx, req);
+      if (req.mobileToken) check(session, '请先登录教练账号', 401);
       check(session?.channel === 'web_coach', '需要教职账号', 403);
       if (route.startsWith('/api/admin/')) {
         check(session.isSuperadmin, '需要平台超管权限', 403);

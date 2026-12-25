@@ -59,7 +59,7 @@ export default async function verify(api, base) {
     }
   }
   const version = (await fetch(base + '/healthz')).headers.get('x-bodywork-api');
-  assert.equal(version, '2.4');
+  assert.equal(version, '2.5');
   assert.ok(fs.readFileSync('launcher/launch.mjs', 'utf8').includes("get('x-bodywork-api') !== '" + version + "'"));
   for (const path of ['/', '/theme.css', '/style.css', '/workout.css', '/app.js']) {
     const response = await fetch(base + path);

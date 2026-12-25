@@ -1,0 +1,59 @@
+.poster-wrap {
+  margin-top: 16rpx;
+}
+.poster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+.poster-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.theme-switch {
+  display: flex;
+  gap: 8rpx;
+}
+.theme-btn {
+  padding: 6rpx 16rpx;
+  font-size: 22rpx;
+  border-radius: 14rpx;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.theme-btn.active {
+  background: var(--accent-strength);
+  color: #FFFFFF;
+}
+.poster-canvas {
+  display: block;
+  width: 630rpx;
+  height: 1244rpx;
+  margin: 0 auto;
+  border-radius: 20rpx;
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, .14);
+}
+.poster-actions {
+  display: flex;
+  gap: 14rpx;
+  margin-top: 16rpx;
+}
+.act-btn {
+  flex: 1;
+  font-size: 28rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.act-btn.primary {
+  background: var(--accent-strength);
+  color: #FFFFFF;
+}
+.retry {
+  margin: 20rpx auto;
+  font-size: 24rpx;
+  color: var(--accent-strength);
+  background: var(--bg-elevated);
+}

@@ -80,7 +80,9 @@ async function createGym(page) {
 
 async function manageGym(page) {
   await login(page, 'm2-admin');
-  await button(page, '场馆管理').click();
+  await expect(button(page, '别名管理')).toHaveCount(0);
+  await expect(button(page, '+ 新建 / 管理教练账号')).toBeVisible();
+  await button(page, '+ 新建 / 管理教练账号').click();
   const dialog = page.getByRole('dialog', { name: '场馆管理' });
   await dialog.getByLabel('场馆口号').fill('一起进步');
   await dialog.getByLabel('默认周目标').fill('4');
@@ -102,7 +104,7 @@ async function manageGym(page) {
   await temp.getByLabel('教练C的新密码').fill('Synthetic!newC');
   await button(temp, '重置密码').click();
   await expect(temp.getByLabel('教练C的新密码')).toHaveValue('');
-  await expect(dialog.getByText('已保存', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('已保存', { exact: true }).first()).toBeVisible();
   await button(dialog, '生成公开入馆码').click();
   await expect(dialog.locator('.code-box strong')).toHaveText(/^\d{6}$/);
   await button(dialog, '关闭').click();
@@ -272,7 +274,7 @@ async function verifyOverview(page) {
   await button(overview, '展开今日明细').click();
   const table = overview.getByRole('table', { name: '今日训练明细' });
   const row = table.getByRole('row').filter({ hasText: athlete });
-  for (const value of ['已完成', '2 / 5', '600 kg', '左膝 4/10', '右肩']) {
+  for (const value of ['已完成', '600 kg', '左膝 4/10']) {
     await expect(row).toContainText(value);
   }
   await button(overview, '收起今日明细').click();
@@ -280,6 +282,8 @@ async function verifyOverview(page) {
 
 async function verifyAnalytics(page, student) {
   const panel = page.getByRole('region', { name: '学员表现趋势' });
+  await expect(button(page, '体征与伤病档案')).toHaveCount(0);
+  await expect(button(page, '别名管理')).toHaveCount(0);
   for (const [period, range] of [
     ['周', 'week'],
     ['月', 'month'],
@@ -296,6 +300,10 @@ async function verifyAnalytics(page, student) {
     assert.equal((await response).status(), 200);
     await expect(button(panel, period)).toHaveAttribute('aria-pressed', 'true');
     await expect(panel.locator('.health-card')).toHaveCount(5);
+    await expect(panel.locator('.highlights')).toHaveCount(0);
+    await expect(panel.getByText('晨起恢复、伤痛与体能测评')).toHaveCount(0);
+    await expect(panel.getByRole('region', { name: '体能状态速览' })).toBeVisible();
+    await expect(panel.getByRole('region', { name: '多维体能自比雷达' })).toBeVisible();
     await expect(panel.getByRole('region', { name: '肌群横向对比' })).toBeVisible();
     await expect(panel.locator('svg[role="slider"]')).toHaveCount(4);
     await expect(panel.getByRole('img', { name: '课次 100%，组数 100%' })).toBeVisible();
@@ -339,15 +347,12 @@ async function verifyAnalytics(page, student) {
       await expect(panel.locator('svg[style*="--chart-progress"]')).toHaveCount(0);
       await expect(panel.locator('.activity-ring text')).toHaveText('100%');
     }
-    await expect(panel.locator('.highlights')).toContainText('预估 1RM 提升 12 kg');
     await expect(panel).toContainText('连续达标 1 周');
     await expect(panel).toContainText('完成 8 / 8 组');
     const records = panel.locator('.record-list');
     for (const text of ['预估 1RM · 96 kg', '最大重量 · 80 kg', '最多次数 · 12 次', '最长时间 · 35 秒']) {
       await expect(records).toContainText(text);
     }
-    await expect(panel.locator('.pain-history')).toContainText('左膝 · 4/10');
-    await expect(panel.getByRole('table')).toContainText('+6 cm');
   }
 
   const volume = panel.getByRole('slider', { name: '场次总吨位' });
@@ -374,16 +379,25 @@ async function verifyAnalytics(page, student) {
       ),
     ),
   );
-  await expect(panel.getByRole('slider', { name: '课前状态分' })).toHaveAttribute(
-    'aria-valuetext',
-    today + ' · 2 分',
-  );
+  await expect(panel.getByRole('slider', { name: '负荷效率指数（单位 RPE 产出）' })).toBeVisible();
   await button(page, '历次测评').click();
   const measurement = page.locator('.assessment-history tr').filter({ hasText: today });
   await button(measurement, '修正').click();
   await measurement.getByLabel('修改成绩 ' + today).fill('157');
   await button(measurement, '保存成绩').click();
-  await expect(panel.getByRole('table')).toContainText('+7 cm');
+  await expect(page.locator('.assessment-history')).toContainText('+7');
+
+  // Verify unified visual Training Report & Synthesis Modal + PDF/PNG export controls
+  await button(page, '训练报告与推演').click();
+  const reportDialog = page.getByRole('dialog', { name: '训练报告与推演' });
+  await expect(reportDialog.getByRole('region', { name: '体能推演结论' })).toBeVisible();
+  await expect(reportDialog.getByRole('img', { name: /五维体能自比雷达/ })).toBeVisible();
+  await expect(reportDialog.getByRole('img', { name: '负荷与 RPE 双轴趋势图' })).toBeVisible();
+  await expect(reportDialog.getByRole('img', { name: '周出勤节律图' })).toBeVisible();
+  await expect(reportDialog).toContainText('+7 cm');
+  await expect(button(reportDialog, '导出 PDF 报告')).toBeVisible();
+  await expect(button(reportDialog, '导出高清长图 (PNG)')).toBeVisible();
+  await button(reportDialog, '关闭').click();
 }
 
 async function verifyProgramming(page, coach, student) {

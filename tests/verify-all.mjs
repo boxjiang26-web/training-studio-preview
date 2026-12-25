@@ -17,6 +17,7 @@ const suites = [
   'v22-mobile',
   'v23-backend',
   'v24-floor',
+  'v25-synthesis-parity',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

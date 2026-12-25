@@ -247,16 +247,25 @@ export interface RecentRecords {
   }>;
 }
 
-export interface MobileCoachRosterResponse extends Pick<CoachIdentity, 'activeGym' | 'memberships'> {
+export interface MobileCoachStudent extends Pick<Student, 'id' | 'name' | 'weeklyGoal' | 'coachUserId' | 'coachName' | 'bound'> {
+  isMinor: boolean;
+  isSubstitute: boolean;
+  profileRev: string;
+  substituteCoaches: Array<{ id: number; displayName: string }>;
+}
+
+export interface MobileCoachRosterResponse extends Pick<CoachIdentity, 'user' | 'activeGym' | 'memberships'> {
+  gymRole: Role;
+  customExercises: CustomExercise[];
+  coaches: Array<{ id: number; displayName: string; role: Role }>;
+  archivedStudents: MobileCoachStudent[];
   moves: string[];
-  students: Array<StudentLabel & RecentRecords & {
+  students: Array<MobileCoachStudent & RecentRecords & {
     status: '训练中' | '待训练' | '已完成' | '未排课';
     inProgress: boolean;
     injuryTags: string[];
     lowReadiness: boolean;
     readinessScore: number | null;
-    isSubstitute: boolean;
-    bound: boolean;
   }>;
 }
 
@@ -438,7 +447,137 @@ export interface DivergenceAlert extends StudentLabel {
   newPr: boolean;
 }
 
+export interface SynthesisRadarAxis {
+  key: 'consistency' | 'workCapacity' | 'loadEfficiency' | 'structuralBalance' | 'performance';
+  label: string;
+  current: number;
+  prior: number;
+  detail: string;
+}
+
+export interface SynthesisLoadPoint {
+  label: string;
+  day: string;
+  sessions: number;
+  sets: number;
+  volumeKg: number;
+  rpe: number | null;
+  efficiency: number | null;
+}
+
+export interface SynthesisMuscleRatios {
+  pushSets: number;
+  pullSets: number;
+  pushPullRatio: number | null;
+  pushPullStatus: '均衡' | '推偏多' | '拉偏多' | '待补充';
+  upperSets: number;
+  lowerSets: number;
+  upperLowerRatio: number | null;
+  upperLowerStatus: '均衡' | '上肢偏多' | '下肢偏多' | '待补充';
+  coreSharePct: number;
+}
+
+export interface SynthesisMuscleGroup extends ComparisonTotals {
+  group: '腿部' | '背部' | '胸部' | '肩部' | '手臂' | '核心';
+  sharePct: number;
+  prevSharePct: number;
+  exercises: MuscleComparison['exercises'];
+}
+
+export interface SynthesisDeduction {
+  phase: 'efficient_adaptation' | 'progressive_overload' | 'fatigue_accumulation' | 'steady_maintenance' | 'rebuilding';
+  phaseLabel: '高效适应期' | '良性超负荷期' | '疲劳累积信号' | '稳态巩固期' | '节律重启期';
+  phaseTone: 'good' | 'info' | 'warn' | 'neutral';
+  headline: string;
+  evidenceTags: string[];
+  cards: Array<{
+    kind: 'adaptation' | 'balance' | 'next_phase';
+    title: string;
+    summary: string;
+    action: string;
+  }>;
+  nonStrengthWins: string[];
+}
+
+export interface SynthesisOverview {
+  sessionsPlanned: number;
+  sessionsCompleted: number;
+  priorSessionsCompleted: number;
+  adherencePct: number;
+  completedSets: number;
+  plannedSets: number;
+  setCompletionPct: number;
+  totalVolumeKg: number;
+  priorVolumeKg: number;
+  volumeDeltaPct: number | null;
+  avgRpe: number | null;
+  priorAvgRpe: number | null;
+  rpeDelta: number | null;
+  efficiencyIndex: number | null;
+  priorEfficiencyIndex: number | null;
+  efficiencyDeltaPct: number | null;
+  streakWeeks: number;
+  activeDays: number;
+}
+
+export interface SynthesisAssessment extends Pick<AssessmentRow, 'metric' | 'unit' | 'condition'> {
+  count: number;
+  firstDay: string;
+  firstScore: number;
+  latestDay: string;
+  latestScore: number;
+  delta: number;
+  deltaPct: number | null;
+  points: Array<Pick<AssessmentRow, 'day' | 'score' | 'note'>>;
+}
+
+export type SynthesisMilestone = {
+  day: string;
+  name: string;
+  unit: string;
+  value: number;
+  delta: number | null;
+} & (
+  | { kind: 'exercise'; metric: SessionPr['kind'] }
+  | { kind: 'assessment'; condition: string }
+);
+
+export interface TrainingSynthesisResponse {
+  student: StudentLabel & { weeklyGoal: number; isMinor: boolean; defaultRecipient: ReportRecipient };
+  gymBrand: Pick<Gym, 'name' | 'logoUrl' | 'slogan'>;
+  startDay: string;
+  endDay: string;
+  priorStartDay: string;
+  priorEndDay: string;
+  overview: SynthesisOverview;
+  radar: SynthesisRadarAxis[];
+  loadSeries: SynthesisLoadPoint[];
+  muscleBalance: { groups: SynthesisMuscleGroup[]; ratios: SynthesisMuscleRatios };
+  weeklyRhythm: Array<{
+    weekStart: string;
+    completedSessions: number;
+    weeklyGoal: number;
+    completedSets: number;
+    plannedSets: number;
+    avgRpe: number | null;
+    volumeKg: number;
+  }>;
+  assessments: SynthesisAssessment[];
+  milestones: SynthesisMilestone[];
+  deduction: SynthesisDeduction;
+  cycle?: Pick<TrainingCycle, 'id' | 'goal' | 'weeks'> & {
+    start: string;
+    note: string;
+    version: string;
+    sent: boolean;
+  };
+}
+
 export interface AnalyticsResponse {
+  radar: SynthesisRadarAxis[];
+  loadSeries: SynthesisLoadPoint[];
+  muscleRatios: SynthesisMuscleRatios;
+  deduction: SynthesisDeduction;
   muscleComparison?: MuscleComparison[];
   hasTimedWork?: boolean;
   divergenceAlerts?: DivergenceAlert[];

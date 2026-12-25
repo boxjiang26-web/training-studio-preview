@@ -1,5 +1,50 @@
 .head {
-  padding: 12rpx 0 28rpx;
+  padding: 12rpx 0 18rpx;
+}
+.coach-tabs {
+  display: flex;
+  gap: 8rpx;
+  margin-bottom: 18rpx;
+  padding: 8rpx;
+  border-radius: 22rpx;
+  background: var(--bg-card);
+  border: 1rpx solid var(--border-subtle);
+}
+.tab-btn {
+  flex: 1;
+  padding: 14rpx 6rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  border-radius: 16rpx;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.tab-btn.active {
+  background: var(--accent-strength);
+  color: #FFFFFF;
+}
+.sub-tabs {
+  display: flex;
+  gap: 8rpx;
+}
+.sub-tab-btn {
+  flex: 1;
+  padding: 10rpx 6rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  border-radius: 14rpx;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.sub-tab-btn.active {
+  background: var(--accent-strength);
+  color: #FFFFFF;
+}
+.kpi-side {
+  padding-left: 20rpx;
+}
+.orange-pill {
+  color: var(--accent-orange);
 }
 .person-row {
   display: flex;
@@ -28,7 +73,7 @@ button.person {
   top: 0;
   z-index: 25;
   margin-bottom: 20rpx;
-  padding: 18rpx 22rpx;
+  padding: 16rpx 20rpx;
   border-radius: 22rpx;
   background: var(--bg-card);
   border: 2rpx solid var(--accent-strength);
@@ -49,33 +94,83 @@ button.person {
   background: var(--bg-elevated);
   border: 1rpx solid var(--border-subtle);
 }
+.draft-item {
+  padding: 18rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+  border: 1rpx solid var(--border-subtle);
+}
+.mini-input {
+  width: 108rpx;
+  text-align: center;
+  padding: 10rpx 6rpx;
+}
+.days {
+  gap: 6rpx;
+}
+.date {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12rpx 4rpx;
+  border-radius: 16rpx;
+  background: var(--bg-elevated);
+  font-size: 24rpx;
+}
+.date.active {
+  background: var(--accent-strength);
+  color: #FFFFFF;
+}
+.dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  margin-top: 6rpx;
+}
+.dot.published {
+  background: var(--accent-strength);
+}
+.dot.done {
+  background: var(--accent-ring);
+}
+.dot.draft {
+  background: var(--accent-orange);
+}
+.radar-grid {
+  display: flex;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+.radar-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10rpx 4rpx;
+  border-radius: 14rpx;
+  background: var(--bg-elevated);
+  font-size: 22rpx;
+}
+.muscle-label {
+  width: 72rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+.muscle-track {
+  height: 14rpx;
+  border-radius: 999rpx;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.muscle-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: var(--accent-strength);
+}
 .chip-btn {
   padding: 8rpx 18rpx;
   font-size: 24rpx;
-}
-.candidate-card {
-  margin-top: 14rpx;
-  padding: 16rpx 18rpx;
-  border-radius: 16rpx;
-  background: var(--bg-card);
-  border: 1rpx solid var(--border-subtle);
-}
-.candidate-card.is-selected {
-  border-color: var(--accent-strength);
-}
-.summary-out {
-  padding: 18rpx;
-  border-radius: 16rpx;
-  background: var(--bg-card);
-  border: 1rpx solid var(--border-subtle);
-}
-.summary-pre {
-  display: block;
-  margin-top: 14rpx;
-  font-size: 26rpx;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 .full-width {
   width: 100%;
@@ -83,12 +178,6 @@ button.person {
 .injury-row {
   margin-top: 8rpx;
   font-size: 24rpx;
-}
-.safety-box {
-  padding: 18rpx 20rpx;
-  border-radius: 20rpx;
-  background: var(--bg-elevated);
-  border-left: 6rpx solid var(--accent-volume);
 }
 .space-sm {
   margin-top: 8rpx;

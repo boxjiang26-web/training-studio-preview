@@ -314,13 +314,11 @@ async function profile(page, service) {
 export default async function verify() {
   const markup = name => readFileSync(new URL('../miniprogram/pages/' + name + '/index.wxml', import.meta.url), 'utf8');
   const today = markup('today');
-  for (const [field, steps] of [['weight', [-0.5, 0.5]], ['reps', [-1, 1]]]) {
-    for (const delta of steps) assert.ok(today.includes('data-field="' + field + '" data-delta="' + delta + '"'));
-  }
-  for (const handler of ['resume', 'directory', 'jump', 'demo', 'toggleSet', 'toggleUnit', 'adjustTimer']) {
-    assert.ok(today.includes('bindtap="' + handler + '"'));
-  }
-  assert.doesNotMatch(markup('profile'), /bindtap="save"/);
+  // V2.5: Student side hides direct training plan viewing while preserving progress & coach entry.
+  assert.doesNotMatch(today, /focused-set|plan\.items|bindtap="resume"|bindtap="directory"/);
+  assert.ok(today.includes('bindtap="openProgress"'));
+  assert.ok(today.includes('bindtap="openCoach"'));
+  assert.doesNotMatch(markup('profile'), /已发布训练周|bindtap="week"|bindtap="save"/);
   const hooks = registerMiniProgramImports();
   const service = mockService();
   const pages = [];

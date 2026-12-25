@@ -36,8 +36,11 @@ export default async function verify(api, base) {
   }
   const plan = await coach.publish(student, day);
   await coach.publish(student, next);
+  const [webStudent] = (await coach('me')).students;
   assert.deepEqual((await mobile(roster)).students, [{
     id: student, name: '甲', status: '待训练', inProgress: false,
+    weeklyGoal: 3, coachUserId: coach.id, coachName: login.identifier,
+    profileRev: webStudent.profileRev, isMinor: false, substituteCoaches: [],
     injuryTags: [], lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true,
     recentHighlights: { day: null, exercises: [], assessments: [] },
     recentExerciseNames: [],
@@ -242,6 +245,16 @@ export default async function verify(api, base) {
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.ok(page.data.summaryResult?.summaryText.includes('纵跳'));
     assert.ok(page.data.summaryResult?.summaryText.includes('观察落地'));
+    // V2.5 mobile coach parity: overview tab, plan editor sub-tab, visual synthesis report sub-tab.
+    page.switchSubTab({ currentTarget: { dataset: { sub: 'report' } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.error, '');
+    assert.equal(page.data.synthesis?.radar.length, 5);
+    assert.ok(page.data.synthesis?.deduction?.phaseLabel);
+    page.switchTab({ currentTarget: { dataset: { tab: 'overview' } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.error, '');
+    assert.ok(page.data.overview && page.data.overview.totalStudents >= 2);
   } finally {
     hooks.deregister();
     delete globalThis.Page;

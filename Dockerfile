@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
 WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server/*.mjs ./server/
+RUN test -f server/synthesis.mjs && test -f server/training-metrics.mjs
 COPY --from=build /app/server/catalog.json ./server/
 COPY --from=build /app/shared/ ./shared/
 COPY --from=build /app/web-coach/index.html /app/web-coach/style.css /app/web-coach/theme.css /app/web-coach/workout.css /app/web-coach/icon.png ./web-coach/

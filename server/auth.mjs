@@ -190,6 +190,7 @@ export async function resolveSession(db, req) {
   check(!row.disabled, '账号已停用', 403);
   const user = publicUser(row);
   const isSuperadmin = !req.mobileToken && channel === 'web_coach' && user.isSuperadmin;
+  if (req.mobileToken) user.isSuperadmin = false;
   const list = await memberships(db, user.id, channel);
   const member = list.find(item => item.gymId === row.active_gym_id) ?? (isSuperadmin ? null : list[0]);
   const activeGymId = member?.gymId ?? row.active_gym_id;
@@ -261,7 +262,13 @@ async function coachLogin(tx, body, mobile = false) {
   const token = await newSession(tx, row.id, 'web_coach', activeGym?.id ?? null, mobile);
   return {
     token,
-    result: { ok: true, user: publicUser(row), memberships: list, activeGym, isSuperadmin: !!row.is_superadmin }
+    result: {
+      ok: true,
+      user: { ...publicUser(row), isSuperadmin: !mobile && Boolean(row.is_superadmin) },
+      memberships: list,
+      activeGym,
+      isSuperadmin: !mobile && Boolean(row.is_superadmin),
+    }
   };
 }
 

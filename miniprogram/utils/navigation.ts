@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from './config';
 import { getSession } from './storage';
 import type { Completion } from './api';
 import type { ExerciseMetrics, StudentMembership } from './types';
@@ -17,6 +18,11 @@ export interface StudioApp {
   jumpDay: string;
   completion: WorkoutCompletion | null;
   scanCode: string;
+  preferStudent?: boolean;
+}
+
+export function hasCoachToken(): boolean {
+  return Boolean(wx.getStorageSync<string>('studio.coach:' + getApiBaseUrl()));
 }
 
 export function readCode(query: WechatMiniprogram.Query = {}): string {

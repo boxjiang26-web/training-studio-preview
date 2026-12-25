@@ -63,16 +63,6 @@
     </view>
 
     <view class="card">
-      <view class="spread">
-        <view class="heading">已发布训练周</view>
-        <button class="link" disabled="{{busy}}" bindtap="library">动作库 ›</button>
-      </view>
-      <view wx:if="{{!weeks.length}}" class="muted">暂无已发布训练周</view>
-      <button wx:for="{{weeks}}" wx:key="week" class="row jump full space" data-day="{{item.week}}" disabled="{{busy}}" bindtap="week">
-        <text class="grow">{{item.goal}} · 第 {{item.number}} 周</text><text class="muted">{{item.week}} ›</text>
-      </button>
-    </view>
-    <view class="card">
       <view class="heading">周期报告</view>
       <view wx:if="{{!reports.length}}" class="muted space">暂无已发送报告</view>
       <block wx:for="{{reports}}" wx:key="cycle" wx:for-item="entry">

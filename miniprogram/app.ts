@@ -5,6 +5,7 @@ App<StudioApp & { onShow(options: WechatMiniprogram.LaunchOptions): void }>({
   scanCode: '',
   jumpDay: '',
   completion: null,
+  preferStudent: false,
   onShow({ query }) {
     const code = readCode(query);
     if (!code) return;

@@ -25,13 +25,12 @@ function TodayRoster({
   onSelectStudent,
 }: Pick<CoachOverviewProps, 'selectedStudentId' | 'onSelectStudent'> & { data: OverviewData }) {
   if (!data.rosterToday.length) return <p>请先新建学员档案。</p>;
-  const lowReadiness = new Set(data.lowReadinessAlerts.map((row) => row.id));
   return (
     <div className="scrolltable">
       <table className="health-table" aria-label="今日训练明细">
         <thead>
           <tr>
-            {['学员', '状态', '晨起恢复', 'RPE', '容量', '疼痛', '伤病标签'].map((title) => (
+            {['学员', '状态', 'RPE', '容量', '疼痛'].map((title) => (
               <th key={title}>{title}</th>
             ))}
           </tr>
@@ -50,15 +49,6 @@ function TodayRoster({
                   <span className={`pill ${tone}`}>{status}</span>
                 </td>
                 <td>
-                  {row.readinessScore == null ? (
-                    '—'
-                  ) : (
-                    <span className={lowReadiness.has(row.id) ? 'pill recovery' : 'pill good'}>
-                      {row.readinessScore} / 5
-                    </span>
-                  )}
-                </td>
-                <td>
                   {row.rpe == null ? (
                     '—'
                   ) : (
@@ -74,15 +64,6 @@ function TodayRoster({
                       {row.painAreas.join('、')} {row.painLevel}/10
                     </span>
                   )}
-                </td>
-                <td>
-                  {row.injuryTags.length
-                    ? row.injuryTags.map((tag) => (
-                        <span className="injury-chip" key={tag}>
-                          {tag}
-                        </span>
-                      ))
-                    : '—'}
                 </td>
               </tr>
             );

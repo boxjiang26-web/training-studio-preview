@@ -13,25 +13,235 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
   const [brand, setBrand] = useState(me.activeGym);
   const [coach, setCoach] = useState(me.gymRole ? me.user.id : 0);
   const [filter, setFilter] = useState(0);
-  const { run, busy, notice } = useAction();
-  function save(path: string, data: Record<string, unknown>, form?: HTMLFormElement) {
-    run(async () => {
+  const staffAction = useAction();
+  const assignAction = useAction();
+  const brandAction = useAction();
+
+  function saveWith(
+    action: ReturnType<typeof useAction>,
+    path: string,
+    data: Record<string, unknown>,
+    successMsg: string,
+    form?: HTMLFormElement,
+  ) {
+    action.run(async () => {
       await api('gym/' + path, data);
       form?.reset();
       await refresh();
-    }, '已保存');
+    }, successMsg);
   }
+
+  const activeStaffCount = staff.filter((person) => !person.disabled).length;
+  const studentCounts = new Map<number, number>();
+  for (const s of me.students) {
+    studentCounts.set(s.coachUserId, (studentCounts.get(s.coachUserId) ?? 0) + 1);
+  }
+
   return (
     <>
-      {notice}
+      <section className="gym-staff-top">
+        <div className="health-head">
+          <h3>教练团队账号管理</h3>
+          <span className="pill good">
+            在职教职 {activeStaffCount} 人 · 全馆学员 {me.students.length} 人
+          </span>
+        </div>
+        <p className="muted-hint">
+          馆长可在此直接为教练新建独立登录账号（网页端与微信小程序通用），各教练仅查看并管理自己名下学员。
+        </p>
+        <form
+          className="staff-create-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const raw = Object.fromEntries(new FormData(form));
+            saveWith(staffAction, 'staff/create', raw, '已保存', form);
+          }}
+        >
+          <label>
+            教职姓名
+            <input name="displayName" required placeholder="例如：张教练" />
+          </label>
+          <label>
+            登录账号
+            <input name="username" required placeholder="字母/数字，登录用" />
+          </label>
+          <label>
+            手机号
+            <input name="phone" type="tel" placeholder="选填" />
+          </label>
+          <label>
+            初始密码
+            <input name="password" type="password" autoComplete="new-password" required placeholder="设置登录密码" />
+          </label>
+          <label>
+            角色
+            <select name="role" defaultValue="coach">
+              <option value="coach">教练</option>
+              <option value="gym_admin">馆长</option>
+            </select>
+          </label>
+          <button disabled={staffAction.busy}>创建账号</button>
+        </form>
+        {staffAction.notice}
+
+        <details className="attach-details">
+          <summary>关联已有跨馆教练账号</summary>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              saveWith(staffAction, 'staff/attach', Object.fromEntries(new FormData(form)), '已保存', form);
+            }}
+          >
+            <label>
+              关联已有教练账号或手机号
+              <input name="identifier" required placeholder="输入已存在账号或手机号" />
+            </label>
+            <label>
+              本馆角色
+              <select name="role" defaultValue="coach">
+                <option value="coach">教练</option>
+                <option value="gym_admin">馆长</option>
+              </select>
+            </label>
+            <button className="alt" disabled={staffAction.busy}>
+              关联至本馆
+            </button>
+          </form>
+        </details>
+
+        {staff.map((person) => (
+          <article key={person.userId}>
+            <div className="management-row">
+              <div>
+                <strong>{person.displayName}</strong> ·{' '}
+                <span className={person.role === 'gym_admin' ? 'pill' : 'pill neutral'}>
+                  {person.role === 'coach' ? '教练' : '馆长'}
+                </span>{' '}
+                <span className="pill neutral">带教 {studentCounts.get(person.userId) ?? 0} 人</span>
+                <small>
+                  账号：{person.username}
+                  {person.phone ? ` · ${person.phone}` : ''}
+                </small>
+              </div>
+              <span className={person.disabled ? 'pill warn' : 'pill good'}>
+                {person.disabled ? '已停用' : '在职'}
+              </span>
+              {person.userId !== me.user.id && !person.isSuperadmin && (
+                <>
+                  <button
+                    className="alt"
+                    disabled={staffAction.busy}
+                    onClick={() => {
+                      if (!person.disabled && !confirm(`确认停用「${person.displayName}」的本馆权限？`)) return;
+                      saveWith(
+                        staffAction,
+                        'staff/status',
+                        { userId: person.userId, disabled: !person.disabled },
+                        '已保存',
+                      );
+                    }}
+                  >
+                    {person.disabled ? '启用' : '停用'}
+                  </button>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const form = event.currentTarget;
+                      saveWith(
+                        staffAction,
+                        'staff/reset-password',
+                        { userId: person.userId, newPassword: new FormData(form).get('newPassword') },
+                        '已保存',
+                        form,
+                      );
+                    }}
+                  >
+                    <input
+                      aria-label={person.displayName + '的新密码'}
+                      required
+                      name="newPassword"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="新密码"
+                    />
+                    <button disabled={staffAction.busy}>重置密码</button>
+                  </form>
+                </>
+              )}
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <section>
+        <h3>学员归属分配与入馆码</h3>
+        {assignAction.notice}
+        <label>
+          入馆负责教练
+          <select value={coach} onChange={(e) => setCoach(Number(e.target.value))}>
+            <option value={0}>选择教练</option>
+            <StaffOptions staff={staff} />
+          </select>
+        </label>
+        {staff.some((s) => s.userId === coach && !s.disabled) && (
+          <CodeButton key={coach} coachUserId={coach} label="生成公开入馆码" />
+        )}
+        <label>
+          按教练筛选学员
+          <select value={filter} onChange={(e) => setFilter(Number(e.target.value))}>
+            <option value={0}>全部教练</option>
+            {staff.map((s) => (
+              <option key={s.userId} value={s.userId}>
+                {s.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        {me.students
+          .filter((s) => !filter || s.coachUserId === filter)
+          .map((s) => (
+            <article key={s.id + '-' + s.coachUserId}>
+              <form
+                className="management-row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const coachUserId = Number(new FormData(event.currentTarget).get('coachUserId'));
+                  if (coachUserId !== s.coachUserId)
+                    saveWith(assignAction, 'students/reassign', { studentId: s.id, coachUserId }, '已保存');
+                }}
+              >
+                <div>
+                  {s.name} · #{s.id}
+                  <small>当前教练 · {s.coachName}</small>
+                </div>
+                <select
+                  required
+                  aria-label={s.name + '的负责教练'}
+                  name="coachUserId"
+                  defaultValue={
+                    staff.some((p) => p.userId === s.coachUserId && !p.disabled) ? s.coachUserId : ''
+                  }
+                >
+                  <option value="">选择在职教练</option>
+                  <StaffOptions staff={staff} />
+                </select>
+                <button disabled={assignAction.busy}>重新分配</button>
+              </form>
+            </article>
+          ))}
+      </section>
+
       <section>
         <h3>场馆品牌与默认周目标</h3>
+        {brandAction.notice}
         <Brand gym={brand} />
         <form
           onSubmit={(event) => {
             event.preventDefault();
             const data = Object.fromEntries(new FormData(event.currentTarget));
-            save('settings', { ...data, defaultWeeklyGoal: Number(data.defaultWeeklyGoal) });
+            saveWith(brandAction, 'settings', { ...data, defaultWeeklyGoal: Number(data.defaultWeeklyGoal) }, '已保存');
           }}
         >
           <label>
@@ -70,169 +280,8 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
               defaultValue={brand.defaultWeeklyGoal}
             />
           </label>
-          <button disabled={busy}>保存场馆设置</button>
+          <button disabled={brandAction.busy}>保存场馆设置</button>
         </form>
-      </section>
-      <section>
-        <h3>教练团队账号管理</h3>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = event.currentTarget;
-            save('staff/create', Object.fromEntries(new FormData(form)), form);
-          }}
-        >
-          <label>
-            教职姓名
-            <input name="displayName" required />
-          </label>
-          <label>
-            登录账号
-            <input name="username" required />
-          </label>
-          <label>
-            手机号
-            <input name="phone" type="tel" />
-          </label>
-          <label>
-            初始密码
-            <input name="password" type="password" autoComplete="new-password" required />
-          </label>
-          <label>
-            角色
-            <select name="role">
-              <option value="coach">教练</option>
-              <option value="gym_admin">馆长</option>
-            </select>
-          </label>
-          <button disabled={busy}>创建账号</button>
-        </form>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = event.currentTarget;
-            save('staff/attach', Object.fromEntries(new FormData(form)), form);
-          }}
-        >
-          <label>
-            关联已有教练账号或手机号
-            <input name="identifier" required placeholder="输入已存在账号或手机号" />
-          </label>
-          <label>
-            本馆角色
-            <select name="role">
-              <option value="coach">教练</option>
-              <option value="gym_admin">馆长</option>
-            </select>
-          </label>
-          <button className="alt" disabled={busy}>关联至本馆</button>
-        </form>
-        {staff.map((person) => (
-          <article key={person.userId}>
-            <div className="management-row">
-              <div>
-                <strong>{person.displayName}</strong> · {person.role === 'coach' ? '教练' : '馆长'}
-                <small>
-                  {person.username} {person.phone}
-                </small>
-              </div>
-              <span className={person.disabled ? 'pill warn' : 'pill good'}>
-                {person.disabled ? '已停用' : '在职'}
-              </span>
-              {person.userId !== me.user.id && !person.isSuperadmin && (
-                <>
-                  <button
-                    className="alt"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!person.disabled && !confirm(`确认停用「${person.displayName}」的本馆权限？`)) return;
-                      save('staff/status', { userId: person.userId, disabled: !person.disabled });
-                    }}
-                  >
-                    {person.disabled ? '启用' : '停用'}
-                  </button>
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const form = event.currentTarget;
-                      save(
-                        'staff/reset-password',
-                        { userId: person.userId, newPassword: new FormData(form).get('newPassword') },
-                        form,
-                      );
-                    }}
-                  >
-                    <input
-                      aria-label={person.displayName + '的新密码'}
-                      required
-                      name="newPassword"
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder="新密码"
-                    />
-                    <button disabled={busy}>重置密码</button>
-                  </form>
-                </>
-              )}
-            </div>
-          </article>
-        ))}
-      </section>
-      <section>
-        <h3>学员归属分配与入馆码</h3>
-        <label>
-          入馆负责教练
-          <select value={coach} onChange={(e) => setCoach(Number(e.target.value))}>
-            <option value={0}>选择教练</option>
-            <StaffOptions staff={staff} />
-          </select>
-        </label>
-        {staff.some((s) => s.userId === coach && !s.disabled) && (
-          <CodeButton key={coach} coachUserId={coach} label="生成公开入馆码" />
-        )}
-        <label>
-          按教练筛选学员
-          <select value={filter} onChange={(e) => setFilter(Number(e.target.value))}>
-            <option value={0}>全部教练</option>
-            {staff.map((s) => (
-              <option key={s.userId} value={s.userId}>
-                {s.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
-        {me.students
-          .filter((s) => !filter || s.coachUserId === filter)
-          .map((s) => (
-            <article key={s.id + '-' + s.coachUserId}>
-              <form
-                className="management-row"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const coachUserId = Number(new FormData(event.currentTarget).get('coachUserId'));
-                  if (coachUserId !== s.coachUserId)
-                    save('students/reassign', { studentId: s.id, coachUserId });
-                }}
-              >
-                <div>
-                  {s.name} · #{s.id}
-                  <small>当前教练 · {s.coachName}</small>
-                </div>
-                <select
-                  required
-                  aria-label={s.name + '的负责教练'}
-                  name="coachUserId"
-                  defaultValue={
-                    staff.some((p) => p.userId === s.coachUserId && !p.disabled) ? s.coachUserId : ''
-                  }
-                >
-                  <option value="">选择在职教练</option>
-                  <StaffOptions staff={staff} />
-                </select>
-                <button disabled={busy}>重新分配</button>
-              </form>
-            </article>
-          ))}
       </section>
     </>
   );

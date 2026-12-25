@@ -1,16 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Roster } from './roster';
-import { CoachReports } from './cycle-reports';
 import { CycleDesk } from './cycles';
-import { PersonalReport } from './personal-report';
 import { AssessmentPanel } from './assessment-panel';
 import { CoachDesk } from './coach-desk';
 import { CoachOverview } from './components/coach-overview';
 import { StudentAnalyticsPanel } from './components/student-analytics-panel';
-
-import { CoachReadiness } from './readiness-panel';
-import { ProfileSummaryBadge, StudentProfilePanel } from './profile-panel';
 import { Library } from './library';
 import { Calendar } from './calendar';
 
@@ -19,8 +14,7 @@ import { api } from './api';
 import { AdminPanel, switchGym } from './components/admin-panel';
 import { GymPanel } from './components/gym-panel';
 import { DayEditor } from './components/day-editor';
-import { AliasManager } from './components/alias-manager';
-import { StageSummaryDialog } from './components/stage-summary-dialog';
+import { TrainingReportModal } from './components/training-report-modal';
 import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
 
 function ThemeSwitch() {
@@ -85,6 +79,7 @@ function App() {
   const [assessmentVersion, setAssessmentVersion] = useState(0);
   const [cycleOpen, setCycleOpen] = useState(false);
   const [deskOpen, setDeskOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [dayKey, setDayKey] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(new URLSearchParams(location.search).has('library'));
 
@@ -201,22 +196,20 @@ function App() {
               >
                 动作库
               </button>
-              <AliasManager
-                api={api}
-                studentId={selectedStudentId || undefined}
-                knownExercises={[...me.moves, ...me.customExercises.map((item) => item.name)]}
-                onChanged={() => {
-                  setCalendarVersion((v) => v + 1);
-                  setAssessmentVersion((v) => v + 1);
-                }}
-              />
             </>
           )}
         </nav>
         <ThemeSwitch />
         {(me || platformUser) && (
           <>
-            <strong>{me?.user.displayName || platformUser}</strong>
+            <strong>
+              {me?.user.displayName || platformUser}
+              {me && (
+                <span className="pill neutral role-badge">
+                  {me.isSuperadmin ? '超管' : me.gymRole === 'gym_admin' ? '馆长' : '教练'}
+                </span>
+              )}
+            </strong>
             <button onClick={() => setPanel('password')}>修改密码</button>
             <button
               onClick={() =>
@@ -335,25 +328,34 @@ function App() {
                 <h2>学员档案</h2>
 
                 {manager && (
-                  <label>
-                    按教练筛选
-                    <select
-                      value={filter}
-                      onChange={(event) => {
-                        const id = Number(event.target.value);
-                        setFilter(id);
-                        setSelectedStudentId(me.students.find((s) => !id || s.coachUserId === id)?.id ?? 0);
-                      }}
+                  <div className="manager-quick-box">
+                    <button
+                      type="button"
+                      className="full-width-btn"
+                      onClick={() => setPanel('gym')}
                     >
-                      <option value={0}>全部教练</option>
-                      {staff.map((person) => (
-                        <option key={person.userId} value={person.userId}>
-                          {person.displayName}
-                          {person.disabled ? '（停用）' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      + 新建 / 管理教练账号
+                    </button>
+                    <label>
+                      按教练筛选
+                      <select
+                        value={filter}
+                        onChange={(event) => {
+                          const id = Number(event.target.value);
+                          setFilter(id);
+                          setSelectedStudentId(me.students.find((s) => !id || s.coachUserId === id)?.id ?? 0);
+                        }}
+                      >
+                        <option value={0}>全部教练</option>
+                        {staff.map((person) => (
+                          <option key={person.userId} value={person.userId}>
+                            {person.displayName}
+                            {person.disabled ? '（停用）' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
                 )}
                 <Roster students={roster} sid={selectedStudentId} choose={setSelectedStudentId} />
                 {selectedStudent && (
@@ -365,8 +367,8 @@ function App() {
                       <span className="pill">每周 {selectedStudent.weeklyGoal} 次</span>
                       <span className="pill">{selectedStudent.coachName}</span>
                       {selectedStudent.isSubstitute && <span className="pill warn">代课协管</span>}
+                      {selectedStudent.profile?.isMinor && <span className="pill warn">未成年</span>}
                     </div>
-                    <ProfileSummaryBadge profile={selectedStudent.profile} />
                     <button
                       className="alt"
                       onClick={() => runAction(() => refreshProfile(selectedStudentId))}
@@ -451,12 +453,30 @@ function App() {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
                         runAction(async () => {
+                          const nextName = String(data.get('name') ?? '');
+                          const nextGoal = Number(data.get('weeklyGoal'));
+                          const rawWeight = String(data.get('weightKg') ?? '').trim();
+                          const nextWeight = rawWeight ? Number(rawWeight) : null;
+                          const nextMinor = data.get('isMinor') === 'on';
                           await api('coach/student/update', {
                             student: selectedStudentId,
-                            name: data.get('name'),
-                            weeklyGoal: Number(data.get('weeklyGoal')),
+                            name: nextName,
+                            weeklyGoal: nextGoal,
                             profileRev: selectedStudent.profileRev,
                           });
+                          const prevWeight = selectedStudent.profile?.weightKg ?? null;
+                          const prevMinor = Boolean(selectedStudent.profile?.isMinor);
+                          if (nextWeight !== prevWeight || nextMinor !== prevMinor) {
+                            await api('coach/profile', {
+                              student: selectedStudentId,
+                              weeklyGoal: nextGoal,
+                              profile: {
+                                weightKg: nextWeight,
+                                isMinor: nextMinor,
+                                reportRecipient: nextMinor ? 'guardian' : selectedStudent.profile?.reportRecipient || '',
+                              },
+                            });
+                          }
                           await refreshProfile();
                         });
                       }}
@@ -475,6 +495,25 @@ function App() {
                           name="weeklyGoal"
                           defaultValue={selectedStudent.weeklyGoal}
                         />
+                      </label>
+                      <label>
+                        体重 kg（选填，用于自重动作换算）
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={20}
+                          max={250}
+                          name="weightKg"
+                          defaultValue={selectedStudent.profile?.weightKg ?? ''}
+                        />
+                      </label>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          name="isMinor"
+                          defaultChecked={Boolean(selectedStudent.profile?.isMinor)}
+                        />
+                        未成年学员（报告默认建议发家长）
                       </label>
                       <button>保存档案</button>
                       {!selectedStudent.isSubstitute && (
@@ -574,32 +613,14 @@ function App() {
                 </div>
 
                 <div className="profiletools">
-                  <h3>测评与报告</h3>
-                  <StudentProfilePanel
+                  <h3>报告与测评</h3>
+                  <TrainingReportModal
                     api={api}
-                    studentId={selectedStudentId}
-                    studentName={selectedStudentName}
-                    profile={selectedStudent?.profile}
-                    profileRev={selectedStudent?.profileRev}
-                    onSaved={async () => {
-                      await refreshProfile(selectedStudentId);
-                      setCalendarVersion((v) => v + 1);
-                    }}
-                  />
-                  <CoachReports key={'report-' + selectedStudentId} api={api} student={selectedStudentId} />
-                  <StageSummaryDialog
-                    key={'summary-' + selectedStudentId}
-                    api={api}
-                    studentId={selectedStudentId}
-                    studentName={selectedStudentName}
+                    students={me.students}
+                    sid={selectedStudentId}
                     day={day}
-                  />
-                  <PersonalReport api={api} students={me.students} sid={selectedStudentId} day={day} />
-                  <CoachReadiness
-                    key={'readiness-' + selectedStudentId}
-                    api={api}
-                    student={selectedStudentId}
-                    day={day}
+                    open={reportOpen}
+                    onOpenChange={setReportOpen}
                   />
                   <AssessmentPanel
                     key={selectedStudentId}
@@ -662,6 +683,7 @@ function App() {
                         student={selectedStudentId}
                         today={today}
                         version={calendarVersion + assessmentVersion}
+                        onOpenReport={() => setReportOpen(true)}
                       />
                     )}
                     <div hidden={view !== 'plan'}>

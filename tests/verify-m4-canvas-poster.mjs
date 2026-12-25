@@ -5,13 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerMiniProgramImports } from './support.mjs';
 import {
-  computeChartGeometry, drawActivityRings, drawBarChart, drawLineChart, drawWorkoutPoster,
-  getThemePalette, hitTestChartIndex, PR_PER_PAGE, resolveSystemTheme,
+  computeChartGeometry, drawActivityRings, drawBarChart, drawLineChart, drawRadarChart,
+  drawSynthesisReportPoster, drawWorkoutPoster, getThemePalette, hitTestChartIndex, PR_PER_PAGE,
+  REPORT_POSTER_HEIGHT, REPORT_POSTER_WIDTH, resolveSystemTheme,
 } from '../miniprogram/utils/canvas-charts.ts';
 
 const root = fileURLToPath(new URL('../miniprogram/', import.meta.url));
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-const components = ['activity-ring', 'trend-chart', 'share-poster'];
+const components = ['activity-ring', 'trend-chart', 'share-poster', 'radar-chart', 'synthesis-poster'];
 const pages = JSON.parse(read('app.json')).pages;
 const series = values => values.map((value, i) => ({ day: '2026-12-' + (10 + i), value }));
 
@@ -147,6 +148,65 @@ function testDrawing(theme) {
   const newPrs = [...Array(PR_PER_PAGE).fill(workout.newPrs[0]), workout.newPrs[1]];
   drawWorkoutPoster(ctx, 750, 1240, { ...workout, theme, newPrs, page: 1 });
   assert.ok(labels.includes('引体向上') && !labels.includes('深蹲'));
+
+  // V2.5: Radar chart and visual S&C synthesis poster drawing validation
+  const radarRec = recordingContext();
+  const sampleAxes = [
+    { key: 'consistency', label: '出勤节律', current: 90, prior: 70, detail: '3/3' },
+    { key: 'workCapacity', label: '有效负荷', current: 82, prior: 65, detail: '24组' },
+    { key: 'loadEfficiency', label: '负荷效率', current: 88, prior: 60, detail: '+15%' },
+    { key: 'structuralBalance', label: '肌群均衡', current: 76, prior: 72, detail: '均衡' },
+    { key: 'performance', label: '专项表现', current: 80, prior: 75, detail: '稳步提升' },
+  ];
+  drawRadarChart(radarRec.ctx, 320, 220, sampleAxes, theme);
+  assert.ok(radarRec.labels.some(t => t.includes('负荷效率 88')));
+
+  const repRec = recordingContext();
+  drawSynthesisReportPoster(repRec.ctx, REPORT_POSTER_WIDTH, REPORT_POSTER_HEIGHT, {
+    student: { id: 1, name: '小青', weeklyGoal: 3, isMinor: false, defaultRecipient: 'student' },
+    gymBrand: workout.gymBrand,
+    startDay: '2026-12-01',
+    endDay: '2026-12-25',
+    priorStartDay: '2026-11-06',
+    priorEndDay: '2026-11-30',
+    overview: {
+      sessionsPlanned: 10, sessionsCompleted: 9, priorSessionsCompleted: 7, adherencePct: 90,
+      completedSets: 72, plannedSets: 75, setCompletionPct: 96, totalVolumeKg: 12000, priorVolumeKg: 11200,
+      volumeDeltaPct: 7.1, avgRpe: 7.2, priorAvgRpe: 8.3, rpeDelta: -1.1,
+      efficiencyIndex: 2.1, priorEfficiencyIndex: 1.7, efficiencyDeltaPct: 23.5, streakWeeks: 3, activeDays: 9,
+    },
+    radar: sampleAxes,
+    loadSeries: [],
+    muscleBalance: {
+      groups: ['腿部', '背部', '胸部', '肩部', '手臂', '核心'].map(group => ({
+        group, sets: 12, prevSets: 10, setsDelta: 2, sharePct: 17, prevSharePct: 16,
+        volumeKg: 2000, prevVolumeKg: 1800, volumeDeltaPct: 11, durationSec: 0, prevDurationSec: 0, durationDeltaSec: 0,
+        exercises: [],
+      })),
+      ratios: {
+        pushSets: 24, pullSets: 12, pushPullRatio: 2, pushPullStatus: '推偏多',
+        upperSets: 48, lowerSets: 12, upperLowerRatio: 4, upperLowerStatus: '上肢偏多', coreSharePct: 17,
+      },
+    },
+    weeklyRhythm: [],
+    assessments: [],
+    milestones: [],
+    deduction: {
+      phase: 'efficient_adaptation',
+      phaseLabel: '高效适应期',
+      phaseTone: 'good',
+      headline: '同等强度产出提升，体能适应良好',
+      evidenceTags: ['出勤达标 90%', '负荷效率 +23.5%'],
+      cards: [
+        { kind: 'adaptation', title: '适应状态推演', summary: '平均 RPE 下降且完成率高', action: '保持当前节奏' },
+        { kind: 'balance', title: '结构均衡推演', summary: '推类占比偏高', action: '补足背部动作' },
+        { kind: 'next_phase', title: '下阶段方向', summary: '稳中求进', action: '主项可尝试小幅加量' },
+      ],
+      nonStrengthWins: ['同等强度更轻松'],
+    },
+  }, { theme, coachNote: '动作节奏稳健', recipient: 'student' });
+  assert.ok(repRec.labels.includes('高效适应期'));
+  assert.ok(repRec.labels.some(t => t.includes('动作节奏稳健')));
 }
 
 function auditTemplates() {
@@ -189,7 +249,7 @@ function auditTemplates() {
     assert.ifError(result.error);
     assert.equal(result.status, 0, exe + ' ' + result.stderr);
     assert.ok(result.stdout.length, exe + ' empty output');
-    console.log(exe, '7 pages + 3 components, exit', result.status);
+    console.log(exe, `${pages.length} pages + ${components.length} components, exit`, result.status);
   }
 }
 
