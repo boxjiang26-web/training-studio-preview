@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Roster } from './roster';
 import { CycleDesk } from './cycles';
 import { AssessmentPanel } from './assessment-panel';
 import { CoachDesk } from './coach-desk';
-import { CoachOverview } from './components/coach-overview';
+import { CoachOverview, type CoachOverviewHandle, type SelectStudentOptions } from './components/coach-overview';
 import { StudentAnalyticsPanel } from './components/student-analytics-panel';
 import { Library } from './library';
 import { Calendar } from './calendar';
@@ -16,7 +16,7 @@ import { GymPanel } from './components/gym-panel';
 import { DayEditor } from './components/day-editor';
 import { TrainingReportModal } from './components/training-report-modal';
 import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
-import { IconCalendar, IconRefresh, IconUsers } from './components/icons';
+import { IconArrowRight, IconCalendar, IconChevronDown, IconRefresh, IconUsers } from './components/icons';
 
 function ThemeSwitch() {
   const root = document.documentElement;
@@ -72,12 +72,18 @@ function App() {
   const [staff, setStaff] = useState<GymStaff[]>([]);
   const [gymCoaches, setGymCoaches] = useState<Array<{ id: number; displayName: string; role: string }>>([]);
   const [filter, setFilter] = useState(0);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [rosterQuery, setRosterQuery] = useState('');
+  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'focus'>('overview');
   const [strength, setStrength] = useState<{ id: number; values: Record<string, number> }>();
   const today = formatLocalDate();
   const [selectedStudentId, setSelectedStudentId] = useState(0);
   const [view, setView] = useState<'plan' | 'analytics'>('plan');
   const shiftDialog = useRef<HTMLDialogElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const overviewRef = useRef<CoachOverviewHandle>(null);
   const [day, setDay] = useState(formatLocalDate());
   const [calendarVersion, setCalendarVersion] = useState(0);
   const [assessmentVersion, setAssessmentVersion] = useState(0);
@@ -86,6 +92,11 @@ function App() {
   const [reportOpen, setReportOpen] = useState(false);
   const [dayKey, setDayKey] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(new URLSearchParams(location.search).has('library'));
+
+  function focusWorkspace() {
+    workspace.current?.focus({ preventScroll: true });
+    workspace.current?.scrollIntoView({ block: 'start' });
+  }
 
   async function refreshProfile(preferStudentId?: number) {
     const profile: MeResponse = await api('me');
@@ -161,9 +172,34 @@ function App() {
   }, [selectedStudentId, today, calendarVersion]);
 
   const manager = me?.gymRole === 'gym_admin' || me?.isSuperadmin;
-  const roster = me?.students.filter((s) => !filter || s.coachUserId === filter) ?? [];
+  const roster = useMemo(
+    () => me?.students.filter((s) => !filter || s.coachUserId === filter) ?? [],
+    [me, filter],
+  );
   const selectedStudent = me?.students.find((s) => s.id === selectedStudentId);
   const selectedStudentName = selectedStudent?.name;
+  const focused = workspaceMode === 'focus' && Boolean(selectedStudent);
+
+  function visitStudent(id: number, targetDay: string, options: SelectStudentOptions = { focusInspector: true }) {
+    if (!me?.students.some((student) => student.id === id)) {
+      setErrorMsg('学员名单已变更，请刷新后重新选择。');
+      return;
+    }
+    setFilter(0);
+    setRosterQuery('');
+    setSelectedStudentId(id);
+    setView('plan');
+    setDay(targetDay);
+    if (options.focusInspector !== false) {
+      requestAnimationFrame(() => {
+        if (inspectorRef.current && inspectorRef.current.offsetParent !== null) {
+          inspectorRef.current.focus({ preventScroll: true });
+        } else {
+          focusWorkspace();
+        }
+      });
+    }
+  }
 
   return (
     <>
@@ -203,30 +239,43 @@ function App() {
             </>
           )}
         </nav>
-        <ThemeSwitch />
-        {(me || platformUser) && (
-          <>
-            <strong>
-              {me?.user.displayName || platformUser}
-              {me && (
-                <span className="pill neutral role-badge">
-                  {me.isSuperadmin ? '超管' : me.gymRole === 'gym_admin' ? '馆长' : '教练'}
-                </span>
-              )}
-            </strong>
-            <button onClick={() => setPanel('password')}>修改密码</button>
-            <button
-              onClick={() =>
-                runAction(async () => {
-                  await api('auth/coach/logout', {});
-                  location.reload();
-                })
-              }
-            >
-              退出登录
-            </button>
-          </>
+        {me && (
+          <button
+            className="account-toggle"
+            aria-controls="account-tools"
+            aria-expanded={accountOpen}
+            onClick={() => setAccountOpen(!accountOpen)}
+          >
+            账号与主题
+            <IconChevronDown size={15} />
+          </button>
         )}
+        <div id="account-tools" className={me && !accountOpen ? 'account-tools compact' : 'account-tools'}>
+          <ThemeSwitch />
+          {(me || platformUser) && (
+            <>
+              <strong>
+                {me?.user.displayName || platformUser}
+                {me && (
+                  <span className="pill neutral role-badge">
+                    {me.isSuperadmin ? '超管' : me.gymRole === 'gym_admin' ? '馆长' : '教练'}
+                  </span>
+                )}
+              </strong>
+              <button onClick={() => setPanel('password')}>修改密码</button>
+              <button
+                onClick={() =>
+                  runAction(async () => {
+                    await api('auth/coach/logout', {});
+                    location.reload();
+                  })
+                }
+              >
+                退出登录
+              </button>
+            </>
+          )}
+        </div>
       </header>
       {panel === 'password' && (
         <Modal title="修改密码" variant="drawer" close={() => setPanel(null)}>
@@ -325,11 +374,45 @@ function App() {
           </section>
         ) : (
           <>
-            <h1>训练工作台</h1>
+            <div className="workbench-title">
+              <h1>训练工作台</h1>
+              {selectedStudent && (
+                <div className="workspace-controls">
+                  {!focused && (
+                    <button className="workspace-jump" onClick={focusWorkspace}>
+                      <span>查看{selectedStudentName}的{view === 'plan' ? '日计划' : '表现趋势'}</span>
+                      <IconArrowRight size={17} />
+                    </button>
+                  )}
+                  <button
+                    className="focus-toggle"
+                    aria-controls="daily-overview"
+                    aria-expanded={!focused}
+                    onClick={() => setWorkspaceMode(focused ? 'overview' : 'focus')}
+                  >
+                    <IconChevronDown size={16} />
+                    {focused ? '展开今日总览' : '收起总览，专注带课'}
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="coach-shell">
-              <section className="coach-sidebar">
-                <h2>学员档案</h2>
+              <section className="coach-sidebar" aria-label="学员名单与档案">
+                <div className="health-head">
+                  <h2>学员名单 <small>{roster.length} 人</small></h2>
+                  {selectedStudent && (
+                    <button
+                      className="detail-toggle tools-toggle"
+                      aria-expanded={toolsOpen}
+                      aria-controls="student-tools"
+                      onClick={() => setToolsOpen(!toolsOpen)}
+                    >
+                      {toolsOpen ? '收起工具' : '搜索与管理'}
+                      <IconChevronDown size={16} />
+                    </button>
+                  )}
+                </div>
 
                 {manager && (
                   <div className="manager-quick-box">
@@ -348,6 +431,7 @@ function App() {
                         onChange={(event) => {
                           const id = Number(event.target.value);
                           setFilter(id);
+                          setRosterQuery('');
                           setSelectedStudentId(me.students.find((s) => !id || s.coachUserId === id)?.id ?? 0);
                         }}
                       >
@@ -362,307 +446,303 @@ function App() {
                     </label>
                   </div>
                 )}
-                <Roster students={roster} sid={selectedStudentId} choose={setSelectedStudentId} />
+                <Roster
+                  students={roster}
+                  sid={selectedStudentId}
+                  query={rosterQuery}
+                  setQuery={setRosterQuery}
+                  choose={setSelectedStudentId}
+                />
                 {selectedStudent && (
-                  <>
-                    <div className="pills">
-                      <span className={selectedStudent.bound ? 'pill good' : 'pill warn'}>
-                        {selectedStudent.bound ? '已绑小程序' : '待扫码认领'}
-                      </span>
-                      <span className="pill">每周 {selectedStudent.weeklyGoal} 次</span>
-                      <span className="pill">{selectedStudent.coachName}</span>
-                      {selectedStudent.isSubstitute && <span className="pill warn">代课协管</span>}
-                      {selectedStudent.profile?.isMinor && <span className="pill warn">未成年</span>}
-                    </div>
-                    <button
-                      className="alt btn-with-icon"
-                      onClick={() => runAction(() => refreshProfile(selectedStudentId))}
-                    >
-                      <IconRefresh size={14} />
-                      <span>刷新绑定状态</span>
-                    </button>
-                    {selectedStudent.bound ? (
-                      !selectedStudent.isSubstitute && (
-                        <button
-                          className="danger"
-                          onClick={() => {
-                            if (!confirm(`确认解除「${selectedStudent.name}」的小程序绑定？解绑后需重新扫码认领。`)) return;
-                            runAction(async () => {
-                              await api('coach/student/unbind', { student: selectedStudentId });
-                              await refreshProfile();
-                            });
-                          }}
-                        >
-                          解绑小程序
-                        </button>
-                      )
-                    ) : (
-                      <CodeButton
-                        key={selectedStudentId + '-' + selectedStudent.coachUserId}
-                        label="生成 6 位绑定码"
-                        student={selectedStudentId}
-                        initialCode={selectedStudent.activeBindCode}
-                      />
-                    )}
-                  </>
+                  <div className="pills">
+                    <span className={selectedStudent.bound ? 'pill good' : 'pill warn'}>
+                      {selectedStudent.bound ? '已绑小程序' : '待扫码认领'}
+                    </span>
+                    <span className="pill">每周 {selectedStudent.weeklyGoal} 次</span>
+                    <span className="pill">{selectedStudent.coachName}</span>
+                    {selectedStudent.isSubstitute && <span className="pill warn">代课协管</span>}
+                    {selectedStudent.profile?.isMinor && <span className="pill warn">未成年</span>}
+                  </div>
                 )}
-                {me.gymRole && <CodeButton label="生成我的入馆码" />}
-                <details>
-                  <summary>新建学员档案</summary>
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const data = new FormData(event.currentTarget);
-                      runAction(async () => {
-                        const created = await api<{ id: number }>('students', {
-                          name: newStudentName,
-                          coachUserId: Number(data.get('coachUserId')) || undefined,
-                        });
-                        await refreshProfile(created.id);
-                        setNewStudentName('');
-                      });
-                    }}
-                  >
-                    <label>
-                      新学员姓名
-                      <input
-                        required
-                        maxLength={60}
-                        value={newStudentName}
-                        onChange={(event) => setNewStudentName(event.target.value)}
-                      />
-                    </label>
-                    {manager && (
-                      <label>
-                        负责教练
-                        <select
-                          required
-                          name="coachUserId"
-                          key={filter}
-                          defaultValue={filter || (me.gymRole ? me.user.id : '')}
-                        >
-                          <option value="">选择教练</option>
-                          <StaffOptions staff={staff} />
-                        </select>
-                      </label>
-                    )}
-                    <button>建立档案</button>
-                  </form>
-                </details>
-
-                <details>
-                  <summary>管理学员档案</summary>
+                <div
+                  id="student-tools"
+                  className={selectedStudent && !toolsOpen ? 'student-tools compact' : 'student-tools'}
+                >
                   {selectedStudent && (
+                    <>
+                      <button
+                        className="alt btn-with-icon"
+                        onClick={() => runAction(() => refreshProfile(selectedStudentId))}
+                      >
+                        <IconRefresh size={14} />
+                        <span>刷新绑定状态</span>
+                      </button>
+                      {selectedStudent.bound ? (
+                        !selectedStudent.isSubstitute && (
+                          <button
+                            className="danger"
+                            onClick={() => {
+                              if (!confirm(`确认解除「${selectedStudent.name}」的小程序绑定？解绑后需重新扫码认领。`)) return;
+                              runAction(async () => {
+                                await api('coach/student/unbind', { student: selectedStudentId });
+                                await refreshProfile();
+                              });
+                            }}
+                          >
+                            解绑小程序
+                          </button>
+                        )
+                      ) : (
+                        <CodeButton
+                          key={selectedStudentId + '-' + selectedStudent.coachUserId}
+                          label="生成 6 位绑定码"
+                          student={selectedStudentId}
+                          initialCode={selectedStudent.activeBindCode}
+                        />
+                      )}
+                    </>
+                  )}
+                  {me.gymRole && <CodeButton label="生成我的入馆码" />}
+                  <details>
+                    <summary>新建学员档案</summary>
                     <form
-                      key={selectedStudentId + ':' + selectedStudent.profileRev}
                       onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
                         runAction(async () => {
-                          const nextName = String(data.get('name') ?? '');
-                          const nextGoal = Number(data.get('weeklyGoal'));
-                          const rawWeight = String(data.get('weightKg') ?? '').trim();
-                          const nextWeight = rawWeight ? Number(rawWeight) : null;
-                          const nextMinor = data.get('isMinor') === 'on';
-                          await api('coach/student/update', {
-                            student: selectedStudentId,
-                            name: nextName,
-                            weeklyGoal: nextGoal,
-                            profileRev: selectedStudent.profileRev,
+                          const created = await api<{ id: number }>('students', {
+                            name: newStudentName,
+                            coachUserId: Number(data.get('coachUserId')) || undefined,
                           });
-                          const prevWeight = selectedStudent.profile?.weightKg ?? null;
-                          const prevMinor = Boolean(selectedStudent.profile?.isMinor);
-                          if (nextWeight !== prevWeight || nextMinor !== prevMinor) {
-                            await api('coach/profile', {
-                              student: selectedStudentId,
-                              weeklyGoal: nextGoal,
-                              profile: {
-                                weightKg: nextWeight,
-                                isMinor: nextMinor,
-                                reportRecipient: nextMinor ? 'guardian' : selectedStudent.profile?.reportRecipient || '',
-                              },
-                            });
-                          }
-                          await refreshProfile();
+                          await refreshProfile(created.id);
+                          setNewStudentName('');
                         });
                       }}
                     >
                       <label>
-                        修改学员姓名
-                        <input required maxLength={60} name="name" defaultValue={selectedStudent.name} />
-                      </label>
-                      <label>
-                        每周训练目标
+                        新学员姓名
                         <input
                           required
-                          type="number"
-                          min={1}
-                          max={7}
-                          name="weeklyGoal"
-                          defaultValue={selectedStudent.weeklyGoal}
+                          maxLength={60}
+                          value={newStudentName}
+                          onChange={(event) => setNewStudentName(event.target.value)}
                         />
                       </label>
-                      <label>
-                        体重 kg（选填，用于自重动作换算）
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={20}
-                          max={250}
-                          name="weightKg"
-                          defaultValue={selectedStudent.profile?.weightKg ?? ''}
-                        />
-                      </label>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          name="isMinor"
-                          defaultChecked={Boolean(selectedStudent.profile?.isMinor)}
-                        />
-                        未成年学员（报告默认建议发家长）
-                      </label>
-                      <button>保存档案</button>
-                      {!selectedStudent.isSubstitute && (
-                        <button
-                          type="button"
-                          className="alt"
-                          onClick={() => {
-                            if (!confirm(`确认归档「${selectedStudent.name}」？归档后历史记录保留，可随时恢复。`)) return;
-                            runAction(async () => {
-                              await api('coach/student/archive', {
-                                student: selectedStudentId,
-                                archived: true,
-                              });
-                              await refreshProfile(0);
-                            });
-                          }}
-                        >
-                          归档当前学员
-                        </button>
+                      {manager && (
+                        <label>
+                          负责教练
+                          <select
+                            required
+                            name="coachUserId"
+                            key={filter}
+                            defaultValue={filter || (me.gymRole ? me.user.id : '')}
+                          >
+                            <option value="">选择教练</option>
+                            <StaffOptions staff={staff} />
+                          </select>
+                        </label>
                       )}
+                      <button>建立档案</button>
                     </form>
-                  )}
-                  {selectedStudent && !selectedStudent.isSubstitute && gymCoaches.length > 1 && (
-                    <div className="substitute-box">
-                      <small>同馆代课 / 协管教练（可看历史、现场代记与调排期）</small>
-                      <div className="substitute-list">
-                        {gymCoaches
-                          .filter((person) => person.id !== selectedStudent.coachUserId)
-                          .map((person) => {
-                            const currentIds = (selectedStudent.substituteCoaches ?? []).map((c) => c.id);
-                            const checked = currentIds.includes(person.id);
-                            return (
-                              <label key={person.id} className="check">
-                                <input
-                                  type="checkbox"
-                                  aria-label={'代课教练 ' + person.displayName}
-                                  checked={checked}
-                                  onChange={(event) => {
-                                    const nextIds = event.target.checked
-                                      ? [...currentIds, person.id]
-                                      : currentIds.filter((id) => id !== person.id);
-                                    runAction(async () => {
-                                      await api('coach/student/coaches', {
-                                        student: selectedStudentId,
-                                        coachUserIds: nextIds,
-                                      });
-                                      await refreshProfile(selectedStudentId);
-                                    });
-                                  }}
-                                />
-                                {person.displayName}
-                              </label>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  )}
-                  {(me.archivedStudents || []).length > 0 && (
-                    <div className="archived-list">
-                      <small>已归档学员（历史记录保留）</small>
-                      {(me.archivedStudents || []).map((archived) => (
-                        <div key={archived.id} className="editor-row">
-                          <span>
-                            {archived.name} · #{archived.id}
-                          </span>
+                  </details>
+
+                  <details>
+                    <summary>管理学员档案</summary>
+                    {selectedStudent && (
+                      <form
+                        key={selectedStudentId + ':' + selectedStudent.profileRev}
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const data = new FormData(event.currentTarget);
+                          runAction(async () => {
+                            const nextName = String(data.get('name') ?? '');
+                            const nextGoal = Number(data.get('weeklyGoal'));
+                            const rawWeight = String(data.get('weightKg') ?? '').trim();
+                            const nextWeight = rawWeight ? Number(rawWeight) : null;
+                            const nextMinor = data.get('isMinor') === 'on';
+                            await api('coach/student/update', {
+                              student: selectedStudentId,
+                              name: nextName,
+                              weeklyGoal: nextGoal,
+                              profileRev: selectedStudent.profileRev,
+                            });
+                            const prevWeight = selectedStudent.profile?.weightKg ?? null;
+                            const prevMinor = Boolean(selectedStudent.profile?.isMinor);
+                            if (nextWeight !== prevWeight || nextMinor !== prevMinor) {
+                              await api('coach/profile', {
+                                student: selectedStudentId,
+                                weeklyGoal: nextGoal,
+                                profile: {
+                                  weightKg: nextWeight,
+                                  isMinor: nextMinor,
+                                  reportRecipient: nextMinor ? 'guardian' : selectedStudent.profile?.reportRecipient || '',
+                                },
+                              });
+                            }
+                            await refreshProfile();
+                          });
+                        }}
+                      >
+                        <label>
+                          修改学员姓名
+                          <input required maxLength={60} name="name" defaultValue={selectedStudent.name} />
+                        </label>
+                        <label>
+                          每周训练目标
+                          <input
+                            required
+                            type="number"
+                            min={1}
+                            max={7}
+                            name="weeklyGoal"
+                            defaultValue={selectedStudent.weeklyGoal}
+                          />
+                        </label>
+                        <label>
+                          体重 kg（选填，用于自重动作换算）
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={20}
+                            max={250}
+                            name="weightKg"
+                            defaultValue={selectedStudent.profile?.weightKg ?? ''}
+                          />
+                        </label>
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            name="isMinor"
+                            defaultChecked={Boolean(selectedStudent.profile?.isMinor)}
+                          />
+                          未成年学员（报告默认建议发家长）
+                        </label>
+                        <button>保存档案</button>
+                        {!selectedStudent.isSubstitute && (
                           <button
                             type="button"
                             className="alt"
-                            onClick={() =>
+                            onClick={() => {
+                              if (!confirm(`确认归档「${selectedStudent.name}」？归档后历史记录保留，可随时恢复。`)) return;
                               runAction(async () => {
-                                const res = await api<{ unboundDueToConflict?: boolean }>('coach/student/archive', {
-                                  student: archived.id,
-                                  archived: false,
+                                await api('coach/student/archive', {
+                                  student: selectedStudentId,
+                                  archived: true,
                                 });
-                                setNoticeMsg(
-                                  res.unboundDueToConflict
-                                    ? `已恢复「${archived.name}」；原微信号已绑定本馆其他活跃档案，本档案已自动解绑。`
-                                    : '',
-                                );
-                                await refreshProfile(archived.id);
-                              })
-                            }
+                                await refreshProfile(0);
+                              });
+                            }}
                           >
-                            恢复档案
+                            归档当前学员
                           </button>
+                        )}
+                      </form>
+                    )}
+                    {selectedStudent && !selectedStudent.isSubstitute && gymCoaches.length > 1 && (
+                      <div className="substitute-box">
+                        <small>同馆代课 / 协管教练（可看历史、现场代记与调排期）</small>
+                        <div className="substitute-list">
+                          {gymCoaches
+                            .filter((person) => person.id !== selectedStudent.coachUserId)
+                            .map((person) => {
+                              const currentIds = (selectedStudent.substituteCoaches ?? []).map((c) => c.id);
+                              const checked = currentIds.includes(person.id);
+                              return (
+                                <label key={person.id} className="check">
+                                  <input
+                                    type="checkbox"
+                                    aria-label={'代课教练 ' + person.displayName}
+                                    checked={checked}
+                                    onChange={(event) => {
+                                      const nextIds = event.target.checked
+                                        ? [...currentIds, person.id]
+                                        : currentIds.filter((id) => id !== person.id);
+                                      runAction(async () => {
+                                        await api('coach/student/coaches', {
+                                          student: selectedStudentId,
+                                          coachUserIds: nextIds,
+                                        });
+                                        await refreshProfile(selectedStudentId);
+                                      });
+                                    }}
+                                  />
+                                  {person.displayName}
+                                </label>
+                              );
+                            })}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </details>
+                      </div>
+                    )}
+                    {(me.archivedStudents || []).length > 0 && (
+                      <div className="archived-list">
+                        <small>已归档学员（历史记录保留）</small>
+                        {(me.archivedStudents || []).map((archived) => (
+                          <div key={archived.id} className="editor-row">
+                            <span>
+                              {archived.name} · #{archived.id}
+                            </span>
+                            <button
+                              type="button"
+                              className="alt"
+                              onClick={() =>
+                                runAction(async () => {
+                                  const res = await api<{ unboundDueToConflict?: boolean }>('coach/student/archive', {
+                                    student: archived.id,
+                                    archived: false,
+                                  });
+                                  setNoticeMsg(
+                                    res.unboundDueToConflict
+                                      ? `已恢复「${archived.name}」；原微信号已绑定本馆其他活跃档案，本档案已自动解绑。`
+                                      : '',
+                                  );
+                                  await refreshProfile(archived.id);
+                                })
+                              }
+                            >
+                              恢复档案
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </details>
 
-                <div className="profiletools">
-                  <h3>训练编排</h3>
-                  <button
-                    className="btn-with-icon full-width-btn"
-                    disabled={!selectedStudentId}
-                    onClick={() => setCycleOpen(true)}
-                  >
-                    <IconCalendar size={15} />
-                    <span>多周训练周期</span>
-                  </button>
-                </div>
+                  <div className="profiletools">
+                    <h3>训练编排</h3>
+                    <button
+                      className="btn-with-icon full-width-btn"
+                      disabled={!selectedStudentId}
+                      onClick={() => setCycleOpen(true)}
+                    >
+                      <IconCalendar size={15} />
+                      <span>多周训练周期</span>
+                    </button>
+                  </div>
 
-                <div className="profiletools">
-                  <h3>报告与测评</h3>
-                  <TrainingReportModal
-                    api={api}
-                    students={me.students}
-                    sid={selectedStudentId}
-                    day={day}
-                    open={reportOpen}
-                    onOpenChange={setReportOpen}
-                  />
-                  <AssessmentPanel
-                    key={selectedStudentId}
-                    api={api}
-                    sid={selectedStudentId}
-                    studentName={selectedStudentName}
-                    day={day}
-                    version={assessmentVersion}
-                    onChanged={() => setAssessmentVersion((v) => v + 1)}
-                  />
+                  <div className="profiletools">
+                    <h3>报告与测评</h3>
+                    <TrainingReportModal
+                      api={api}
+                      students={me.students}
+                      sid={selectedStudentId}
+                      day={day}
+                      open={reportOpen}
+                      onOpenChange={setReportOpen}
+                    />
+                    <AssessmentPanel
+                      key={selectedStudentId}
+                      api={api}
+                      sid={selectedStudentId}
+                      studentName={selectedStudentName}
+                      day={day}
+                      version={assessmentVersion}
+                      onChanged={() => setAssessmentVersion((v) => v + 1)}
+                    />
+                  </div>
                 </div>
               </section>
 
               <div className="coach-workspace">
-                <CoachOverview
-                  api={api}
-                  today={today}
-                  version={calendarVersion}
-                  selectedStudentId={selectedStudentId}
-                  onSelectStudent={(id, targetDay) => {
-                    setFilter(0);
-                    setSelectedStudentId(id);
-                    setView('plan');
-                    setDay(targetDay);
-                    requestAnimationFrame(() => {
-                      workspace.current?.focus({ preventScroll: true });
-                      workspace.current?.scrollIntoView({ block: 'start' });
-                    });
-                  }}
-                />
-
                 {!selectedStudentId && libraryOpen && (
                   <Library
                     scope={me.activeGym.id + ':' + me.user.id}
@@ -674,40 +754,67 @@ function App() {
                   />
                 )}
 
-                {selectedStudentId > 0 && (
-                  <>
-                    <div className="health-head workspace-head" ref={workspace} tabIndex={-1}>
-                      <h2>{selectedStudentName}</h2>
-                      <Segments<'plan' | 'analytics'>
-                        label="学员工作区"
-                        value={view}
-                        onChange={setView}
-                        options={[
-                          ['plan', '日计划编排'],
-                          ['analytics', '表现趋势'],
-                        ]}
+                <div className={`ops-deck${focused ? ' is-focused' : ''}${view === 'analytics' || !selectedStudentId ? ' is-single' : ''}`}>
+                  <div className="ops-main">
+                    <div id="daily-overview" hidden={focused}>
+                      <CoachOverview
+                        api={api}
+                        today={today}
+                        version={calendarVersion}
+                        selectedStudentId={selectedStudentId}
+                        onSelectStudent={visitStudent}
+                        overviewRef={overviewRef}
                       />
                     </div>
-                    {view === 'analytics' && (
-                      <StudentAnalyticsPanel
-                        key={selectedStudentId}
-                        student={selectedStudentId}
-                        today={today}
-                        version={calendarVersion + assessmentVersion}
-                        onOpenReport={() => setReportOpen(true)}
-                      />
+
+                    {selectedStudentId > 0 && (
+                      <>
+                        <div className="health-head workspace-head" ref={workspace} tabIndex={-1}>
+                          <div className="workspace-person">
+                            <small>{view === 'plan' ? '训练日期 · ' + day : '学员表现'}</small>
+                            <h2>
+                              {selectedStudentName}
+                              {me.students.some((person) => person.name === selectedStudentName && person.id !== selectedStudentId)
+                                && ' · #' + selectedStudentId}
+                            </h2>
+                          </div>
+                          <Segments<'plan' | 'analytics'>
+                            label="学员工作区"
+                            value={view}
+                            onChange={setView}
+                            options={[
+                              ['plan', '日计划编排'],
+                              ['analytics', '表现趋势'],
+                            ]}
+                          />
+                        </div>
+                        {view === 'analytics' && (
+                          <StudentAnalyticsPanel
+                            key={selectedStudentId}
+                            student={selectedStudentId}
+                            today={today}
+                            version={calendarVersion + assessmentVersion}
+                            onOpenReport={() => setReportOpen(true)}
+                          />
+                        )}
+                        <div hidden={view !== 'plan'}>
+                          <Calendar
+                            key={selectedStudentId}
+                            api={api}
+                            sid={selectedStudentId}
+                            day={day}
+                            version={calendarVersion}
+                            choose={setDay}
+                            postpone={() => shiftDialog.current?.showModal()}
+                            today={today}
+                          />
+                        </div>
+                      </>
                     )}
-                    <div hidden={view !== 'plan'}>
-                      <Calendar
-                        key={selectedStudentId}
-                        api={api}
-                        sid={selectedStudentId}
-                        day={day}
-                        version={calendarVersion}
-                        choose={setDay}
-                        postpone={() => shiftDialog.current?.showModal()}
-                        today={today}
-                      />
+                  </div>
+
+                  {selectedStudentId > 0 && (
+                    <div className="ops-inspector" hidden={view !== 'plan'}>
                       <DayEditor
                         shiftDialog={shiftDialog}
                         deskOpen={deskOpen}
@@ -717,13 +824,16 @@ function App() {
                         key={`${selectedStudentId}-${day}-${dayKey}`}
                         me={me}
                         sid={selectedStudentId}
+                        studentName={selectedStudentName}
                         day={day}
                         changed={() => setCalendarVersion((v) => v + 1)}
                         refreshProfile={refreshProfile}
+                        inspectorRef={inspectorRef}
+                        onReturnToQueue={() => overviewRef.current?.focusSelectedRow()}
                       />
                     </div>
-                  </>
-                )}
+                  )}
+                </div>
               </div>
             </div>
           </>

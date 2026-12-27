@@ -35,6 +35,10 @@ if (await isHealthy()) {
   process.exit(0);
 }
 
+for (const file of ['server/floor.mjs', 'server/catalog.json', 'shared/strength-calc.ts']) {
+  fs.accessSync(path.join(rootDir, file), fs.constants.R_OK);
+}
+
 const appJs = path.join(rootDir, 'web-coach', 'dist', 'app.js');
 function needsFrontendBuild() {
   if (!fs.existsSync(appJs)) return true;

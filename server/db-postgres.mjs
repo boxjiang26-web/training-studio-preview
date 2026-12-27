@@ -16,7 +16,7 @@ function resolveSslOption(connectionString) {
   return { rejectUnauthorized: false };
 }
 
-function bindClientOps(queryable) {
+export function bindClientOps(queryable) {
   const execute = (sqlText, values = []) => queryable.query(convertPlaceholders(sqlText), values);
   const one = async (sqlText, ...values) => (await execute(sqlText, values)).rows[0];
   const all = async (sqlText, ...values) => (await execute(sqlText, values)).rows;

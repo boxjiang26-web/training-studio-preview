@@ -16,10 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { studentReports } from './cycle-reports.mjs';
 import { publishedWeeks } from './cycles.mjs';
 import { coachTools, gymCoaches, saveProfile } from './coach-tools.mjs';
-import { recordFloor } from './floor.mjs';
+import { extractPrescriptionItems, mutateFloor, recordFloor, replaceFloorExercise } from './floor.mjs';
+import { plannedSetsForItem } from './training-metrics.mjs';
+import { hasFloorOverlay } from '../shared/strength-calc.ts';
 import { checkWorkoutRevision, hasStartedWorkout, publishDay, readWorkout, saveWorkout } from './workout.mjs';
 import { allowPreview } from './preview-access.mjs';
-import { serveGif } from './exercise-media.mjs';
+import { openExerciseMedia, serveExerciseMedia, serveGif } from './exercise-media.mjs';
 import {
   computeSessionMetrics,
   handleCustomExercises,
@@ -43,10 +45,14 @@ const STATIC_FILES = {
   '/favicon.ico': { file: 'icon.png', contentType: 'image/png' },
 };
 
-const catalogVersion = sha256(JSON.stringify(catalog));
 const catalogById = new Map(catalog.map((row) => [row.id, row]));
 const catalogNames = new Set(catalog.map((row) => row.name));
 const builtinNames = new Set([...DEFAULT_MOVES, ...catalogNames]);
+const coachCatalog = catalog.map(({ name, muscles, equipment, category }) => ({
+  name, muscles, equipment, category,
+}));
+const coachCatalogVersion = sha256(JSON.stringify(coachCatalog));
+const MAX_PLAN_BODY_BYTES = 524288;
 
 const staticCache = new Map();
 
@@ -113,8 +119,9 @@ async function readJsonBody(req, pathname) {
     if (target) pathname = '/api/' + target;
   }
   const training = pathname.endsWith('/feedback') || pathname.endsWith('/workout') ||
-    pathname.endsWith('/adhoc/save') || pathname === '/api/draft';
-  const maxBytes = pathname.startsWith('/api/coach/cycle/') ? 2097152 : training ? 524288 : 65536;
+    pathname.endsWith('/adhoc/save') || pathname === '/api/draft' ||
+    pathname === '/api/coach/floor/append' || pathname === '/api/coach/floor/mutate';
+  const maxBytes = pathname.startsWith('/api/coach/cycle/') ? 2097152 : training ? MAX_PLAN_BODY_BYTES : 65536;
   const parts = [];
   let size = 0;
 
@@ -219,9 +226,10 @@ for (const action of routeGroups.gym) {
   mobileRoutes.set('gym/' + action, 'gym/' + action);
 }
 const readOnlyMobile = new Set([
-  'me', 'overview', 'analytics', 'synthesis', 'calendar', 'gym-coaches', 'resources', 'gym/staff',
+  'me', 'overview', 'analytics', 'synthesis', 'calendar', 'gym-coaches', 'resources', 'gym/staff', 'catalog',
 ]);
 const postOnlyMobile = new Set([
+  'floor/mutate',
   'readiness', 'bind-code', 'students', 'student/update', 'student/archive', 'student/unbind',
   'student/coaches', 'gym-join-code', 'publish', 'draft', 'draft/delete', 'draft/copy',
   'draft/import-template', 'exercises/delete', 'distribute',
@@ -235,7 +243,7 @@ const sharedCoachRoutes = [
   'teams/create', 'teams/update', 'teams/delete', 'distribute',
   'cycle/list', 'cycle/create', 'cycle/load', 'cycle/save', 'cycle/publish',
   'cycle/preview-report', 'cycle/send-report', 'cycle/confirm-review',
-  'adhoc/save', 'floor/append',
+  'adhoc/save', 'floor/append', 'floor/mutate', 'catalog',
   'assessments/history', 'assessments/create', 'assessments/update', 'assessments/delete',
   'aliases', 'aliases/preview', 'aliases/set', 'aliases/delete',
   'stage-summary/candidates', 'stage-summary/create', 'stage-summary/list', 'stage-summary/delete',
@@ -300,7 +308,7 @@ async function calendarFor(db, sid, day, mp, includeHistory) {
   return { days: [...days.values()], history };
 }
 
-async function handleApi(db, url, body, isPost, req, res) {
+async function handleApi(db, url, body, isPost, req, res, exercises) {
   if (url.pathname.startsWith('/api/mp/coach/')) {
     check(body && typeof body === 'object' && !Array.isArray(body), '请求格式无效');
     if (url.pathname === '/api/mp/coach/login') {
@@ -345,7 +353,7 @@ async function handleApi(db, url, body, isPost, req, res) {
           ...roster,
         };
       }
-      return businessRoute(tx, url, body, isPost, session, mp);
+      return businessRoute(tx, url, body, isPost, session, mp, exercises);
     });
   } catch (error) {
     rethrowConflict(error, '记录已存在，请刷新');
@@ -398,7 +406,7 @@ async function mobileRoster(db, session, day) {
   return { students, archivedStudents };
 }
 
-async function businessRoute(db, url, body, isPost, session, mp) {
+async function businessRoute(db, url, body, isPost, session, mp, exercises) {
   const route = url.pathname;
   const { user, activeGym, activeGymId, memberships, activeMembership, gymRole, isSuperadmin } = session;
   if (route === '/api/me' && !isPost) {
@@ -421,7 +429,17 @@ async function businessRoute(db, url, body, isPost, session, mp) {
   if (route === '/api/coach/exercises' || route === '/api/coach/exercises/delete') {
     return handleCustomExercises(db, route, body, isPost, builtinNames, session);
   }
-  const floor = route === '/api/coach/adhoc/save' || route === '/api/coach/floor/append';
+  if (route === '/api/coach/catalog') {
+    check(!isPost, '仅支持读取', 405);
+    return {
+      catalogVersion: coachCatalogVersion,
+      catalog: url.searchParams.get('version') === coachCatalogVersion ? null : coachCatalog,
+      customExercises: await listCustomExercises(db.all, activeGymId),
+    };
+  }
+  const floor = route === '/api/coach/adhoc/save' || route === '/api/coach/floor/append' ||
+    route === '/api/coach/floor/mutate';
+  if (floor) check(isPost, '临场记录仅支持 POST', 405);
   const coachRecording = floor || route === '/api/coach/workout' || route === '/api/coach/feedback';
   if ((route.startsWith('/api/coach/') && !coachRecording) || route === '/api/students')
     return coachTools(db, route, body, url, isPost, session);
@@ -455,6 +473,7 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     }
     if (route === '/api/mp/profile' && isPost) return saveProfile(db, student, body);
     if (route === '/api/mp/exercises' && !isPost) {
+      const { catalog, catalogVersion } = exercises;
       const name = url.searchParams.get('name');
       const customExercises = await listCustomExercises(db.all, activeGymId);
       if (name) {
@@ -560,7 +579,6 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     };
   }
 
-  if (floor) check(isPost, '临场记录仅支持 POST', 405);
   check(isPost, '接口不存在', 404);
   const plan = await db.one(
     'SELECT * FROM plans WHERE owner=? AND day=? ORDER BY rev DESC LIMIT 1',
@@ -583,6 +601,9 @@ async function businessRoute(db, url, body, isPost, session, mp) {
   );
   if (floor) {
     check(!completed, '本次训练已提交，不能覆盖记录', 409);
+    if (route === '/api/coach/floor/mutate') {
+      return mutateFloor(db, student, day, body, plan, draft);
+    }
     const append = route === '/api/coach/floor/append';
     const result = await recordFloor(db, session, student, day, body, plan, draft, append, builtinNames);
     if (!result.setLogs) return result;
@@ -606,13 +627,17 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     return reschedule(db, student, day, body);
   }
   if (route === '/api/replace-exercise') {
-    check(!completed && plan?.kind === 'scheduled' && plan.id === body.plan && (!draft || draft.rev === plan.rev),
+    check(!completed && plan?.kind === 'scheduled' && plan.id === body.plan && (!draft || draft.rev <= plan.rev),
       '请先处理草稿或刷新计划', 409);
     const items = decodeJson(plan.items);
     check(Number.isInteger(body.index) && items[body.index], '动作位置无效');
     const custom = await db.all('SELECT name FROM custom_exercises WHERE gym_id=?', activeGymId);
     const allowed = new Set([...builtinNames, ...custom.map(row => row.name)]);
     check(allowed.has(body.name), '动作不存在');
+    // Removing the last extra set clears the marker but still leaves an older draft.
+    if (hasFloorOverlay(items) || draft?.rev < plan.rev) {
+      return replaceFloorExercise(db, student, day, body, plan, draft, items);
+    }
     const next = items.map((item, i) => i === body.index
       ? { ...item, id: randomUUID(), name: body.name }
       : item);
@@ -641,12 +666,14 @@ async function businessRoute(db, url, body, isPost, session, mp) {
     checkDay(body.sourceDay);
     const source =
       (await db.one(
-        'SELECT items FROM plans WHERE owner=? AND day=? ORDER BY rev DESC LIMIT 1',
+        `SELECT p.items, COALESCE(f.set_logs, w.set_logs) AS set_logs
+         FROM plans p LEFT JOIN feedback f ON f.plan=p.id LEFT JOIN workout_progress w ON w.plan=p.id
+         WHERE p.owner=? AND p.day=? ORDER BY p.rev DESC LIMIT 1`,
         sid,
         body.sourceDay,
       )) ?? (await db.one('SELECT items FROM drafts WHERE owner=? AND day=?', sid, body.sourceDay));
     check(source, '来源计划不存在', 404);
-    raw = decodeJson(source.items);
+    raw = extractPrescriptionItems(decodeJson(source.items), decodeJson(source.set_logs));
   } else if (route === '/api/draft/import-template') {
     const template = await db.one(
       'SELECT items FROM training_templates WHERE gym_id=? AND id=?',
@@ -772,16 +799,18 @@ async function reschedule(db, person, day, body) {
   const next = Number(maxRevRow?.max_rev ?? 0) + 1;
   for (const [index, { from, to }] of moves.entries()) {
     const { published, rev } = moving[index];
+    const planRev = rev != null && rev < published ? next + 1 : next;
+    const draftRev = published != null && rev > published ? next + 1 : next;
     await db.run('UPDATE plans SET day=? WHERE owner=? AND day=?', to, student, from);
     if (published) {
       await db.run(
         'UPDATE plans SET rev=? WHERE owner=? AND day=? AND rev=?',
-        next, student, to, published,
+        planRev, student, to, published,
       );
     }
     await db.run(
       'UPDATE drafts SET day=?, rev=? WHERE owner=? AND day=?',
-      to, rev === published ? next : next + 1, student, from,
+      to, draftRev, student, from,
     );
   }
   return { count: moves.length };
@@ -801,7 +830,7 @@ async function sessionSummary(db, student, day, gymBrand) {
   const exercises = items.map((item, index) => ({
     name: item.name,
     unit: item.unit,
-    plannedSets: row.kind === 'adhoc' || item.adHoc ? 0 : item.sets,
+    plannedSets: plannedSetsForItem(row.kind, item),
     completedSets: sets[index].filter(Boolean).length,
     durationSec: timedSeconds(item, logs[index] ?? []),
     ...metrics.exercises[index],
@@ -927,6 +956,11 @@ async function submitFeedback(tx, body, student, day, gymBrand, source, plan) {
 
 export function startServer(db, options = {}) {
   const dataDir = options.dataDir || process.env.DATA_DIR || path.join(ROOT_DIR, '..', 'data');
+  const media = openExerciseMedia(dataDir, catalog);
+  const rows = catalog.map(row => media.index[row.id]
+    ? { ...row, preview: media.index[row.id] }
+    : row);
+  const exercises = { catalog: rows, catalogVersion: sha256(JSON.stringify(rows)) };
   const port = Number(options.port ?? process.env.PORT ?? 4186);
   const host = options.host || process.env.HOST || '127.0.0.1';
 
@@ -958,6 +992,10 @@ export function startServer(db, options = {}) {
         }
       }
       if (!url.pathname.startsWith('/api/') && !allowPreview(req, res)) return;
+      if (url.pathname.startsWith('/exercise-media/') && ['GET', 'HEAD'].includes(req.method)) {
+        await serveExerciseMedia(media, url.pathname, req, res);
+        return;
+      }
 
       const previewMatch = /^\/exercise-preview\/(ready-ex-[0-9]+)\.gif$/.exec(url.pathname);
       if (previewMatch && req.method === 'GET') {
@@ -977,9 +1015,9 @@ export function startServer(db, options = {}) {
       check(isPost || req.method === 'GET', '请求方式无效', 405);
 
       const body = isPost ? await readJsonBody(req, url.pathname) : {};
-      const result = await handleApi(db, url, body, isPost, req, res);
+      const result = await handleApi(db, url, body, isPost, req, res, exercises);
       const json = JSON.stringify(result);
-      if (url.pathname === '/api/mp/exercises' && json.length > 4096) {
+      if ((url.pathname === '/api/mp/exercises' || url.pathname === '/api/coach/catalog') && json.length > 4096) {
         res.setHeader('Vary', 'Accept-Encoding');
         const encodings = (req.headers['accept-encoding'] || '').split(',');
         if (encodings.some(value => value.trim() === 'gzip')) {

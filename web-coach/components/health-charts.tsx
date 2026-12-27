@@ -68,7 +68,7 @@ interface ChartProps {
 }
 
 interface LineProps extends ChartProps {
-  accent: 'orange' | 'strength' | 'recovery' | 'ring';
+  accent: 'orange' | 'strength' | 'ring';
   domain?: [number, number];
 }
 

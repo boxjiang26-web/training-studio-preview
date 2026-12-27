@@ -39,6 +39,10 @@ export interface InitialLoadOptions {
   latestE1rms?: Record<string, number>;
 }
 
+export function hasFloorOverlay(items: readonly ExerciseItem[]): boolean {
+  return items.some(item => item.adHoc || item.plannedSets != null);
+}
+
 // A saved revision can contain only a cancelled tap. Keep the revision for
 // concurrent writes, but do not treat untouched targets as performed sets.
 export function startedExerciseRows(
@@ -49,6 +53,13 @@ export function startedExerciseRows(
   const initial = createInitialSetLogs(items);
   const suggested = options && createInitialSetLogs(items, null, null, options);
   return logs.map((row, index) => row.some((entry, set) => {
+    const item = items[index];
+    if (item.adHoc) {
+      return entry.done || entry.rpe != null || entry.weight != null || entry.reps != null;
+    }
+    if (set >= (item.plannedSets ?? item.sets)) {
+      return entry.done || entry.rpe != null;
+    }
     const target = initial[index]?.[set];
     const suggestion = suggested?.[index]?.[set];
     const defaultLoad = target && entry.weight === target.weight && entry.unit === target.unit;

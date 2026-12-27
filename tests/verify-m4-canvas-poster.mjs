@@ -75,9 +75,10 @@ const workout = {
 function testDrawing(theme) {
   const palette = getThemePalette(theme);
   const expected = theme === 'light'
-    ? ['#F2F2F7', '#FFFFFF', '#1C1C1E', '#6E6E73', '#34C759', '#FF3B30', '#FF9500', '#007AFF', '#AF52DE']
-    : ['#000000', '#1C1C1E', '#F5F5F7', '#98989D', '#30D158', '#FF453A', '#FF9F0A', '#0A84FF', '#BF5AF2'];
+    ? ['#F2F2F7', '#FFFFFF', '#141619', '#636872', '#059669', '#4F46E5', '#D97706', '#007A99']
+    : ['#0D0F12', '#161A20', '#F2F4F8', '#8E95A2', '#22D37A', '#818CF8', '#FBBF24', '#22D3EE'];
   assert.deepEqual(Object.values(palette), expected);
+  assert.ok(!Object.values(palette).some(hex => /#000000|#AF52DE|#BF5AF2/i.test(hex)));
   for (const pct of [0, 60, 100, 160]) {
     const { ctx, labels, calls, colors } = recordingContext();
     drawActivityRings(ctx, 180, 180, { theme, sessionPct: pct, setPct: pct });
@@ -337,7 +338,7 @@ async function testComponents() {
     assert.equal(listeners.size, 2);
     colors.length = 0;
     for (const listener of listeners) listener({ theme: 'light' });
-    assert.ok(colors.includes('#34C759') && colors.includes('#FF3B30'));
+    assert.ok(colors.includes('#059669') && colors.includes('#4F46E5'));
     assert.equal(chart.data.activeReadout, '4 kg');
     chart.endScrub();
     assert.equal(chart.data.activeReadout, '3 kg');

@@ -1,5 +1,5 @@
 import { computeSessionMetrics } from './strength.mjs';
-import { plannedSetsFor } from './training-metrics.mjs';
+import { completedTargetSetsFor, plannedSetsFor } from './training-metrics.mjs';
 import { aliasMaps, canonicalItems, canonicalTests } from './aliases.mjs';
 
 function parseJson(value) {
@@ -71,7 +71,7 @@ export async function reviewWeeks(all, cycle, person) {
       week.planned += plannedSetsFor(plan.kind, effectiveItems);
       if (plan.sets != null) {
         week.reported += 1;
-        week.completed += parseJson(plan.sets).flat().filter(Boolean).length;
+        week.completed += completedTargetSetsFor(plan.kind, effectiveItems, parseJson(plan.sets));
         if (plan.rpe != null) ratings.push(plan.rpe);
         if (plan.set_logs != null) {
           const metrics = computeSessionMetrics(effectiveItems, parseJson(plan.set_logs));

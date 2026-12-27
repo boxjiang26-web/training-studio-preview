@@ -35,13 +35,16 @@ function parseOptionalNumber(value) {
   return Number.isFinite(num) ? num : NaN;
 }
 
-function cleanTagList(value, label) {
+export function cleanTagList(value, label) {
   if (value === undefined || value === null) return [];
   const rawList = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[，,、/]+/) : null;
   check(rawList !== null, `${label}格式无效`);
-  const tags = Array.from(new Set(rawList.map((item) => String(item || '').trim()).filter(Boolean)));
-  check(tags.length <= 10 && tags.every((tag) => tag.length <= 24), `${label}最多 10 项，每项不超过 24 字`);
-  return tags;
+  check(rawList.every(item => typeof item === 'string' && !item.includes('\0')), `${label}格式无效`);
+  const tags = rawList.map(item => item.trim());
+  if (Array.isArray(value)) check(tags.every(Boolean), `${label}不能为空`);
+  const names = tags.filter(Boolean);
+  check(names.length <= 10 && names.every(tag => tag.length <= 24), `${label}最多 10 项，每项不超过 24 字`);
+  return [...new Set(names)];
 }
 
 function normalizeTarget(raw, unit) {

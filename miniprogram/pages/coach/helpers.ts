@@ -1,4 +1,6 @@
 import { shiftDay } from '../../utils/format';
+import { isFullBodyweightExercise } from '../../utils/strength-calc';
+import { isExtraSet } from '../../utils/workout-flow';
 import type {
   CoachOverviewResponse,
   ExerciseItem,
@@ -20,9 +22,10 @@ export type CoachTab = 'floor' | 'overview' | 'library' | 'manage';
 export type StudentSubTab = 'execute' | 'plan' | 'report';
 export type ReportRange = 'week' | 'biweek' | 'month' | 'custom';
 export type Field = 'weight' | 'reps';
-export type Position = { exercise: number; set: number; field: Field };
+export type Position = { exercise: number; set: number; field?: Field };
 
 export interface DraftItemView extends ExerciseItem {
+  _cid: string;
   qtyText: string;
   loadText: string;
   rpeText: string;
@@ -93,6 +96,24 @@ const METHOD_LABELS: Partial<Record<TrainingMethod, string>> = {
 
 const MUSCLE_SWATCHES = ['#16A34A', '#1C1C1E', '#475569', '#64748B', '#94A3B8', '#CBD5E1'];
 
+let nextClientDraftId = 1;
+
+export function makeDraftCid(): string {
+  return 'd-' + String(nextClientDraftId++);
+}
+
+export function shouldShowWeightRow(item?: ExerciseItem, entry?: SetLogEntry | null, setIndex = 0): boolean {
+  if (!item) return false;
+  if (entry?.weight != null) return true;
+  if (isFullBodyweightExercise(item.name)) return true;
+  if (item.loadUnit === '自重') return false;
+  if (!item.loadUnit) {
+    const targetLoad = item.setTargets?.[setIndex]?.load ?? item.load;
+    return targetLoad != null;
+  }
+  return true;
+}
+
 export function shiftOptionsFor(dir: 1 | -1) {
   const word = dir < 0 ? '回退' : '顺延';
   const step = dir < 0 ? '前移' : '后移';
@@ -107,7 +128,8 @@ export function buildWeightTexts(rows: SetLogEntry[][]): string[][] {
 }
 
 export function describeSetTarget(item: ExerciseItem, setIndex: number): string {
-  if (item.adHoc) return '临场实际（无预设目标）';
+  if (item.adHoc) return '临场记录 · 无预设目标';
+  if (isExtraSet(item, setIndex)) return '现场加练 · 无预设目标';
   const target = item.setTargets?.[setIndex] ?? item;
   const load = item.loadUnit === '自重'
     ? '自重'
@@ -148,6 +170,7 @@ export function structureBadgesFor(item: Pick<ExerciseItem, 'method' | 'groupId'
 export function toDraftViews(items: ExerciseItem[]): DraftItemView[] {
   return items.map(item => ({
     ...item,
+    _cid: makeDraftCid(),
     loadUnit: item.loadUnit ?? 'kg',
     qtyText: String(item.qty ?? 8),
     loadText: item.load == null ? '' : String(item.load),
@@ -177,18 +200,64 @@ export function adjustDraftSets(item: DraftItemView, nextSets: number): DraftIte
   return { ...updated, structureBadges: structureBadgesFor(updated) };
 }
 
-export function cleanDraftItems(items: DraftItemView[]): ExerciseItem[] {
-  return items.map((item, idx) => {
+export function validateDraftItemsStrict(
+  items: DraftItemView[],
+): { ok: true; items: ExerciseItem[] } | { ok: false; reason: string } {
+  if (!items.length) return { ok: false, reason: '请先添加至少一个动作' };
+  const cleanedList: ExerciseItem[] = [];
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
+    const label = `第 ${idx + 1} 项「${item.name}」`;
     const rawQty = item.qtyText.trim();
     const qty = Number(rawQty);
-    if (!rawQty || !Number.isInteger(qty) || qty < 1 || qty > 3600) {
-      throw new Error(`第 ${idx + 1} 项「${item.name}」的次数/秒数须为 1–3600 的整数`);
+    if (!rawQty || !/^\d+$/.test(rawQty) || !Number.isInteger(qty) || qty < 1 || qty > 3600) {
+      return { ok: false, reason: `${label}的次数/秒数须为 1–3600 的整数` };
     }
-    const sets = Math.max(1, Math.min(30, Number(item.sets) || 3));
+    const sets = Number(item.sets);
+    if (!Number.isInteger(sets) || sets < 1 || sets > 30) {
+      return { ok: false, reason: `${label}的组数须为 1–30 的整数` };
+    }
+
     const loadUnit = item.loadUnit || 'kg';
-    const load = loadUnit === '自重' || item.loadText.trim() === '' ? null : Number(item.loadText);
-    const targetRpe = item.rpeText.trim() === '' ? null : Number(item.rpeText);
-    const restSec = item.restText.trim() === '' ? null : Number(item.restText);
+    let load: number | null = null;
+    const rawLoad = item.loadText.trim();
+    if (loadUnit !== '自重' && rawLoad !== '') {
+      if (!/^\d+(\.\d)?$/.test(rawLoad) && loadUnit === 'kg') {
+        return { ok: false, reason: `${label}的 kg 负重最多保留 1 位小数` };
+      }
+      const parsedLoad = Number(rawLoad);
+      if (!Number.isFinite(parsedLoad)) {
+        return { ok: false, reason: `${label}的负重数值无效` };
+      }
+      if (loadUnit === '%1RM' && (parsedLoad < 1 || parsedLoad > 200)) {
+        return { ok: false, reason: `${label}的 %1RM 须在 1–200 之间` };
+      }
+      if (loadUnit !== '%1RM' && (parsedLoad < 0 || parsedLoad > 2000)) {
+        return { ok: false, reason: `${label}的负重须在 0–2000 之间` };
+      }
+      load = loadUnit === 'kg' ? Number(parsedLoad.toFixed(1)) : Number(parsedLoad.toFixed(2));
+    }
+
+    let targetRpe: number | null = null;
+    const rawRpe = item.rpeText.trim();
+    if (rawRpe !== '') {
+      const parsedRpe = Number(rawRpe);
+      if (!Number.isFinite(parsedRpe) || parsedRpe < 1 || parsedRpe > 10 || !Number.isInteger(parsedRpe * 2)) {
+        return { ok: false, reason: `${label}的目标 RPE 须为 1–10 且支持 0.5 步长` };
+      }
+      targetRpe = parsedRpe;
+    }
+
+    let restSec: number | null = null;
+    const rawRest = item.restText.trim();
+    if (rawRest !== '') {
+      const parsedRest = Number(rawRest);
+      if (!/^\d+$/.test(rawRest) || !Number.isInteger(parsedRest) || parsedRest < 0 || parsedRest > 1800) {
+        return { ok: false, reason: `${label}的间歇须为 0–1800 秒整数` };
+      }
+      restSec = parsedRest;
+    }
 
     const cleaned: ExerciseItem = {
       ...(item.id ? { id: item.id } : {}),
@@ -197,9 +266,9 @@ export function cleanDraftItems(items: DraftItemView[]): ExerciseItem[] {
       qty,
       unit: item.unit || '次',
       loadUnit,
-      load: load != null && Number.isFinite(load) ? load : null,
-      targetRpe: targetRpe != null && Number.isFinite(targetRpe) ? targetRpe : null,
-      restSec: restSec != null && Number.isFinite(restSec) ? restSec : null,
+      load,
+      targetRpe,
+      restSec,
       cue: (item.cue || '').trim(),
     };
     if (item.tempo?.trim()) cleaned.tempo = item.tempo.trim();
@@ -209,8 +278,16 @@ export function cleanDraftItems(items: DraftItemView[]): ExerciseItem[] {
       const synced = adjustDraftSets(item, sets).setTargets;
       if (synced?.length) cleaned.setTargets = synced;
     }
-    return cleaned;
-  });
+    cleanedList.push(cleaned);
+  }
+
+  return { ok: true, items: cleanedList };
+}
+
+export function cleanDraftItems(items: DraftItemView[]): ExerciseItem[] {
+  const result = validateDraftItemsStrict(items);
+  if (!result.ok) throw new Error(result.reason);
+  return result.items;
 }
 
 export function rangeDatesFor(

@@ -27,9 +27,22 @@ const metrics = {
   max_duration: ['秒', 'seconds'],
 };
 
+export function plannedSetsForItem(kind, item) {
+  return kind === 'adhoc' || item.adHoc ? 0 : item.plannedSets ?? item.sets;
+}
+
+export function completedTargetSetsForItem(kind, item, row) {
+  const planned = plannedSetsForItem(kind, item);
+  return row.slice(0, planned).filter(Boolean).length;
+}
+
 export function plannedSetsFor(kind, items) {
-  if (kind === 'adhoc') return 0;
-  return items.reduce((sum, item) => sum + (item.adHoc ? 0 : item.sets), 0);
+  return items.reduce((sum, item) => sum + plannedSetsForItem(kind, item), 0);
+}
+
+export function completedTargetSetsFor(kind, items, sets) {
+  if (!sets) return 0;
+  return items.reduce((sum, item, index) => sum + completedTargetSetsForItem(kind, item, sets[index]), 0);
 }
 
 export function sessionBests(items, logs, sets, { measuredOnly = false } = {}) {
@@ -52,7 +65,8 @@ export function sessionBests(items, logs, sets, { measuredOnly = false } = {}) {
     for (const [index, entry] of row.entries()) {
       if (!entry.done) continue;
       // Legacy PRs use the prescription as fallback. New reports require actual results.
-      const reps = entry.reps ?? (measuredOnly || item.adHoc ? null : item.setTargets?.[index]?.qty ?? item.qty);
+      const extra = item.adHoc || (item.plannedSets != null && index >= item.plannedSets);
+      const reps = entry.reps ?? (measuredOnly || extra ? null : item.setTargets?.[index]?.qty ?? item.qty);
       if (item.unit === '秒') {
         update(item, 'max_duration', reps);
       } else if (entry.weight > 0) {

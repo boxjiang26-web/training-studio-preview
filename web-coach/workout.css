@@ -1,75 +1,105 @@
 .workout-recorder {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
   font-variant-numeric: tabular-nums;
 }
+
 .workout-recorder progress {
   width: 100%;
-  height: 7px;
-  accent-color: var(--accent-ring);
+  height: 6px;
+  accent-color: var(--success);
+  margin: 8px 0;
 }
-.record-toolbar, .record-set, .record-values {
+
+.record-toolbar,
+.record-set,
+.record-values {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+
 .record-toolbar h2 {
   margin: 0;
+  font-size: 16px;
 }
-.record-toolbar > :last-child, .record-set > :last-child {
+
+.record-toolbar > :last-child,
+.record-set > :last-child {
   margin-left: auto;
 }
-.record-toolbar .alt, .record-values .alt {
-  padding: 6px 10px;
+
+.record-toolbar .alt,
+.record-values .alt {
+  padding: 5px 10px;
   font-size: 13px;
 }
+
 .record-count {
   font-weight: 600;
+  font-size: 13px;
   color: var(--action);
 }
+
 .record-set {
-  padding: 7px 10px;
-  margin: 5px 0;
+  padding: 8px 10px;
+  margin: 6px 0;
   background: var(--bg-elevated);
-  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
 }
+
 .record-set.is-done {
   background: var(--success-bg);
+  border-color: color-mix(in srgb, var(--success) 24%, var(--border-subtle));
 }
+
 .record-ordinal {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  min-width: 28px;
+  min-width: 26px;
   text-align: center;
+  color: var(--text-secondary);
 }
+
 .record-values input[type='number'] {
-  padding: 6px;
-  width: 74px;
+  padding: 5px 7px;
+  width: 68px;
   background: var(--bg-card);
 }
+
 .record-values input[type='checkbox'] {
   cursor: pointer;
-  width: 25px;
-  height: 25px;
+  width: 22px;
+  height: 22px;
   accent-color: var(--success);
 }
+
 .workout-recorder [role='alert'] {
-  padding: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border-subtle));
   color: var(--danger);
   background: var(--danger-bg);
+  font-size: 13px;
 }
+
 @media (max-width: 580px) {
   .record-values {
     gap: 4px;
     width: 100%;
     justify-content: space-between;
   }
+
   .record-values input[type='number'] {
-    width: 62px;
-  }
-  .record-values .alt {
-    margin: 0;
+    width: 60px;
   }
 }

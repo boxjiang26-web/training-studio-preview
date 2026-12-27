@@ -192,6 +192,9 @@ async function bindAndTrain(page, api) {
     }
   }
   await mp('mp/readiness', { day: today, sleep: 1, fatigue: 2, soreness: 2, mood: 3 });
+  await button(page, '录入测评').click();
+  await button(page.getByRole('dialog', { name: '录入体能测评' }), '返回').click();
+  await expect(button(page, '录入测评')).toBeFocused();
   for (const [day, score] of [[previous, 150], [today, 156]]) {
     await button(page, '录入测评').click();
     const form = page.getByRole('form', { name: '录入测评' });
@@ -213,7 +216,7 @@ async function verifyTheme(page, name, theme, background, card) {
   await button(page, name).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await expect(page.locator('body')).toHaveCSS('background-color', background);
-  await expect(page.locator('.kpi-card').first()).toHaveCSS('background-color', card);
+  await expect(page.locator('.overview-panel').first()).toHaveCSS('background-color', card);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -224,20 +227,100 @@ async function verifyTheme(page, name, theme, background, card) {
     .toEqual([theme, background]);
 }
 
+async function verifyCoachWorkspace(page) {
+  const search = page.getByLabel('搜索学员姓名或编号');
+  const results = page.getByRole('group', { name: '匹配的学员' });
+  const student = page.getByLabel('当前学员', { exact: true });
+  const initial = await student.inputValue();
+  await search.fill('不存在的学员');
+  await expect(results.getByRole('button')).toHaveCount(0);
+  await expect(student).toHaveValue(initial);
+  await expect(student.locator('option')).toHaveCount(2);
+  await search.fill(idle);
+  await results.getByRole('button').click();
+  await expect(page.locator('.workspace-head h2')).toHaveText(idle);
+  await expect(results.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, '清空学员搜索').click();
+  await results.getByRole('button').filter({ hasText: athlete }).click();
+  await expect(page.locator('.workspace-head h2')).toHaveText(athlete);
+
+  const overview = page.getByRole('region', { name: '今日总览看板' });
+  const date = await page.getByLabel('训练日期', { exact: true }).elementHandle();
+  await button(page, '收起总览，专注带课').focus();
+  await page.keyboard.press('Enter');
+  await expect(overview).toBeHidden();
+  await expect(button(page, '展开今日总览')).toBeFocused();
+  assert.ok(await date.evaluate((node) => node.isConnected), '切换专注视图应保留编辑工作区');
+  await page.keyboard.press('Space');
+  await expect(overview).toBeVisible();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await button(overview, '收起今日明细').click();
+  await button(overview, '展开今日明细').click();
+  await expect(overview.locator('.scrolltable')).toHaveCSS('transform', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const width of [320, 390, 768, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '工作台溢出 ' + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(page, '账号与主题').click();
+  await expect(button(page, '退出登录')).toBeVisible();
+  await button(page, '账号与主题').click();
+  await expect(button(page, '退出登录')).toBeHidden();
+  await button(page, '搜索与管理').click();
+  await expect(search).toBeVisible();
+  await button(page, '收起工具').click();
+  await expect(search).toBeHidden();
+  const tiles = await page.locator('.calendar .tile').evaluateAll((days) =>
+    days.map((day) => day.getBoundingClientRect().top),
+  );
+  assert.equal(tiles.length, 7);
+  assert.equal(new Set(tiles).size, 1, '窄屏周计划应在一行内显示七天');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+}
+
 async function verifyOverview(page) {
   const overview = page.getByRole('region', { name: '今日总览看板' });
   const alerts = overview.getByRole('region', { name: '断练与状态预警' });
   const wall = overview.getByRole('region', { name: '近期破 PR 学员喜报墙' });
-  await expect(overview.locator('.kpi-card')).toHaveCount(4);
+  await expect(overview.locator('.reconcile-metric')).toHaveCount(5);
   await expect(overview.getByRole('img', { name: '本周闭环率 50%' })).toBeVisible();
-  await expect(overview.locator('.kpi-progress')).toHaveText('1 · 待练 0');
-  await expect(overview.locator('.kpi-risk')).toHaveText('3');
-  await expect(overview.locator('.kpi-pr')).toHaveText('4');
+  await expect(overview.locator('.metric-shown')).toHaveText('2 / 2 人');
+  await expect(overview.locator('.metric-rate')).toHaveText('100%');
+  await expect(overview.locator('.metric-volume')).toHaveText('600 kg');
+  await expect(overview.locator('.kpi-risk')).toHaveText('3 条');
   await expect(wall.locator('.record-wall button')).toHaveCount(4);
   await expect(wall.getByRole('button', { name: /查看全部/ })).toHaveCount(0);
   await expect(wall).not.toContainText('预估 1RM · 96 kg');
   await expect(wall).toContainText('+10 kg');
   await expect(wall).toContainText('最大重量 · 80 kg');
+
+  const table = overview.getByRole('table', { name: '今日训练明细' });
+  await expect(table).toBeVisible();
+  await expect(table.locator('tbody .pill')).toHaveCount(0);
+  const row = table.getByRole('row').filter({ hasText: athlete });
+  for (const value of ['已完成', '600 kg', '左膝 4/10']) {
+    await expect(row).toContainText(value);
+  }
+  await overview.getByRole('button', { name: /^排除未排课/ }).click();
+  await expect(overview.locator('.exclusion-bar')).toContainText('已排除 1 人（未排课）');
+  await expect(overview.locator('.metric-shown')).toHaveText('1 / 2 人');
+  await button(overview, '恢复全部').click();
+  await expect(overview.locator('.metric-shown')).toHaveText('2 / 2 人');
+  await button(overview, '草稿未发').click();
+  await expect(overview.locator('.metric-rate')).toHaveText('—');
+  await expect(overview.locator('.queue-empty')).toBeVisible();
+  await button(overview, '重置筛选').click();
+  await expect(overview.locator('.metric-shown')).toHaveText('2 / 2 人');
+
+  const firstQueueBtn = table.locator('tbody button.queue-row-btn').first();
+  await firstQueueBtn.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: '日计划详情检查器' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(table.locator('tbody tr[aria-current="true"] button.queue-row-btn')).toBeFocused();
+
   const idleChip = button(alerts, idle + ' · 尚未打卡');
   await expect(idleChip).toBeVisible();
   for (const days of [14, 30, 7]) {
@@ -251,10 +334,13 @@ async function verifyOverview(page) {
     } else {
       await expect(alerts).toContainText('暂无断练满 ' + days + ' 天的学员');
       await expect(idleChip).toHaveCount(0);
-      await expect(overview.locator('.kpi-risk')).toHaveText('2');
+      await expect(overview.locator('.kpi-risk')).toHaveText('2 条');
     }
   }
+  const search = page.getByLabel('搜索学员姓名或编号');
+  await search.fill(athlete);
   await idleChip.click();
+  await expect(search).toHaveValue('');
   await expect(page.locator('.workspace-head h2')).toHaveText(idle);
   await button(page, '表现趋势').click();
   await expect(page.locator('.chart-empty')).toHaveCount(3);
@@ -270,13 +356,6 @@ async function verifyOverview(page) {
   }
   await wall.getByRole('button').filter({ hasText: '+10 kg' }).click();
   await expect(day).toHaveValue(today);
-  await button(overview, '展开今日明细').click();
-  const table = overview.getByRole('table', { name: '今日训练明细' });
-  const row = table.getByRole('row').filter({ hasText: athlete });
-  for (const value of ['已完成', '600 kg', '左膝 4/10']) {
-    await expect(row).toContainText(value);
-  }
-  await button(overview, '收起今日明细').click();
 }
 
 async function verifyAnalytics(page, student) {
@@ -495,6 +574,9 @@ async function verifySharedTraining(page, coach, student) {
   await expect(button(shiftDialog, '预览回退')).toBeVisible();
   await button(shiftDialog, '向后顺延').click();
   await expect(shiftDialog.getByLabel('顺延范围')).toBeVisible();
+  await button(shiftDialog, '预览顺延').click();
+  await expect(shiftDialog.getByRole('table', { name: '释放与占用日期对照' })).toBeVisible();
+  await expect(shiftDialog.getByRole('button', { name: /^确认顺延/ })).toBeVisible();
   await button(shiftDialog, '取消').click();
   await button(page, '教练代记').click();
   const recorder = page.locator('.workout-recorder');
@@ -575,10 +657,11 @@ export default async function verify(api, base) {
     await createGym(page);
     await manageGym(page);
     const { student, coach } = await bindAndTrain(page, api);
-    await verifyTheme(page, '深色', 'dark', 'rgb(0, 0, 0)', 'rgb(28, 28, 30)');
+    await verifyTheme(page, '深色', 'dark', 'rgb(19, 19, 17)', 'rgb(27, 27, 24)');
+    await verifyCoachWorkspace(page);
     await verifyOverview(page);
     await verifyAnalytics(page, student);
-    await verifyTheme(page, '浅色', 'light', 'rgb(242, 242, 247)', 'rgb(255, 255, 255)');
+    await verifyTheme(page, '浅色', 'light', 'rgb(245, 244, 240)', 'rgb(255, 255, 255)');
     await verifyProgramming(page, coach, student);
     await verifySharedTraining(page, coach, student);
     page.once('dialog', (dialog) => dialog.accept());

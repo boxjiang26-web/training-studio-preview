@@ -11,7 +11,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--accent-em);
+  background: var(--data-emerald);
   color: #FFFFFF;
 }
 
@@ -37,8 +37,8 @@
 }
 
 .badge {
-  background: var(--accent-orange);
-  color: #382200;
+  background: var(--tint-amber);
+  color: var(--data-amber);
   font-weight: 800;
   padding: 12rpx;
   border-radius: 18rpx;
@@ -46,7 +46,7 @@
 
 .celebration {
   animation: celebrate .48s ease-out both;
-  border: 3rpx solid var(--accent-orange);
+  border: 2rpx solid var(--data-amber);
 }
 
 .record {
@@ -62,5 +62,13 @@
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seal,
+  .hero .metric,
+  .celebration {
+    animation: none;
   }
 }

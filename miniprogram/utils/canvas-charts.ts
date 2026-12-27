@@ -10,7 +10,7 @@ import type {
 
 type Context = WechatMiniprogram.Canvas2DContext;
 type Theme = WechatMiniprogram.Theme;
-export type Accent = 'ring' | 'volume' | 'orange' | 'strength' | 'recovery';
+export type Accent = 'ring' | 'volume' | 'orange' | 'strength';
 
 export const PR_NAMES: Record<SessionPr['kind'], string> = {
   e1rm: '预估 1RM',
@@ -21,12 +21,12 @@ export const PR_NAMES: Record<SessionPr['kind'], string> = {
 
 const palettes = {
   light: {
-    background: '#F2F2F7', card: '#FFFFFF', text: '#1C1C1E', secondary: '#6E6E73',
-    ring: '#34C759', volume: '#FF3B30', orange: '#FF9500', strength: '#007AFF', recovery: '#AF52DE',
+    background: '#F2F2F7', card: '#FFFFFF', text: '#141619', secondary: '#636872',
+    ring: '#059669', volume: '#4F46E5', orange: '#D97706', strength: '#007A99',
   },
   dark: {
-    background: '#000000', card: '#1C1C1E', text: '#F5F5F7', secondary: '#98989D',
-    ring: '#30D158', volume: '#FF453A', orange: '#FF9F0A', strength: '#0A84FF', recovery: '#BF5AF2',
+    background: '#0D0F12', card: '#161A20', text: '#F2F4F8', secondary: '#8E95A2',
+    ring: '#22D37A', volume: '#818CF8', orange: '#FBBF24', strength: '#22D3EE',
   },
 } as const;
 
@@ -417,8 +417,8 @@ export interface SynthesisPosterOptions {
   includeMuscles?: boolean;
 }
 
-const MUSCLE_SWATCHES_LIGHT = ['#16A34A', '#1C1C1E', '#475569', '#64748B', '#94A3B8', '#CBD5E1'];
-const MUSCLE_SWATCHES_DARK = ['#30D158', '#E5E7EB', '#94A3B8', '#64748B', '#475569', '#334155'];
+const MUSCLE_SWATCHES_LIGHT = ['#059669', '#007A99', '#4F46E5', '#D97706', '#636872', '#94A3B8'];
+const MUSCLE_SWATCHES_DARK = ['#22D37A', '#22D3EE', '#818CF8', '#FBBF24', '#8E95A2', '#475569'];
 
 function isTimedRaceAssessment(row: Pick<SynthesisAssessment, 'metric' | 'unit'>): boolean {
   return (
@@ -562,12 +562,12 @@ export function drawSynthesisReportPoster(
   const dark = opts.theme === 'dark';
   const palette = getThemePalette(opts.theme);
   const paper = palette.card;
-  const surface = dark ? '#2C2C2E' : '#F6F7F8';
-  const track = dark ? '#2C2C2E' : '#ECEEF1';
-  const hairline = dark ? 'rgba(255,255,255,0.12)' : 'rgba(17,19,21,0.10)';
-  const emerald = dark ? '#30D158' : '#16A34A';
-  const emeraldTint = dark ? 'rgba(48,209,88,0.18)' : 'rgba(22,163,74,0.12)';
-  const emeraldText = dark ? '#30D158' : '#15803D';
+  const surface = dark ? '#1E232B' : '#F5F5F7';
+  const track = dark ? '#272D37' : '#ECEEF1';
+  const hairline = dark ? 'rgba(255,255,255,0.10)' : 'rgba(20,22,25,0.10)';
+  const emerald = dark ? '#22D37A' : '#059669';
+  const emeraldTint = dark ? 'rgba(34,211,122,0.16)' : 'rgba(5,150,105,0.12)';
+  const emeraldText = dark ? '#22D37A' : '#047857';
   const text = palette.text;
   const secondary = palette.secondary;
 

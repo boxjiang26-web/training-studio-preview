@@ -23,6 +23,7 @@ interface RecorderProps {
   state: DayState;
   exercises: CustomExercise[];
   sid: number;
+  studentName?: string;
   day: string;
   onRefresh: () => Promise<void>;
 }
@@ -44,7 +45,16 @@ function executionRows(state: DayState): SetLogEntry[][] {
   );
 }
 
-export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onRefresh }: RecorderProps) {
+export function WorkoutRecorder({
+  ref,
+  disabled,
+  state,
+  exercises,
+  sid,
+  studentName,
+  day,
+  onRefresh,
+}: RecorderProps) {
   const { plan, feedback } = state;
   const [logs, setLogs] = useState<SetLogEntry[][]>(() => executionRows(state));
   const [source, setSource] = useState(state.workout?.source);
@@ -464,8 +474,12 @@ export function WorkoutRecorder({ ref, disabled, state, exercises, sid, day, onR
       </div>
       {(error || syncError) && (
         <div role="alert">
-          {error || syncError}
-          {pending.current && <button className="alt" disabled={saving || busy} onClick={() => void flush()}>重试保存</button>}
+          <span>{error || syncError}</span>
+          {pending.current && (
+            <button type="button" className="alt" disabled={saving || busy} onClick={() => void flush()}>
+              {`重试保存「${studentName ? `${studentName} · ` : ''}${day.slice(5)}」`}
+            </button>
+          )}
         </div>
       )}
       {(expanded || feedback) && (

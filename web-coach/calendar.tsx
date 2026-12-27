@@ -62,7 +62,7 @@ export function Calendar({
             {start} 至 {shift(start, 6)}
           </small>
         </div>
-        <div>
+        <div className="week-actions">
           <button className="alt" onClick={() => choose(shift(day, -7))}>
             上一周
           </button>
@@ -72,7 +72,6 @@ export function Calendar({
           <button className="alt" onClick={() => choose(shift(day, 7))}>
             下一周
           </button>
-          <button onClick={postpone}>计划顺延/回退</button>
         </div>
       </div>
       {error && <aside role="alert">{error}</aside>}
@@ -87,6 +86,7 @@ export function Calendar({
             <button
               type="button"
               key={key}
+              aria-label={`${key} 周${'一二三四五六日'[i]}，${entry ? entry.names.length + ' 个动作，' + status : data ? '未安排' : '读取中'}`}
               data-day={key}
               data-completed={Boolean(completed)}
               aria-current={today === key ? 'date' : undefined}
@@ -95,20 +95,24 @@ export function Calendar({
               onClick={() => choose(key)}
             >
               <span>周{'一二三四五六日'[i]}</span>
-              <b>{key.slice(5).replace('-', '/')}</b>
+              <b><span className="month-prefix">{key.slice(5, 7)}/</span>{key.slice(-2)}</b>
               <span className="summary">
                 {entry ? entry.names.length + ' 个动作' : data ? '未安排' : '读取中…'}
               </span>
               {entry && <small>{status}</small>}
+              <span className="day-mark" aria-hidden="true">
+                {completed ? '已练' : entry?.dirty ? '草稿' : entry ? '已排' : data ? '—' : '…'}
+              </span>
             </button>
           );
         })}
       </div>
-      <div className="cal-top">
+      <div className="cal-top calendar-tools">
         <label>
           训练日期
           <input type="date" value={day} onChange={(e) => e.target.value && choose(e.target.value)} />
         </label>
+        <button className="alt" onClick={postpone}>计划顺延/回退</button>
       </div>
     </section>
   );

@@ -24,7 +24,7 @@
 .detail-num {
   font-size: 30rpx;
   font-weight: 700;
-  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .test-name {
@@ -35,7 +35,8 @@
 .test-score {
   font-size: 30rpx;
   font-weight: 700;
-  color: var(--text-primary);
+  color: var(--data-amber);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
@@ -50,7 +51,7 @@
 .timeline {
   margin-left: 8rpx;
   padding: 0 0 20rpx 22rpx;
-  border-left: 4rpx solid var(--accent-volume);
+  border-left: 4rpx solid var(--alert-danger);
 }
 
 .best {
@@ -79,6 +80,7 @@
 .best-value {
   font-size: 34rpx;
   font-weight: 700;
+  color: var(--data-amber);
 }
 
 .muscle-item {
@@ -109,19 +111,36 @@
 .muscle-fill {
   height: 100%;
   border-radius: 999rpx;
-  background: var(--accent-em);
+  background: var(--data-cyan);
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+}
+
+.muscle-fill.metric-sets {
+  background: var(--data-cyan);
+}
+
+.muscle-fill.metric-volume {
+  background: var(--data-indigo);
+}
+
+.muscle-fill.metric-duration {
+  background: var(--data-amber);
 }
 
 .muscle-val {
   font-weight: 600;
   font-size: 26rpx;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 96rpx;
 }
 
 .muscle-delta {
-  min-width: 96rpx;
+  min-width: 104rpx;
   text-align: right;
   font-size: 24rpx;
+  font-variant-numeric: tabular-nums;
 }
 
 .muscle-sub {
@@ -147,9 +166,15 @@
   padding: 20rpx 22rpx;
   border-radius: 18rpx;
   background: var(--bg-elevated);
-  border-left: 6rpx solid var(--accent-em);
+  border-left: 6rpx solid var(--data-emerald);
   white-space: pre-wrap;
   margin-bottom: 12rpx;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .muscle-fill {
+    transition: none;
+  }
 }
 
 .week-head {

@@ -32,7 +32,7 @@
 
 .last {
   height: 76rpx;
-  background: var(--accent-strength);
+  background: var(--data-emerald);
   opacity: 1;
 }
 

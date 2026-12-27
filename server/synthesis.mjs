@@ -5,6 +5,7 @@ import { cycleReport } from './cycle-reports.mjs';
 import { decodeJson } from './profile-pain.mjs';
 import {
   accumulateMuscles, checkDay, compareMuscles, decodeSession, plannedSetsFor, sessionBests, shift,
+  completedTargetSetsFor,
 } from './training-metrics.mjs';
 
 function round(value, digits = 1) {
@@ -27,18 +28,11 @@ function change(value, previous) {
 
 export function trainingSession(session, metrics) {
   const { day, items, sets, rpe } = session;
-  let completed = 0;
-  let targets = 0;
-  items.forEach((item, index) => {
-    const count = sets[index].filter(Boolean).length;
-    completed += count;
-    if (session.kind === 'scheduled' && !item.adHoc) targets += count;
-  });
   return {
     day,
     week: getIsoWeekBounds(day).weekStart,
-    sets: completed,
-    targets,
+    sets: sets.reduce((total, row) => total + row.filter(Boolean).length, 0),
+    targets: completedTargetSetsFor(session.kind, items, sets),
     volumeKg: metrics.totalVolumeKg,
     rpe,
   };

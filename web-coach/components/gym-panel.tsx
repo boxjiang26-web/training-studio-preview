@@ -203,7 +203,7 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
         })}
       </section>
 
-      <section>
+      <section className="panel-surface">
         <h3>学员归属分配与入馆码</h3>
         {assignAction.notice}
         <label>
@@ -261,7 +261,7 @@ export function GymPanel({ me, staff, refresh }: GymProps) {
           ))}
       </section>
 
-      <section>
+      <section className="panel-surface">
         <h3>场馆品牌与默认周目标</h3>
         {brandAction.notice}
         <Brand gym={brand} />

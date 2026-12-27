@@ -25,7 +25,7 @@ export function AdminPanel({ activeGymId }: { activeGymId?: number }) {
   return (
     <>
       {!activeGymId && <h1>平台管理</h1>}
-      <section>
+      <section className="panel-surface">
         <h2>开通场馆</h2>
         <form
           onSubmit={(event) => {
@@ -71,7 +71,7 @@ export function AdminPanel({ activeGymId }: { activeGymId?: number }) {
         </form>
       </section>
       {notice}
-      <section>
+      <section className="panel-surface">
         <h2>全部场馆 · {gyms.length}</h2>
         {gyms.map((gym) => {
           const active = gym.status === 'active';

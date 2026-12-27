@@ -388,6 +388,7 @@ export function TrainingReportModal({
   onOpenChange,
 }: TrainingReportModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const [studentId, setStudentId] = useState(sid);
   const [mode, setMode] = useState<'range' | 'cycle'>('range');
   const [start, setStart] = useState(() => shiftDate(day, -29));
@@ -409,7 +410,15 @@ export function TrainingReportModal({
 
   // P0-5 Fix: Sync dates, preserve cycle mode properly, and reset note on student/open change
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      const trigger = triggerRef.current;
+      if (trigger && trigger.isConnected) {
+        triggerRef.current = null;
+        requestAnimationFrame(() => trigger.focus());
+      }
+      return;
+    }
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!dialog.current?.open) dialog.current?.showModal();
     const target = sid || studentId;
     if (!target) return;

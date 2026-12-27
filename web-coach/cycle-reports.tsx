@@ -121,7 +121,7 @@ export function CoachReports({ api, student }: CoachReportsProps) {
       </button>
 
       {open && (
-        <section>
+        <section className="panel-surface">
           <h2>周期报告预览</h2>
           <label>
             报告周期

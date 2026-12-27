@@ -1,6 +1,6 @@
 import type { ApiClient, AssessmentRow } from '../shared/types';
 import React, { useEffect, useState } from 'react';
-import { useAction } from './components/controls';
+import { Modal, useAction } from './components/controls';
 
 const scoreLimit = 1e12;
 
@@ -85,7 +85,7 @@ function History({
                       </td>
                       <td>
                         {isEditing ? (
-                          <>
+                          <div className="inline-actions">
                             <button
                               type="button"
                               disabled={busy || !draftScore || Math.abs(Number(draftScore)) > scoreLimit}
@@ -106,9 +106,9 @@ function History({
                             >
                               取消
                             </button>
-                          </>
+                          </div>
                         ) : (
-                          <>
+                          <div className="inline-actions">
                             <button
                               type="button"
                               className="alt"
@@ -135,7 +135,7 @@ function History({
                             >
                               删除
                             </button>
-                          </>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -237,92 +237,98 @@ export function AssessmentPanel({ api, sid, studentName, day, version, onChanged
   return (
     <div className="assessment-pane">
       <h3>体能测评</h3>
-      <button
-        type="button"
-        className="alt"
-        disabled={!sid || busy}
-        aria-expanded={entryOpen}
-        onClick={() => {
-          setMessage('');
-          setEntryOpen(!entryOpen);
-        }}
-      >
-        录入测评
-      </button>
-      <button
-        type="button"
-        className="alt"
-        disabled={!sid}
-        aria-expanded={historyOpen}
-        onClick={() => setHistoryOpen(!historyOpen)}
-      >
-        历次测评
-      </button>
+      <div className="inline-actions">
+        <button
+          type="button"
+          className="alt"
+          disabled={!sid || busy}
+          aria-expanded={entryOpen}
+          onClick={() => {
+            setMessage('');
+            setEntryOpen(!entryOpen);
+          }}
+        >
+          录入测评
+        </button>
+        <button
+          type="button"
+          className="alt"
+          disabled={!sid}
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen(!historyOpen)}
+        >
+          历次测评
+        </button>
+      </div>
       {entryOpen && (
-        <form className="tools" aria-label="录入测评" onSubmit={saveAssessment}>
-          <strong>{studentName}</strong>
-          <div className="editor-row">
-            <label>
-              测评日期
-              <input name="day" type="date" defaultValue={day} required disabled={busy} />
-            </label>
-            <label>
-              测评项目
-              <input
-                name="metric"
-                list="assessment-metrics"
-                placeholder="如立定跳远"
-                maxLength={80}
-                required
-                autoFocus
-                disabled={busy}
-              />
-              <datalist id="assessment-metrics">
-                {Array.from(new Set(rows?.map((row) => row.metric)), (metric) => (
-                  <option key={metric} value={metric} />
-                ))}
-              </datalist>
-            </label>
-            <label>
-              成绩
-              <input
-                name="score"
-                type="number"
-                step="any"
-                min={-scoreLimit}
-                max={scoreLimit}
-                required
-                disabled={busy}
-              />
-            </label>
-            <label>
-              单位（选填）
-              <input name="unit" size={7} maxLength={24} placeholder="如 cm" disabled={busy} />
-            </label>
-            <label>
-              测试条件（选填，不同条件不合并）
-              <input
-                name="condition"
-                list="assessment-conditions"
-                maxLength={40}
-                placeholder="如 无摆臂原地"
-                disabled={busy}
-              />
-              <datalist id="assessment-conditions">
-                {Array.from(new Set(rows?.map((row) => row.condition).filter(Boolean)), (cond) => (
-                  <option key={cond} value={cond} />
-                ))}
-              </datalist>
-            </label>
-            <label>
-              备注（选填）
-              <input name="note" maxLength={120} placeholder="如 落地稳定" disabled={busy} />
-            </label>
-          </div>
-          <button type="submit" disabled={busy}>
-            保存测评
-          </button>
-        </form>
+        <Modal title="录入体能测评" variant="drawer" closeLabel="返回" close={() => setEntryOpen(false)}>
+          <form className="tools assessment-drawer-form" aria-label="录入测评" onSubmit={saveAssessment}>
+            <strong>{studentName}</strong>
+            <div className="editor-row">
+              <label>
+                测评日期
+                <input name="day" type="date" defaultValue={day} required disabled={busy} />
+              </label>
+              <label>
+                测评项目
+                <input
+                  name="metric"
+                  list="assessment-metrics"
+                  placeholder="如立定跳远"
+                  maxLength={80}
+                  required
+                  autoFocus
+                  disabled={busy}
+                />
+                <datalist id="assessment-metrics">
+                  {Array.from(new Set(rows?.map((row) => row.metric)), (metric) => (
+                    <option key={metric} value={metric} />
+                  ))}
+                </datalist>
+              </label>
+              <label>
+                成绩
+                <input
+                  name="score"
+                  type="number"
+                  step="any"
+                  min={-scoreLimit}
+                  max={scoreLimit}
+                  required
+                  disabled={busy}
+                />
+              </label>
+              <label>
+                单位（选填）
+                <input name="unit" size={7} maxLength={24} placeholder="如 cm" disabled={busy} />
+              </label>
+              <label>
+                测试条件（选填，不同条件不合并）
+                <input
+                  name="condition"
+                  list="assessment-conditions"
+                  maxLength={40}
+                  placeholder="如 无摆臂原地"
+                  disabled={busy}
+                />
+                <datalist id="assessment-conditions">
+                  {Array.from(new Set(rows?.map((row) => row.condition).filter(Boolean)), (cond) => (
+                    <option key={cond} value={cond} />
+                  ))}
+                </datalist>
+              </label>
+              <label>
+                备注（选填）
+                <input name="note" maxLength={120} placeholder="如 落地稳定" disabled={busy} />
+              </label>
+            </div>
+            <div className="inline-actions">
+              <button type="submit" disabled={busy}>
+                保存测评
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
       {message && <output role="status">{message}</output>}
       {historyOpen && (

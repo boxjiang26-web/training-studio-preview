@@ -92,9 +92,18 @@ export function CoachDesk({ api, students, student, day, onClose, onPublished }:
     });
   }
 
+  const triggerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.current?.showModal();
     loadResources().catch((error: Error) => setMessage(error.message));
+    return () => {
+      const trigger = triggerRef.current;
+      if (trigger && trigger.isConnected) {
+        requestAnimationFrame(() => trigger.focus());
+      }
+    };
   }, []);
 
   useEffect(() => {

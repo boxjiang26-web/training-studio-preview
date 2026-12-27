@@ -18,6 +18,8 @@ const suites = [
   'v23-backend',
   'v24-floor',
   'v25-synthesis-parity',
+  'v27-floor',
+  'v27-coach-sync',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

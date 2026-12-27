@@ -3,7 +3,7 @@ import { check } from './auth.mjs';
 import { decodeJson } from './profile-pain.mjs';
 import { normalizeSetLogs } from './strength.mjs';
 import { trainingHistoryFor } from './analytics.mjs';
-import { createInitialSetLogs, startedExerciseRows } from '../shared/strength-calc.ts';
+import { createInitialSetLogs, hasFloorOverlay, startedExerciseRows } from '../shared/strength-calc.ts';
 
 // All callers resolve the current plan through the authorized student and day.
 export async function readWorkout(db, plan) {
@@ -56,6 +56,7 @@ export async function initialOptions(db, student, day, items) {
 
 export async function hasStartedWorkout(db, student, day, targets, setLogs) {
   const items = decodeJson(targets);
+  if (hasFloorOverlay(items)) return true;
   const logs = decodeJson(setLogs);
   if (logs.some(row => row.some(entry => entry.done))) return true;
   const options = await initialOptions(db, student, day, items);
@@ -84,6 +85,7 @@ export function rebaseWorkout(plan, progress, nextItems, options) {
 }
 
 export async function publishDay(db, student, day, draft, plan) {
+  check(!plan || !hasFloorOverlay(decodeJson(plan.items)), '当前训练已包含现场加记或加练组，无法用草稿覆盖发布', 409);
   const items = decodeJson(draft.items);
   check(!plan || (plan.kind === 'scheduled' && draft.rev >= plan.rev), '临场记录已更新，请刷新', 409);
   if (plan?.rev === draft.rev) return;

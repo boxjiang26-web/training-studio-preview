@@ -19,6 +19,19 @@ export interface CustomExercise {
   custom: true;
 }
 
+export interface CoachCatalogItem {
+  name: string;
+  muscles: string[];
+  equipment: string[];
+  category: string;
+}
+
+export interface CoachCatalogResponse {
+  catalogVersion: string;
+  catalog: CoachCatalogItem[] | null;
+  customExercises: CustomExercise[];
+}
+
 export type TrainingMethod = 'normal' | 'superset' | 'compound' | 'progression' | 'drop';
 
 export interface SetTarget {
@@ -31,6 +44,7 @@ export interface SetTarget {
 export interface ExerciseItem {
   id?: string;
   adHoc?: boolean;
+  plannedSets?: number;
   name: string;
   sets: number;
   qty: number;
@@ -582,6 +596,7 @@ type StudentLabel = Pick<Student, 'id' | 'name'>;
 
 export interface AdHocEntry {
   name: string;
+  muscles?: string[];
   unit?: ExerciseUnit;
   loadUnit?: Exclude<LoadUnit, '%1RM'>;
   load?: number | null;
@@ -605,11 +620,26 @@ export interface AdHocSaveRequest extends FloorDayRequest {
   confirm?: boolean;
 }
 
-export interface FloorAppendRequest extends FloorDayRequest {
-  entry: AdHocEntry;
+export type FloorAppendRequest = FloorDayRequest & (
+  | { entry: AdHocEntry; entries?: never }
+  | { entries: AdHocEntry[]; entry?: never }
+);
+
+export interface FloorMutationRequest {
+  student: number;
+  day: string;
+  plan: number;
+  rev: number;
+  workoutRev: number;
+  exerciseIndex: number;
+  exerciseId?: string;
+  op: 'add_set' | 'remove_set' | 'remove_exercise';
+  setIndex?: number;
 }
 
 export interface FloorProgressResponse {
+  previousPerformances?: Record<string, PreviousPerformance>;
+  latestE1rms?: Record<string, number>;
   plan: PublishedPlan;
   workout: WorkoutProgress;
   feedback: null;

@@ -30,11 +30,11 @@
           </view>
           <view class="detail-row space-sm">
             <text class="muted">组数</text>
-            <text class="detail-num">{{summary.ring.completedSets}} / {{summary.ring.plannedSets}} 组</text>
+            <text class="detail-num cyan">{{summary.ring.completedSets}} / {{summary.ring.plannedSets}} 组</text>
           </view>
           <view wx:if="{{summary.volume > 0}}" class="detail-row space-sm">
             <text class="muted">本{{ranges[range]}}负荷</text>
-            <text class="detail-num">{{summary.volume}} kg</text>
+            <text class="detail-num indigo">{{summary.volume}} kg</text>
           </view>
         </view>
       </view>
@@ -67,7 +67,7 @@
       <picker wx:if="{{summary.exercises.length}}" range="{{summary.exercises}}" value="{{exerciseIndex}}" bindchange="selectExercise">
         <view class="spread exercise space">
           <text class="grow">{{summary.exercises[exerciseIndex]}}</text>
-          <view class="row blue"><text>切换动作</text><view class="ico ico-sm ico-chevron-down"></view></view>
+          <view class="row cyan"><text>切换动作</text><view class="ico ico-sm ico-chevron-down"></view></view>
         </view>
       </picker>
       <view class="muted space-sm">预估 1RM · 取单次训练最佳负重组</view>
@@ -111,7 +111,7 @@
       <view wx:for="{{muscleRows}}" wx:key="group" class="muscle-item">
         <view class="muscle-row" data-group="{{item.group}}" bindtap="toggleMuscle">
           <text class="muscle-name">{{item.group}}</text>
-          <view class="muscle-track grow"><view class="muscle-fill" style="width: {{item.pct}}%"></view></view>
+          <view class="muscle-track grow"><view class="muscle-fill metric-{{muscleMetric}}" style="width: {{item.pct}}%"></view></view>
           <text class="muscle-val">{{item.valueText}}</text>
           <text class="muted muscle-delta">{{item.deltaText}}</text>
         </view>

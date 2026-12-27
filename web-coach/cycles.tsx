@@ -207,7 +207,10 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
     window.dispatchEvent(new Event('studio:cycle-library-changed'));
   }
 
+  const triggerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.current?.showModal();
     void runAction(async () => {
       setMe(await api<MeResponse>('me'));
@@ -218,6 +221,12 @@ export function CycleDesk({ api, student, name, day, close, onPublish }: CycleDe
       );
       setLatestE1rms(data.latestE1rms);
     });
+    return () => {
+      const trigger = triggerRef.current;
+      if (trigger && trigger.isConnected) {
+        requestAnimationFrame(() => trigger.focus());
+      }
+    };
   }, []);
 
   function leave() {

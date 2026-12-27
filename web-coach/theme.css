@@ -1,29 +1,65 @@
-:root, :root[data-theme="light"] {
+:root {
   color-scheme: light;
-  --bg-canvas: #F2F2F7;
+  --bg-canvas: #F5F4F0;
   --bg-card: #FFFFFF;
-  --bg-elevated: #F9F9FB;
-  --border-subtle: rgba(60, 60, 67, 0.12);
-  --text-primary: #1C1C1E;
-  --text-secondary: #6E6E73;
-  --accent-ring: #34C759;
-  --accent-volume: #FF3B30;
-  --accent-orange: #FF9500;
-  --accent-strength: #007AFF;
-  --accent-recovery: #AF52DE;
+  --bg-sidebar: #ECEAE3;
+  --bg-elevated: #F2F0E9;
+  --border-strong: #D5D1C7;
+  --border-subtle: #E6E3DB;
+  --rail-bg: #E6E3DB;
+  --pill-active-bg: #FFFFFF;
+  --text-primary: #191816;
+  --text-secondary: #56534C;
+  --text-muted: #848077;
+  --ink-btn: #1D1C19;
+  --ink-btn-hover: #33312B;
+  --ink-btn-text: #FAF9F6;
+  --action: #1D558A;
+  --tint: #E9F0F7;
+  --success: #1E6B47;
+  --success-bg: #E6F2EC;
+  --warning: #945217;
+  --warning-bg: #F8EFE4;
+  --danger: #A6332A;
+  --danger-bg: #F9E9E7;
+  --accent-ring: #1E6B47;
+  --accent-strength: #1D558A;
+  --accent-orange: #945217;
+  --accent-volume: #A6332A;
+  --accent-rpe: #945217;
+  --shadow-card: 0 1px 2px rgba(25, 24, 22, 0.04);
+  --shadow-pill: 0 1px 2px rgba(25, 24, 22, 0.08);
 }
 
-:root[data-theme="dark"] {
+:root[data-theme='dark'] {
   color-scheme: dark;
-  --bg-canvas: #000000;
-  --bg-card: #1C1C1E;
-  --bg-elevated: #2C2C2E;
-  --border-subtle: rgba(255, 255, 255, 0.14);
-  --text-primary: #F5F5F7;
-  --text-secondary: #98989D;
-  --accent-ring: #30D158;
-  --accent-volume: #FF453A;
-  --accent-orange: #FF9F0A;
-  --accent-strength: #0A84FF;
-  --accent-recovery: #BF5AF2;
+  --bg-canvas: #131311;
+  --bg-card: #1B1B18;
+  --bg-sidebar: #161614;
+  --bg-elevated: #22221E;
+  --border-strong: #35342E;
+  --border-subtle: #262521;
+  --rail-bg: #252520;
+  --pill-active-bg: #2E2E28;
+  --text-primary: #ECEAE3;
+  --text-secondary: #A6A298;
+  --text-muted: #7C7970;
+  --ink-btn: #ECEAE3;
+  --ink-btn-hover: #FAF9F6;
+  --ink-btn-text: #141412;
+  --action: #6FA6DE;
+  --tint: rgba(111, 166, 222, 0.14);
+  --success: #58B885;
+  --success-bg: rgba(88, 184, 133, 0.14);
+  --warning: #DF974F;
+  --warning-bg: rgba(223, 151, 79, 0.14);
+  --danger: #E27268;
+  --danger-bg: rgba(226, 114, 104, 0.14);
+  --accent-ring: #58B885;
+  --accent-strength: #6FA6DE;
+  --accent-orange: #DF974F;
+  --accent-volume: #E27268;
+  --accent-rpe: #DF974F;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.32);
 }

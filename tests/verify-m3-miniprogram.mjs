@@ -41,9 +41,31 @@ function auditProject() {
     for (const key of keys) assert.ok(themes[theme][key], theme + ' ' + key);
   }
   const css = read('app.wxss');
+  const webTheme = read('../web-coach/theme.css');
   assert.match(css, /prefers-color-scheme:\s*dark/);
-  for (const [declaration] of read('../web-coach/theme.css').matchAll(/--[\w-]+:[^;]+;/g)) {
-    assert.ok(css.includes(declaration), declaration);
+  assert.doesNotMatch(css, /--bg-canvas:\s*#000000\b|#AF52DE|#BF5AF2|--accent-recovery/i);
+  assert.doesNotMatch(webTheme, /--bg-canvas:\s*#000000\b|#AF52DE|#BF5AF2|--accent-recovery/i);
+  for (const token of [
+    '--bg-canvas: #F2F2F7;',
+    '--bg-canvas: #0D0F12;',
+    '--bg-card: #161A20;',
+    '--data-emerald:',
+    '--data-cyan:',
+    '--data-indigo:',
+    '--data-amber:',
+    '--alert-danger:',
+  ]) {
+    assert.ok(css.includes(token), 'miniprogram/app.wxss 缺少 ' + token);
+  }
+  for (const token of [
+    '--bg-canvas: #F5F4F0;',
+    '--bg-canvas: #131311;',
+    '--bg-card: #FFFFFF;',
+    '--bg-card: #1B1B18;',
+    '--bg-sidebar: #ECEAE3;',
+    '--ink-btn: #1D1C19;',
+  ]) {
+    assert.ok(webTheme.includes(token), 'web-coach/theme.css 缺少 ' + token);
   }
   for (const file of ['app.ts', 'typings/wx.d.ts', 'utils/types.ts', 'utils/strength-calc.ts']) {
     assert.ok(read(file).trim());

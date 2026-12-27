@@ -7,6 +7,69 @@ import { Transform } from 'node:stream';
 
 const execute = promisify(execFile);
 const jobs = new Map();
+
+// Only complete, approved pairs for built-in exercises are publicly addressable.
+export function openExerciseMedia(dataDir, catalog) {
+  const dir = path.join(dataDir, 'exercise-media');
+  const files = new Map();
+  const index = {};
+  const ids = new Set(catalog.map(row => row.id));
+  const names = new Set(fs.existsSync(dir)
+    ? fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isFile()).map(entry => entry.name)
+    : []);
+  for (const name of names) {
+    const match = /^(ready-ex-\d+)\.([a-f0-9]{16})\.mp4$/.exec(name);
+    if (!match || !ids.has(match[1])) continue;
+    const stem = name.slice(0, -4);
+    if (!names.has(stem + '.webp')) continue;
+    const prefix = '/exercise-media/' + stem;
+    if (index[match[1]]) throw Error('重复的已审核视频 ' + match[1]);
+    index[match[1]] = prefix;
+    for (const ext of ['.mp4', '.webp']) {
+      files.set(prefix + ext, path.join(dir, stem + ext));
+    }
+  }
+  return { index, files };
+}
+
+export async function serveExerciseMedia(media, pathname, req, res) {
+  if (pathname === '/exercise-media/index.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=60' });
+    res.end(JSON.stringify(media.index));
+    return;
+  }
+  const file = media.files.get(pathname);
+  if (!file) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  const { size } = await fs.promises.stat(file);
+  const range = req.headers.range;
+  let start = 0;
+  let end = size - 1;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match) {
+      start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+      if (match[1] && match[2]) end = Math.min(end, Number(match[2]));
+    }
+    if (!match || start > end) {
+      res.writeHead(416, { 'Content-Range': 'bytes */' + size });
+      res.end();
+      return;
+    }
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  }
+  res.writeHead(range ? 206 : 200, {
+    'Content-Type': file.endsWith('.mp4') ? 'video/mp4' : 'image/webp',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Accept-Ranges': 'bytes',
+    'Content-Length': end - start + 1,
+  });
+  if (req.method === 'HEAD') res.end();
+  else await pipeline(fs.createReadStream(file, { start, end }), res);
+}
 const packaged = 'D:/software/jianying/JianyingPro/11.2.0.14339/ffmpeg.exe';
 
 function resolveFfmpegPath() {

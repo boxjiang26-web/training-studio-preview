@@ -51,17 +51,29 @@ export function Modal({
   title,
   close,
   variant = 'dialog',
+  closeLabel = '关闭',
   children,
 }: {
   title: string;
   close: () => void;
   variant?: 'dialog' | 'drawer';
+  closeLabel?: string;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     ref.current?.showModal();
+    return () => {
+      const trigger = triggerRef.current;
+      if (trigger && trigger.isConnected) {
+        requestAnimationFrame(() => trigger.focus());
+      }
+    };
   }, []);
+
   return (
     <dialog
       className={variant === 'drawer' ? 'desk drawer' : 'desk'}
@@ -71,9 +83,9 @@ export function Modal({
     >
       <div className="deskhead">
         <h2>{title}</h2>
-        <button type="button" className="alt icon-only-btn" aria-label="关闭" onClick={close}>
+        <button type="button" className="alt icon-only-btn" aria-label={closeLabel} onClick={close}>
           <IconClose size={16} />
-          <span>关闭</span>
+          <span>{closeLabel}</span>
         </button>
       </div>
       {children}

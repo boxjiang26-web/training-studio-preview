@@ -224,14 +224,20 @@ export function useDraftSession(options: DraftOptions) {
   return session;
 }
 
-export function DraftStatus({ session }: { session: DraftSession }) {
+export function DraftStatus({ session, targetLabel }: { session: DraftSession; targetLabel?: string }) {
   const { dirty, saving, error, message } = useSyncExternalStore(session.subscribe, session.read);
   if (error) {
     return (
       <div role="alert" className="draft-error">
-        {dirty && '草稿未保存 · '}{error}
-        {dirty && <button onClick={() => void session.flush()}>重试保存</button>}
-        <button className="alt" onClick={() => void session.reload()}>载入最新版本</button>
+        <span>{dirty && '草稿未保存 · '}{error}</span>
+        <div className="inline-actions">
+          {dirty && (
+            <button type="button" onClick={() => void session.flush()}>
+              {targetLabel ? `重试保存「${targetLabel}」` : '重试保存'}
+            </button>
+          )}
+          <button type="button" className="alt" onClick={() => void session.reload()}>载入最新版本</button>
+        </div>
       </div>
     );
   }

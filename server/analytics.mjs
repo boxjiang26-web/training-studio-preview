@@ -6,6 +6,7 @@ import {
 } from '../shared/strength-calc.ts';
 import {
   accumulateMuscles, checkDay, compareMuscles, decodeSession, plannedSetsFor, sessionBests, shift,
+  completedTargetSetsFor,
 } from './training-metrics.mjs';
 import { recordPriority, trainingLoad, trainingSession } from './synthesis.mjs';
 import { check } from './auth.mjs';
@@ -191,8 +192,8 @@ function divergenceTracker(student, readiness, alerts) {
       previous.set(key, reps);
     }
     if (!assessment) return;
-    const sets = row.sets.flat();
-    const completion = sets.length ? sets.filter(Boolean).length / sets.length : 0;
+    const planned = plannedSetsFor(row.kind, items);
+    const completion = planned ? completedTargetSetsFor(row.kind, items, row.sets) / planned : 0;
     const pr = changes.some(record => record.previous != null);
     const { score } = assessment;
     const { rpe } = row;
@@ -259,11 +260,8 @@ export async function computeStudentAnalytics(db, studentRow, range, referenceDa
     const week = getIsoWeekBounds(day).weekStart;
     weeks.set(week, (weeks.get(week) ?? 0) + 1);
     if (day >= weekStart) {
-      sets.forEach((entries, index) => {
-        const count = entries.filter(Boolean).length;
-        completedSets += count;
-        if (row.kind === 'scheduled' && !items[index].adHoc) completedTargets += count;
-      });
+      completedSets += sets.reduce((total, entries) => total + entries.filter(Boolean).length, 0);
+      completedTargets += completedTargetSetsFor(row.kind, items, sets);
     }
     const bests = sessionBests(items, logs, sets);
     track(session, recordChanges(records, bests, day));

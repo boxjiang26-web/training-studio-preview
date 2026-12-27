@@ -2,6 +2,7 @@
   "dependencies": {
     "@playwright/test": "^1.65.1",
     "esbuild": "^0.28.2",
+    "gsap": "^3.15.1",
     "jspdf": "^4.2.1",
     "pg": "^8.16.3",
     "react": "^19.3.1",
@@ -22,6 +23,7 @@
     "verify:all": "node tests/verify-all.mjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2"

@@ -13,6 +13,7 @@ import {
 import { normalizeStudentProfile, decodeJson as decode } from './profile-pain.mjs';
 import { profileRevision, requirePrimaryCoach, requireStudent, visibleStudents } from './scope.mjs';
 import { checkDay, computeStudentAnalytics, computeCoachOverview, plannedSetsFor } from './analytics.mjs';
+import { completedTargetSetsFor } from './training-metrics.mjs';
 import { aliasMaps, canonicalItems, canonicalTests, handleAliases } from './aliases.mjs';
 import { stageSummary } from './stage-summary.mjs';
 import { computeTrainingSynthesis } from './synthesis.mjs';
@@ -267,7 +268,7 @@ export async function coachTools(db, route, body, url, post, session) {
         day: p.day,
         kind: p.kind,
         total: plannedSetsFor(p.kind, items),
-        done: p.sets ? decode(p.sets).flat().filter(Boolean).length : 0,
+        done: completedTargetSetsFor(p.kind, items, decode(p.sets)),
         completed: p.sets != null,
         rpe: p.rpe,
         volumeKg,
@@ -485,19 +486,20 @@ export async function coachTools(db, route, body, url, post, session) {
       first,
       last,
     );
-    const rows = records.map((r) => ({
-      name: r.name,
-      student: r.owner,
-      day: r.day,
-      exercises: decode(r.items)
-        .map((x) => x.name)
-        .join('、'),
-      planned: plannedSetsFor(r.kind, decode(r.items)),
-      done: r.sets ? decode(r.sets).flat().filter(Boolean).length : 0,
-      completed: r.sets != null,
-      rpe: r.rpe,
-      note: r.note,
-    }));
+    const rows = records.map((r) => {
+      const items = decode(r.items);
+      return {
+        name: r.name,
+        student: r.owner,
+        day: r.day,
+        exercises: items.map(item => item.name).join('、'),
+        planned: plannedSetsFor(r.kind, items),
+        done: completedTargetSetsFor(r.kind, items, decode(r.sets)),
+        completed: r.sets != null,
+        rpe: r.rpe,
+        note: r.note,
+      };
+    });
     const ratings = rows.filter((r) => r.rpe != null);
     return {
       first,

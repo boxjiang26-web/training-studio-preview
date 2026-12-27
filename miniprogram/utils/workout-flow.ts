@@ -13,6 +13,10 @@ function grouped(item: ExerciseItem): boolean {
   return Boolean(item.groupId && (item.method === 'superset' || item.method === 'compound'));
 }
 
+export function isExtraSet(item: ExerciseItem, set: number): boolean {
+  return Boolean(!item.adHoc && item.plannedSets != null && set >= item.plannedSets);
+}
+
 // Only adjacent members participate. A shorter exercise drops out of later rounds.
 function sequence(items: ExerciseItem[]): Turn[] {
   const turns: Turn[] = [];
@@ -40,12 +44,22 @@ function same(a: Position, b: Position): boolean {
   return a.exercise === b.exercise && a.set === b.set;
 }
 
+export function clampPosition(items: ExerciseItem[], logs: SetLogEntry[][], position: Position): Position {
+  if (!items.length || !logs.length) return { exercise: 0, set: 0 };
+  const exercise = Math.max(0, Math.min(items.length - 1, position.exercise));
+  const row = logs[exercise] ?? [];
+  const set = row.length ? Math.max(0, Math.min(row.length - 1, position.set)) : 0;
+  return { exercise, set };
+}
+
 export function nextTurn(items: ExerciseItem[], logs: SetLogEntry[][], after?: Position): Position | null {
   const turns = sequence(items);
-  const start = after ? turns.findIndex(turn => same(turn, after)) + 1 : 0;
+  if (!turns.length) return null;
+  const found = after ? turns.findIndex(turn => same(turn, after)) : -1;
+  const start = found >= 0 ? found + 1 : 0;
   for (let index = 0; index < turns.length; index++) {
     const { exercise, set } = turns[(start + index) % turns.length];
-    if (!logs[exercise][set].done) return { exercise, set };
+    if (logs[exercise]?.[set] && !logs[exercise][set].done) return { exercise, set };
   }
   return null;
 }
@@ -55,11 +69,11 @@ export function restAfter(items: ExerciseItem[], logs: SetLogEntry[][], position
   if (!turn) return 0;
   const { exercise, set, start, end } = turn;
   const item = items[exercise];
-  if (item.method === 'drop' && logs[exercise].some(entry => !entry.done)) return 0;
+  if (item.method === 'drop' && (logs[exercise] ?? []).some(entry => !entry.done)) return 0;
   if (grouped(item)) {
     let rest = items[start].restSec ?? 0;
     for (let member = start; member < end; member++) {
-      const entry = logs[member][set];
+      const entry = logs[member]?.[set];
       if (!entry) continue;
       if (!entry.done) return 0;
       rest = items[member].restSec ?? rest;
@@ -70,6 +84,8 @@ export function restAfter(items: ExerciseItem[], logs: SetLogEntry[][], position
 }
 
 function targetText(item: ExerciseItem, set: number): string {
+  if (item.adHoc) return '临场记录 · 无预设目标';
+  if (isExtraSet(item, set)) return '现场加练 · 无预设目标';
   const target = item.setTargets?.[set] ?? item;
   const bodyweight = item.loadUnit === '自重' || (!item.loadUnit && target.load == null);
   const load = bodyweight ? '自重' :
@@ -86,7 +102,7 @@ export function workoutSummary(items: ExerciseItem[], logs: SetLogEntry[][]) {
   const entries = logs.flat();
   const completed = entries.filter(entry => entry.done).length;
   const directory = items.map((item, exercise) => {
-    const row = logs[exercise];
+    const row = logs[exercise] ?? [];
     const pending = row.findIndex(entry => !entry.done);
     const tags = formatPrescriptionTags({
       ...item,
@@ -94,6 +110,7 @@ export function workoutSummary(items: ExerciseItem[], logs: SetLogEntry[][]) {
       targetRpe: null,
       restSec: grouped(item) || item.method === 'drop' ? null : item.restSec,
     });
+    if (item.adHoc) tags.unshift('临场');
     if (item.method === 'drop') tags.push('连续完成');
     if (grouped(item)) tags.push('每轮后休息');
     return {
@@ -104,7 +121,8 @@ export function workoutSummary(items: ExerciseItem[], logs: SetLogEntry[][]) {
         done: entry.done,
         target: targetText(item, set),
         label: roundLabel(item, set),
-        warmup: Boolean(item.setTargets?.[set].warmup),
+        warmup: Boolean(!isExtraSet(item, set) && item.setTargets?.[set]?.warmup),
+        extra: isExtraSet(item, set),
       })),
     };
   });
@@ -118,32 +136,38 @@ export function workoutSummary(items: ExerciseItem[], logs: SetLogEntry[][]) {
 }
 
 export function focusDetails(items: ExerciseItem[], logs: SetLogEntry[][], position: Position) {
-  const { exercise, set } = position;
-  const next = nextTurn(items, logs, position);
+  const safe = clampPosition(items, logs, position);
+  const { exercise, set } = safe;
+  const next = nextTurn(items, logs, safe);
   return {
     exercise,
     set,
     entry: logs[exercise]?.[set] ?? null,
-    nextLabel: next && !same(next, position)
+    nextLabel: next && !same(next, safe)
       ? items[next.exercise].name + ' · ' + roundLabel(items[next.exercise], next.set)
       : '',
   };
 }
 
 export function differences(items: ExerciseItem[], local: SetLogEntry[][], cloud: SetLogEntry[][]): string[] {
-  function describe(entry: SetLogEntry, unit: string): string {
+  if (local.length !== items.length || cloud.length !== items.length) return [];
+  function describe(entry: SetLogEntry | undefined, unit: string): string {
+    if (!entry) return '—';
     const load = entry.weight == null ? '' : entry.weight + entry.unit + ' × ';
     return (entry.done ? '✓ ' : '未完成 ') + load + (entry.reps ?? '—') + unit;
   }
   const changes: string[] = [];
   items.forEach((item, index) => {
-    local[index].forEach((entry, set) => {
-      const here = describe(entry, item.unit);
-      const there = describe(cloud[index][set], item.unit);
+    const localRow = local[index] ?? [];
+    const cloudRow = cloud[index] ?? [];
+    const count = Math.min(localRow.length, cloudRow.length);
+    for (let set = 0; set < count; set++) {
+      const here = describe(localRow[set], item.unit);
+      const there = describe(cloudRow[set], item.unit);
       if (here !== there) {
         changes.push(item.name + ' ' + roundLabel(item, set) + ' · 本机 ' + here + ' / 云端 ' + there);
       }
-    });
+    }
   });
   return changes;
 }
