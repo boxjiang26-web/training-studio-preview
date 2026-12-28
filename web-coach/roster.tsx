@@ -62,7 +62,15 @@ export function Roster({ students, sid, query, setQuery, choose }: RosterProps) 
               >
                 <span>
                   <b>{name}</b>
-                  {student.isSubstitute && <small>代课</small>}
+                  {(student.profile?.goalTags ?? []).map((tag) => (
+                    <span key={tag} className="goal-tag-chip">{tag}</span>
+                  ))}
+                  {student.profile?.primaryGoal && (
+                    <small className="goal-note-inline" title={student.profile.primaryGoal}>
+                      {student.profile.primaryGoal}
+                    </small>
+                  )}
+                  {student.isSubstitute && <small>协管</small>}
                   {student.profile?.isMinor && <small>未成年</small>}
                 </span>
                 {student.id === sid ? <IconCheck size={18} /> : <small>{student.coachName}</small>}
@@ -77,7 +85,7 @@ export function Roster({ students, sid, query, setQuery, choose }: RosterProps) 
           {choices.map(({ student, name }) => (
             <option key={student.id} value={student.id}>
               {name}
-              {student.isSubstitute ? '（代课）' : ''}
+              {student.isSubstitute ? '（协管）' : ''}
             </option>
           ))}
         </select>

@@ -10,6 +10,174 @@
   margin-bottom: 14rpx;
 }
 
+/* Stage Summary on Student Homepage */
+.stage-card {
+  padding: 28rpx 26rpx;
+}
+
+.stage-empty {
+  padding: 22rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 25rpx;
+  line-height: 1.55;
+}
+
+.baseline {
+  align-items: baseline;
+}
+
+.stage-big {
+  font-size: 46rpx;
+  font-weight: 700;
+  letter-spacing: -1rpx;
+  color: var(--text-primary);
+}
+
+.stage-pct {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--data-emerald);
+}
+
+.stage-bar-track {
+  margin-top: 12rpx;
+  height: 14rpx;
+  border-radius: 999rpx;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.stage-bar-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: var(--data-emerald);
+}
+
+.stage-facts {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+}
+
+.stage-label {
+  margin-top: 24rpx;
+  margin-bottom: 10rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 16rpx 18rpx;
+  margin-bottom: 10rpx;
+  border-radius: 16rpx;
+  background: var(--bg-elevated);
+}
+
+.stage-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stage-sub {
+  margin-top: 4rpx;
+  font-size: 21rpx;
+}
+
+.stage-right {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.stage-before {
+  font-size: 22rpx;
+  color: var(--text-secondary);
+}
+
+.stage-after {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.stage-delta {
+  padding: 4rpx 10rpx;
+  border-radius: 10rpx;
+  font-size: 21rpx;
+  font-weight: 600;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+
+.stage-delta.good {
+  background: var(--tint-em);
+  color: var(--data-emerald);
+}
+
+/* Student Bookings Card */
+.booking-drawer {
+  padding: 22rpx;
+  border-radius: 20rpx;
+  background: var(--bg-elevated);
+  border: 1rpx solid var(--border-subtle);
+}
+
+.booking-error {
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  background: var(--tint-danger);
+  color: var(--alert-danger);
+  font-size: 24rpx;
+}
+
+.sb-row {
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--border-subtle);
+}
+
+.sb-time-wrap {
+  gap: 10rpx;
+  align-items: baseline;
+}
+
+.sb-day {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sb-time {
+  font-size: 28rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.sb-meta {
+  margin-top: 6rpx;
+  font-size: 23rpx;
+}
+
+.sb-actions {
+  gap: 12rpx;
+}
+
+.chip-btn {
+  padding: 10rpx 20rpx;
+  min-height: 60rpx;
+  font-size: 24rpx;
+  border-radius: 16rpx;
+}
+
 .details {
   padding-left: 20rpx;
 }

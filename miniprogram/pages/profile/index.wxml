@@ -63,8 +63,13 @@
           <view class="field"><text>{{form.trainingLevel || '未填写'}}</text><view class="ico ico-sm ico-chevron-right"></view></view>
         </picker>
       </view>
-      <view class="caption">核心目标</view>
-      <input value="{{form.primaryGoal}}" data-key="primaryGoal" maxlength="200" disabled="{{busy}}" bindinput="edit" placeholder="例如提高下肢力量" />
+      <view wx:if="{{me.profile && (me.profile.goalTags.length || me.profile.primaryGoal)}}" class="goal-readonly space">
+        <view class="muted">教练设定训练目标</view>
+        <view class="wrap goal-tags-row space-sm">
+          <text wx:for="{{me.profile.goalTags}}" wx:key="*this" class="pill green">{{item}}</text>
+          <text wx:if="{{me.profile.primaryGoal}}" class="goal-readonly-note">{{me.profile.primaryGoal}}</text>
+        </view>
+      </view>
       <view class="caption">伤病与禁忌部位</view>
       <input value="{{form.injuryTags}}" data-key="injuryTags" maxlength="300" disabled="{{busy}}" bindinput="edit" placeholder="多个部位用顿号分隔" />
       <textarea class="space-sm" value="{{form.injuryNotes}}" data-key="injuryNotes" maxlength="500" disabled="{{busy}}" bindinput="edit" placeholder="伤病与禁忌说明（选填）" />

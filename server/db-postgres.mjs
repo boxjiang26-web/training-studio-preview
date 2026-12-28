@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { schema, databaseOps } from './schema.mjs';
+import { schema, databaseOps, backfillFeedbackAttributionsSql } from './schema.mjs';
 
 const { Pool } = pg;
 
@@ -103,6 +103,7 @@ export function postgresInitialization() {
       END IF;
     END
     $$;
+    ${backfillFeedbackAttributionsSql()}
     COMMIT;
   `;
 }

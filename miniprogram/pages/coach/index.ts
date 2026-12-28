@@ -1,4 +1,14 @@
-import { buildWeekDays, errorText, formatLocalDate, notify, shiftDay } from '../../utils/format';
+import {
+  BOOKING_DURATIONS,
+  buildWeekDays,
+  errorText,
+  formatLocalDate,
+  formatLocalMonth,
+  GOAL_TAGS,
+  notify,
+  shiftDay,
+  shiftMonth,
+} from '../../utils/format';
 import {
   createInitialSetLogs,
   formatPrescriptionTags,
@@ -20,8 +30,10 @@ import type {
   AdHocSaveResponse,
   AnalyticsResponse,
   BindCode,
+  BookingDuration,
   CalendarDay,
   CalendarResponse,
+  CoachBooking,
   CoachCatalogItem,
   CoachOverviewResponse,
   DayState,
@@ -32,6 +44,7 @@ import type {
   LoadUnit,
   MobileCoachRosterResponse,
   ReportRecipient,
+  SessionStatsResponse,
   SetLogEntry,
   SetLogUnit,
   TrainingCycle,
@@ -54,7 +67,10 @@ import {
 } from './api';
 import {
   adjustDraftSets,
+  buildBookingViews,
+  buildCoachCylinderBars,
   buildEditorialReport,
+  buildMonthlyBars,
   buildWeightTexts,
   describeSetTarget,
   formatOverviewPrs,
@@ -67,11 +83,14 @@ import {
   validateDraftItemsStrict,
 } from './helpers';
 import type {
+  CoachBookingView,
+  CoachCylinderBarView,
   CoachTab,
   DraftItemView,
   EditorialReportView,
   Field,
   Learner,
+  MonthlyBarView,
   OverviewPrView,
   Position,
   ReportRange,
@@ -119,10 +138,19 @@ interface FocusExerciseChip {
   allDone: boolean;
 }
 
-const TAB_ORDER: CoachTab[] = ['floor', 'overview', 'library', 'manage'];
+const TAB_ORDER: CoachTab[] = ['floor', 'overview', 'report', 'manage'];
 const SUB_TAB_ORDER: StudentSubTab[] = ['execute', 'plan', 'report'];
 const RANGE_ORDER: ReportRange[] = ['week', 'biweek', 'month', 'custom'];
 const DRAFT_DEBOUNCE_MS = 600;
+
+function buildGoalTagOptions(selected: string[]): Array<{ tag: string; selected: boolean }> {
+  const set = new Set(selected);
+  return GOAL_TAGS.map(tag => ({ tag, selected: set.has(tag) }));
+}
+
+function makeClientRequestId(): string {
+  return `bk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function syncLabelFor(status: SyncStatus): string {
   if (status === 'syncing' || status === 'pending') return '同步中…';
@@ -234,7 +262,25 @@ Page({
     editGoal: '3',
     editWeight: '',
     editMinor: false,
+    editGoalTags: [] as string[],
+    editGoalTagOptions: buildGoalTagOptions([]),
+    editPrimaryGoal: '',
     substituteOptions: [] as Array<{ id: number; displayName: string; selected: boolean }>,
+    // V2.9 Course Bookings (floor tab)
+    dayBookings: [] as CoachBookingView[],
+    bookingFormOpen: false,
+    bookingEditId: '',
+    bookingEditRev: 0,
+    bookingStudentNames: [] as string[],
+    bookingStudentIndex: 0,
+    bookingCoachIndex: 0,
+    bookingDay: '',
+    bookingStartTime: '10:00',
+    bookingDuration: 60 as BookingDuration,
+    bookingDurations: [...BOOKING_DURATIONS] as BookingDuration[],
+    bookingNote: '',
+    bookingError: '',
+    bookingBusy: false,
     // Floor quick actions & legacy ad-hoc compatibility fields
     highlightsOpen: false,
     highlightsDayLabel: '',
@@ -262,6 +308,15 @@ Page({
     painAlertViews: [] as OverviewAlertView[],
     churnDays: 7 as 7 | 14 | 30,
     showAllPrs: false,
+    statsMonth: '',
+    sessionStats: null as SessionStatsResponse | null,
+    coachCylinderBars: [] as CoachCylinderBarView[],
+    monthlyBars: [] as MonthlyBarView[],
+    // Top-level Stage Summary tab (replaces old template tab)
+    reportStudentId: 0,
+    reportStudentNames: [] as string[],
+    reportStudentIndex: 0,
+    reportSelectedStudent: null as Learner | null,
     // Plan / Lossless Draft editor sub-tab with independent auto-save queue
     weekDays: [] as Array<ReturnType<typeof buildWeekDays>[number] & { dirty?: boolean }>,
     draftItems: [] as DraftItemView[],
@@ -341,6 +396,10 @@ Page({
   draftAckSeq: 0,
   draftDebounceTimer: null as ReturnType<typeof setTimeout> | null,
   draftWritePromise: null as Promise<boolean> | null,
+  statsRequestSeq: 0,
+  bookingsRequestSeq: 0,
+  reportRequestSeq: 0,
+  bookingPendingRequestId: '',
 
   ensureSyncStore(): CoachSyncStore {
     if (!this.syncStore) {
@@ -491,6 +550,8 @@ Page({
     this.setData({
       day: today,
       todayDate: today,
+      bookingDay: today,
+      statsMonth: formatLocalMonth(),
       distDay: today,
       copyFromDay: shiftDay(today, -1),
       reportCustomStart: shiftDay(today, -29),
@@ -524,6 +585,10 @@ Page({
     this.cancelDraftTimer();
     this.draftEditSeq = 0;
     this.draftAckSeq = 0;
+    this.statsRequestSeq++;
+    this.bookingsRequestSeq++;
+    this.reportRequestSeq++;
+    this.bookingPendingRequestId = '';
     this.syncStore?.clearAll();
     this.setData({
       tab: 'floor', tabIndex: 0, subTab: 'execute', subTabIndex: 0,
@@ -539,7 +604,13 @@ Page({
       restRemaining: 0, restText: '', restPaused: false, setTimerRemaining: 0, setTimerText: '',
       pickerOpen: false, pickerQuery: '', pickerSelected: [], pickerMatches: [], pickerCanUseFreeText: false, pickerFreeMuscle: '',
       highlightsOpen: false, adhocOpen: false, adhocQueue: [], testOpen: false, settingsOpen: false,
+      editGoalTags: [], editGoalTagOptions: buildGoalTagOptions([]), editPrimaryGoal: '',
+      dayBookings: [], bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0,
+      bookingStudentNames: [], bookingStudentIndex: 0, bookingCoachIndex: 0,
+      bookingNote: '', bookingError: '', bookingBusy: false,
       overview: null, overviewPrs: [], churnAlertViews: [], highRpeAlertViews: [], painAlertViews: [],
+      sessionStats: null, coachCylinderBars: [], monthlyBars: [],
+      reportStudentId: 0, reportStudentNames: [], reportStudentIndex: 0, reportSelectedStudent: null,
       analytics: null, synthesis: null, editorial: null, reportNote: '', includeMuscles: false, posterOpen: false,
       draftItems: [], draftDirty: false, draftStatus: '', draftStatusTone: 'muted',
       staffList: [], templates: [], teams: [],
@@ -660,6 +731,10 @@ Page({
     this.draftEditSeq = 0;
     this.draftAckSeq = 0;
     this.rebuildCatalogIndex(roster, []);
+    const studentNames = roster.students.map(s => s.name);
+    const prevReportId = this.data.reportStudentId;
+    const reportStudent = roster.students.find(s => s.id === prevReportId) ?? roster.students[0] ?? null;
+    const reportStudentIndex = reportStudent ? Math.max(0, roster.students.findIndex(s => s.id === reportStudent.id)) : 0;
     this.setData({
       roster,
       isAdmin: roster.gymRole === 'gym_admin',
@@ -670,6 +745,13 @@ Page({
       coachFilterIndex: filterIdx,
       coachFilterNames,
       assignCoachNames,
+      bookingStudentNames: studentNames,
+      bookingStudentIndex: this.data.bookingStudentIndex < studentNames.length ? this.data.bookingStudentIndex : 0,
+      bookingDay: this.data.day || this.data.todayDate,
+      reportStudentId: reportStudent?.id ?? 0,
+      reportStudentNames: studentNames,
+      reportStudentIndex,
+      reportSelectedStudent: reportStudent,
       reassignStudentNames: roster.students.map(s => `${s.name}（${s.coachName}）`),
       distStudentOptions,
       gyms: roster.memberships.map(member => member.gym.name),
@@ -684,6 +766,191 @@ Page({
       addMoveMatches: (roster.moves ?? []).slice(0, 16),
       addMoveCanCreate: false,
     });
+    await this.loadDayBookings(this.data.day, roster.students);
+  },
+
+  async loadDayBookings(targetDay?: string, studentsOverride?: Learner[]) {
+    const day = targetDay || this.data.day || this.data.todayDate;
+    const seq = ++this.bookingsRequestSeq;
+    try {
+      const res = await coachRequest<{ bookings: CoachBooking[] }>(`bookings?day=${day}`);
+      if (seq !== this.bookingsRequestSeq) return;
+      const students = studentsOverride ?? this.data.roster?.students ?? [];
+      this.setData({ dayBookings: buildBookingViews(res.bookings ?? [], students) });
+    } catch {
+      if (seq === this.bookingsRequestSeq) this.setData({ dayBookings: [] });
+    }
+  },
+
+  toggleBookingForm() {
+    const next = !this.data.bookingFormOpen;
+    if (!next) {
+      this.setData({ bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0, bookingError: '' });
+      return;
+    }
+    this.bookingPendingRequestId = makeClientRequestId();
+    const students = this.data.roster?.students ?? [];
+    const coaches = this.data.roster?.coaches ?? [];
+    const defaultStu = students[0];
+    const defaultCoachIdx = defaultStu
+      ? Math.max(0, coaches.findIndex(c => c.id === defaultStu.coachUserId))
+      : 0;
+    this.setData({
+      bookingFormOpen: true,
+      newStudentOpen: false,
+      bookingEditId: '',
+      bookingEditRev: 0,
+      bookingStudentIndex: 0,
+      bookingCoachIndex: defaultCoachIdx,
+      bookingDay: this.data.day || this.data.todayDate,
+      bookingStartTime: '10:00',
+      bookingDuration: 60,
+      bookingNote: '',
+      bookingError: '',
+    });
+  },
+
+  openEditBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
+    if (!target) return;
+    const students = this.data.roster?.students ?? [];
+    const coaches = this.data.roster?.coaches ?? [];
+    this.setData({
+      bookingFormOpen: true,
+      newStudentOpen: false,
+      bookingEditId: target.id,
+      bookingEditRev: target.rev,
+      bookingStudentIndex: Math.max(0, students.findIndex(s => s.id === target.studentId)),
+      bookingCoachIndex: Math.max(0, coaches.findIndex(c => c.id === target.coachUserId)),
+      bookingDay: target.day,
+      bookingStartTime: target.startTime,
+      bookingDuration: target.durationMin,
+      bookingNote: target.note || '',
+      bookingError: '',
+    });
+  },
+
+  pickBookingStudent(event: WechatMiniprogram.Input) {
+    const idx = Number(event.detail.value);
+    const student = this.data.roster?.students[idx];
+    const coaches = this.data.roster?.coaches ?? [];
+    const coachIdx = student ? Math.max(0, coaches.findIndex(c => c.id === student.coachUserId)) : this.data.bookingCoachIndex;
+    this.setData({ bookingStudentIndex: idx, bookingCoachIndex: coachIdx, bookingError: '' });
+  },
+
+  pickBookingCoach(event: WechatMiniprogram.Input) {
+    this.setData({ bookingCoachIndex: Number(event.detail.value), bookingError: '' });
+  },
+
+  pickBookingDay(event: WechatMiniprogram.Input) {
+    this.setData({ bookingDay: event.detail.value, bookingError: '' });
+  },
+
+  pickBookingTime(event: WechatMiniprogram.Input) {
+    this.setData({ bookingStartTime: event.detail.value, bookingError: '' });
+  },
+
+  pickBookingDuration(event: WechatMiniprogram.Tap<{ duration: number }>) {
+    this.setData({ bookingDuration: Number(event.currentTarget.dataset.duration) as BookingDuration, bookingError: '' });
+  },
+
+  submitBooking() {
+    if (this.data.bookingBusy) return;
+    const students = this.data.roster?.students ?? [];
+    const coaches = this.data.roster?.coaches ?? [];
+    const {
+      bookingEditId,
+      bookingEditRev,
+      bookingStudentIndex,
+      bookingCoachIndex,
+      bookingDay,
+      bookingStartTime,
+      bookingDuration,
+      bookingNote,
+      isAdmin,
+    } = this.data;
+    if (!bookingEditId && !students[bookingStudentIndex]) {
+      return this.setData({ bookingError: '请先新建并选择一位学员' });
+    }
+    this.setData({ bookingBusy: true, bookingError: '' });
+    void (async () => {
+      try {
+        if (bookingEditId) {
+          await coachRequest('bookings/update', {
+            id: bookingEditId,
+            rev: bookingEditRev,
+            day: bookingDay,
+            startTime: bookingStartTime,
+            durationMin: bookingDuration,
+            note: bookingNote.trim(),
+          });
+          vibrateLight();
+          notify('预约已改期');
+        } else {
+          const student = students[bookingStudentIndex];
+          const coach = isAdmin ? coaches[bookingCoachIndex] : undefined;
+          const clientRequestId = this.bookingPendingRequestId || makeClientRequestId();
+          this.bookingPendingRequestId = clientRequestId;
+          await coachRequest('bookings/create', {
+            student: student.id,
+            ...(coach ? { coachUserId: coach.id } : {}),
+            day: bookingDay,
+            startTime: bookingStartTime,
+            durationMin: bookingDuration,
+            note: bookingNote.trim(),
+            clientRequestId,
+          });
+          this.bookingPendingRequestId = '';
+          vibrateLight();
+          notify('预约课程已创建');
+        }
+        this.setData({ bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0, bookingError: '', bookingNote: '' });
+        await this.loadDayBookings(this.data.day);
+      } catch (err) {
+        this.setData({ bookingError: errorText(err) });
+      } finally {
+        this.setData({ bookingBusy: false });
+      }
+    })();
+  },
+
+  completeBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
+    if (!target || target.status !== 'booked') return;
+    void this.run(async () => {
+      if (!await confirmAction(`确认将「${target.studentName} ${target.timeRange}」标记为已完成？`)) return;
+      await coachRequest('bookings/update', { id: target.id, rev: target.rev, status: 'completed' });
+      vibrateLight();
+      await this.loadDayBookings(this.data.day);
+      notify('已标记完成');
+    });
+  },
+
+  cancelBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
+    if (!target || target.status !== 'booked') return;
+    void this.run(async () => {
+      if (!await confirmAction(`确认取消「${target.studentName} ${target.timeRange}」的预约？`)) return;
+      await coachRequest('bookings/cancel', { id: target.id, rev: target.rev });
+      await this.loadDayBookings(this.data.day);
+      notify('已取消预约');
+    });
+  },
+
+  startBookedLesson(event: WechatMiniprogram.Tap<{ studentId: number; day: string }>) {
+    const studentId = Number(event.currentTarget.dataset.studentId);
+    const targetDay = event.currentTarget.dataset.day || this.data.day;
+    const learner = this.data.roster?.students.find(s => s.id === studentId);
+    if (!learner) return notify('未在当前名单中找到该学员');
+    this.setData({
+      day: targetDay,
+      subTab: 'execute',
+      subTabIndex: 0,
+      bookingFormOpen: false,
+      bindCode: '', adhocOpen: false, pickerOpen: false, testOpen: false, settingsOpen: false,
+      reportNote: '', includeMuscles: false, posterOpen: false, synthesis: null, editorial: null,
+    });
+    void this.run(() => this.loadDay(learner));
   },
 
   async ensureCleanBeforeNavigate(): Promise<boolean> {
@@ -730,9 +997,68 @@ Page({
 
   activateTab(tab: CoachTab) {
     this.setData({ tab, tabIndex: Math.max(0, TAB_ORDER.indexOf(tab)), error: '' });
-    if (tab === 'overview') void this.run(() => this.loadOverview(this.data.churnDays));
-    if (tab === 'library') void this.run(() => this.loadResources());
-    if (tab === 'manage' && this.data.isAdmin) void this.run(() => this.loadStaff());
+    if (tab === 'floor') {
+      void this.loadDayBookings(this.data.day);
+    } else if (tab === 'overview') {
+      void this.run(async () => {
+        await Promise.all([
+          this.loadOverview(this.data.churnDays),
+          this.loadSessionStats(this.data.statsMonth),
+        ]);
+      });
+    } else if (tab === 'report') {
+      const students = this.data.roster?.students ?? [];
+      const preferredId = this.data.learner?.id || this.data.reportStudentId || students[0]?.id || 0;
+      const target = students.find(s => s.id === preferredId) ?? students[0] ?? null;
+      const idx = target ? Math.max(0, students.findIndex(s => s.id === target.id)) : 0;
+      this.setData({
+        reportStudentId: target?.id ?? 0,
+        reportStudentIndex: idx,
+        reportSelectedStudent: target,
+        posterOpen: false,
+      });
+      if (target) {
+        void this.run(() => this.loadTrendsAndReport(target.id, this.data.reportRange));
+      }
+    } else if (tab === 'manage' && this.data.isAdmin) {
+      void this.run(() => this.loadStaff());
+    }
+  },
+
+  async loadSessionStats(month?: string) {
+    const targetMonth = month || this.data.statsMonth || formatLocalMonth();
+    const seq = ++this.statsRequestSeq;
+    const stats = await coachRequest<SessionStatsResponse>(`session-stats?month=${targetMonth}`);
+    if (seq !== this.statsRequestSeq) return;
+    this.setData({
+      statsMonth: stats.month,
+      sessionStats: stats,
+      coachCylinderBars: stats.role === 'admin' ? buildCoachCylinderBars(stats.coaches ?? []) : [],
+      monthlyBars: buildMonthlyBars(stats.monthly ?? [], stats.month),
+    });
+  },
+
+  shiftStatsMonth(event: WechatMiniprogram.Tap<{ delta: number }>) {
+    const delta = Number(event.currentTarget.dataset.delta);
+    const nextMonth = shiftMonth(this.data.statsMonth || formatLocalMonth(), delta);
+    this.setData({ statsMonth: nextMonth });
+    void this.run(() => this.loadSessionStats(nextMonth));
+  },
+
+  pickReportStudent(event: WechatMiniprogram.Input) {
+    const idx = Number(event.detail.value);
+    const student = this.data.roster?.students[idx];
+    if (!student) return;
+    this.setData({
+      reportStudentId: student.id,
+      reportStudentIndex: idx,
+      reportSelectedStudent: student,
+      posterOpen: false,
+      reportNote: '',
+      synthesis: null,
+      editorial: null,
+    });
+    void this.run(() => this.loadTrendsAndReport(student.id, this.data.reportRange));
   },
 
   // --- Overview Tab ---
@@ -1067,6 +1393,9 @@ Page({
       editGoal: String(learner.weeklyGoal ?? 3),
       editWeight: state.studentBodyWeightKg == null ? '' : String(state.studentBodyWeightKg),
       editMinor: Boolean(state.studentProfile?.isMinor ?? learner.isMinor),
+      editGoalTags: [...(state.studentProfile?.goalTags ?? learner.goalTags ?? [])],
+      editGoalTagOptions: buildGoalTagOptions(state.studentProfile?.goalTags ?? learner.goalTags ?? []),
+      editPrimaryGoal: state.studentProfile?.primaryGoal ?? learner.primaryGoal ?? '',
       substituteOptions,
       ...draftPatch,
     });
@@ -1189,9 +1518,16 @@ Page({
       this.draftEditSeq = 0;
       this.draftAckSeq = 0;
       this.setData({ draftDirty: false, draftStatus: '' });
-      if (this.data.tab === 'overview') await this.loadOverview(this.data.churnDays);
-      else if (this.data.tab === 'library') await this.loadResources();
-      else if (this.data.tab === 'manage' && this.data.isAdmin) await this.loadStaff();
+      if (this.data.tab === 'overview') {
+        await Promise.all([
+          this.loadOverview(this.data.churnDays),
+          this.loadSessionStats(this.data.statsMonth),
+        ]);
+      } else if (this.data.tab === 'report') {
+        const targetId = this.data.reportStudentId || this.data.learner?.id;
+        if (targetId) await this.loadTrendsAndReport(targetId, this.data.reportRange);
+        else await this.loadRoster();
+      } else if (this.data.tab === 'manage' && this.data.isAdmin) await this.loadStaff();
       else if (this.data.learner) {
         this.ensureSyncStore().invalidateStudent(this.data.learner.id, [this.data.day]);
         await this.loadDay(this.data.learner);
@@ -1875,6 +2211,21 @@ Page({
     this.setData({ editMinor: !this.data.editMinor });
   },
 
+  toggleEditGoalTag(event: WechatMiniprogram.Tap<{ tag: string }>) {
+    const tag = event.currentTarget.dataset.tag;
+    const current = this.data.editGoalTags;
+    if (current.includes(tag)) {
+      const next = current.filter(item => item !== tag);
+      this.setData({ editGoalTags: next, editGoalTagOptions: buildGoalTagOptions(next) });
+      return;
+    }
+    if (current.length >= 2) {
+      return notify('训练目标标签最多选 2 个');
+    }
+    const next = [...current, tag];
+    this.setData({ editGoalTags: next, editGoalTagOptions: buildGoalTagOptions(next) });
+  },
+
   toggleSubstitute(event: WechatMiniprogram.Tap<{ id: number }>) {
     const id = Number(event.currentTarget.dataset.id);
     this.setData({
@@ -1898,19 +2249,24 @@ Page({
     }
     void this.run(async () => {
       if (!await this.ensureCleanBeforeNavigate()) return;
-      await coachRequest('student/update', {
+      const updatedMeta = await coachRequest<{ profileRev?: number }>('student/update', {
         student: learner.id,
         name,
         weeklyGoal,
         profileRev: learner.profileRev,
       });
+      const existingProfile = this.data.state?.studentProfile;
       await coachRequest('profile', {
         student: learner.id,
         weeklyGoal,
+        rev: updatedMeta.profileRev ?? learner.profileRev,
         profile: {
+          ...(existingProfile ?? {}),
           weightKg,
           isMinor: this.data.editMinor,
           reportRecipient: this.data.editMinor ? 'guardian' : '',
+          goalTags: this.data.editGoalTags,
+          primaryGoal: this.data.editPrimaryGoal.trim(),
         },
       });
       if (!learner.isSubstitute && this.data.substituteOptions.length) {
@@ -2379,8 +2735,15 @@ Page({
     });
   },
 
-  // --- Editorial Trends & WYSIWYG Report Sub-Tab ---
+  // --- Editorial Trends & WYSIWYG Report (Shared by Top-level Report Tab & Student Sub-Tab) ---
+  activeReportStudentId(): number {
+    return this.data.tab === 'report'
+      ? this.data.reportStudentId
+      : (this.data.learner?.id ?? this.data.reportStudentId);
+  },
+
   async loadTrendsAndReport(studentId: number, range: ReportRange) {
+    const seq = ++this.reportRequestSeq;
     const refDay = this.data.todayDate || this.data.day;
     const { start, end, analyticsRange } = rangeDatesFor(
       refDay,
@@ -2392,6 +2755,7 @@ Page({
       coachRequest<AnalyticsResponse>(`analytics?student=${studentId}&range=${analyticsRange}&day=${end}`),
       coachRequest<TrainingSynthesisResponse>(`synthesis?student=${studentId}&start=${start}&end=${end}`),
     ]);
+    if (seq !== this.reportRequestSeq) return;
     this.setData({
       reportRange: range,
       reportRangeIndex: Math.max(0, RANGE_ORDER.indexOf(range)),
@@ -2406,8 +2770,8 @@ Page({
   },
 
   pickReportRange(event: WechatMiniprogram.Tap<{ range: ReportRange }>) {
-    const learner = this.data.learner;
-    if (!learner) return;
+    const targetId = this.activeReportStudentId();
+    if (!targetId) return;
     const range = event.currentTarget.dataset.range;
     this.setData({
       reportRange: range,
@@ -2416,7 +2780,7 @@ Page({
       reportNote: '',
     });
     if (range !== 'custom') {
-      void this.run(() => this.loadTrendsAndReport(learner.id, range));
+      void this.run(() => this.loadTrendsAndReport(targetId, range));
     }
   },
 
@@ -2425,13 +2789,14 @@ Page({
   },
 
   applyCustomReportRange() {
-    const { learner, reportCustomStart, reportCustomEnd } = this.data;
-    if (!learner) return;
+    const targetId = this.activeReportStudentId();
+    const { reportCustomStart, reportCustomEnd } = this.data;
+    if (!targetId) return;
     if (!reportCustomStart || !reportCustomEnd || reportCustomEnd < reportCustomStart) {
       return notify('结束日期不能早于开始日期');
     }
     this.setData({ posterOpen: false, reportNote: '' });
-    void this.run(() => this.loadTrendsAndReport(learner.id, 'custom'));
+    void this.run(() => this.loadTrendsAndReport(targetId, 'custom'));
   },
 
   pickReportRecipient(event: WechatMiniprogram.Tap<{ recipient: ReportRecipient }>) {

@@ -451,6 +451,7 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
     const volumeKg = today?.set_logs
       ? computeSessionMetrics(decodeJson(today.items), decodeJson(today.set_logs)).totalVolumeKg
       : null;
+    const profile = decodeJson(student.profile);
     return {
       ...label,
       status,
@@ -458,7 +459,9 @@ export async function computeCoachOverview(db, session, day, churnDays = 7) {
       volumeKg,
       painLevel: pain?.level ?? null,
       painAreas: pain?.areas ?? [],
-      injuryTags: decodeJson(student.profile)?.injuryTags ?? [],
+      injuryTags: profile?.injuryTags ?? [],
+      goalTags: Array.isArray(profile?.goalTags) ? profile.goalTags : [],
+      primaryGoal: profile?.primaryGoal ?? '',
       readinessScore: student.score,
     };
   });

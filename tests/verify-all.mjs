@@ -20,6 +20,7 @@ const suites = [
   'v25-synthesis-parity',
   'v27-floor',
   'v27-coach-sync',
+  'v29-bookings-stats',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

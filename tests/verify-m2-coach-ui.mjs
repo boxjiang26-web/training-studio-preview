@@ -246,7 +246,7 @@ async function verifyCoachWorkspace(page) {
 
   const overview = page.getByRole('region', { name: '今日总览看板' });
   const date = await page.getByLabel('训练日期', { exact: true }).elementHandle();
-  await button(page, '收起总览，专注带课').focus();
+  await button(page, '收起总览，专注上课').focus();
   await page.keyboard.press('Enter');
   await expect(overview).toBeHidden();
   await expect(button(page, '展开今日总览')).toBeFocused();

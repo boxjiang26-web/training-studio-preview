@@ -18,7 +18,7 @@
           <view class="role-title">我是教练 / 馆长</view>
           <text wx:if="{{hasCoach}}" class="role-tag-inv">已登录</text>
         </view>
-        <view class="role-desc-inv">现场带课 · 排课编排 · 阶段报告 · 团队管理</view>
+        <view class="role-desc-inv">预约课程 · 现场带练 · 阶段小结 · 团队管理</view>
       </view>
       <view class="role-arrow-inv"><view class="ico ico-lg ico-chevron-right"></view></view>
     </view>

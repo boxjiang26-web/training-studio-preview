@@ -21,7 +21,7 @@ async function verifyUpgrade(dir) {
     .replace(/  condition TEXT NOT NULL DEFAULT ''[\s\S]*?PRIMARY KEY\(student, metric, unit, condition, day\)/,
       '  PRIMARY KEY(student, metric, unit, day)')
     .replace(/CREATE TABLE IF NOT EXISTS exercise_aliases[\s\S]*?idx_stage_summaries_student[^;]+;/, '');
-  assert.equal(legacy.match(/CREATE TABLE IF NOT EXISTS/g).length, 21);
+  assert.equal(legacy.match(/CREATE TABLE IF NOT EXISTS/g).length, 23);
   old.exec(legacy);
   old.exec(`
     INSERT INTO gyms(id,slug,name,created_at) VALUES(1,'v23','测试馆','2026-12-01');
@@ -34,7 +34,7 @@ async function verifyUpgrade(dir) {
   for (let pass = 0; pass < 2; pass++) {
     const db = createSqliteAdapter(folder);
     try {
-      assert.equal((await db.one("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'")).n, 23);
+      assert.equal((await db.one("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'")).n, 25);
       assert.equal((await db.one('SELECT kind FROM plans')).kind, 'scheduled');
       const test = await db.one("SELECT * FROM assessments WHERE condition=''");
       assert.deepEqual([test.score, test.note], [42, '']);

@@ -16,6 +16,11 @@ import { fileURLToPath } from 'node:url';
 import { studentReports } from './cycle-reports.mjs';
 import { publishedWeeks } from './cycles.mjs';
 import { coachTools, gymCoaches, saveProfile } from './coach-tools.mjs';
+import {
+  buildStudentSynthesis,
+  handleStudentBookings,
+  recordFeedbackAttributionAndCompleteBooking,
+} from './bookings.mjs';
 import { extractPrescriptionItems, mutateFloor, recordFloor, replaceFloorExercise } from './floor.mjs';
 import { plannedSetsForItem } from './training-metrics.mjs';
 import { hasFloorOverlay } from '../shared/strength-calc.ts';
@@ -161,6 +166,11 @@ const routeGroups = {
     'feedback',
     'workout',
     'analytics',
+    'synthesis',
+    'bookings',
+    'bookings/create',
+    'bookings/update',
+    'bookings/cancel',
     'session-summary',
     'cycle-weeks',
     'cycle-reports',
@@ -227,9 +237,11 @@ for (const action of routeGroups.gym) {
 }
 const readOnlyMobile = new Set([
   'me', 'overview', 'analytics', 'synthesis', 'calendar', 'gym-coaches', 'resources', 'gym/staff', 'catalog',
+  'bookings', 'session-stats',
 ]);
 const postOnlyMobile = new Set([
   'floor/mutate',
+  'bookings/create', 'bookings/update', 'bookings/cancel',
   'readiness', 'bind-code', 'students', 'student/update', 'student/archive', 'student/unbind',
   'student/coaches', 'gym-join-code', 'publish', 'draft', 'draft/delete', 'draft/copy',
   'draft/import-template', 'exercises/delete', 'distribute',
@@ -239,6 +251,7 @@ const postOnlyMobile = new Set([
 const sharedCoachRoutes = [
   'overview', 'student/update', 'student/archive', 'student/unbind', 'student/coaches',
   'profile', 'gym-join-code', 'gym-coaches', 'exercises', 'exercises/delete', 'resources',
+  'bookings', 'bookings/create', 'bookings/update', 'bookings/cancel', 'session-stats',
   'templates/create', 'templates/update', 'templates/delete',
   'teams/create', 'teams/update', 'teams/delete', 'distribute',
   'cycle/list', 'cycle/create', 'cycle/load', 'cycle/save', 'cycle/publish',
@@ -398,6 +411,8 @@ async function mobileRoster(db, session, day) {
       status: !row.plan_id ? '未排课' : row.completed ? '已完成' : inProgress ? '训练中' : '待训练',
       inProgress,
       injuryTags: profile?.injuryTags ?? [],
+      goalTags: profile?.goalTags ?? [],
+      primaryGoal: profile?.primaryGoal ?? '',
       lowReadiness: row.score != null && isLowReadiness(row),
       readinessScore: row.score,
       ...recent(row.id),
@@ -471,7 +486,13 @@ async function businessRoute(db, url, body, isPost, session, mp, exercises) {
         customExercises: await listCustomExercises(db.all, activeGymId),
       };
     }
-    if (route === '/api/mp/profile' && isPost) return saveProfile(db, student, body);
+    if (route === '/api/mp/profile' && isPost) return saveProfile(db, student, body, { allowGoalEdit: false });
+    if (route === '/api/mp/bookings' || route.startsWith('/api/mp/bookings/')) {
+      return handleStudentBookings(db, route, body, url, isPost, session, student);
+    }
+    if (route === '/api/mp/synthesis' && !isPost) {
+      return buildStudentSynthesis(db, student, url.searchParams.get('range') ?? 'month', day, gymBrand);
+    }
     if (route === '/api/mp/exercises' && !isPost) {
       const { catalog, catalogVersion } = exercises;
       const name = url.searchParams.get('name');
@@ -590,7 +611,7 @@ async function businessRoute(db, url, body, isPost, session, mp, exercises) {
     return saveWorkout(db, plan, body, source);
   }
   if (route === '/api/mp/feedback' || route === '/api/coach/feedback') {
-    return submitFeedback(db, body, student, day, gymBrand, source, plan);
+    return submitFeedback(db, body, student, day, gymBrand, source, plan, session.user.id);
   }
   check(!mp, '接口不存在', 404);
   const draft = await db.one('SELECT rev,items FROM drafts WHERE owner=? AND day=?', sid, day);
@@ -608,9 +629,9 @@ async function businessRoute(db, url, body, isPost, session, mp, exercises) {
     const result = await recordFloor(db, session, student, day, body, plan, draft, append, builtinNames);
     if (!result.setLogs) return result;
     const input = {
-      plan: result.plan.id, setLogs: result.setLogs, rpe: body.rpe, note: body.note,
+      plan: result.plan.id, setLogs: result.setLogs, rpe: body.rpe, note: body.note, bookingId: body.bookingId,
     };
-    const saved = await submitFeedback(db, input, student, day, gymBrand, 'coach', result.plan);
+    const saved = await submitFeedback(db, input, student, day, gymBrand, 'coach', result.plan, session.user.id);
     const feedback = await db.one('SELECT * FROM feedback WHERE plan=?', result.plan.id);
     return {
       ...saved,
@@ -859,7 +880,7 @@ async function sessionSummary(db, student, day, gymBrand) {
   };
 }
 
-async function submitFeedback(tx, body, student, day, gymBrand, source, plan) {
+async function submitFeedback(tx, body, student, day, gymBrand, source, plan, actorUserId = null) {
   check(plan && plan.id === body.plan, '计划已更新，请刷新', 409);
   const fb = await tx.one('SELECT * FROM feedback WHERE plan = ?', plan.id);
   const coach = source === 'coach';
@@ -940,6 +961,15 @@ async function submitFeedback(tx, body, student, day, gymBrand, source, plan) {
       source,
     );
     if (progress) await tx.run('DELETE FROM workout_progress WHERE plan=?', plan.id);
+    await recordFeedbackAttributionAndCompleteBooking(tx, {
+      feedbackId: id,
+      gymId: student.gym_id,
+      student,
+      day,
+      source,
+      actorUserId,
+      bookingId: body.bookingId,
+    });
   }
   const newPrs = await detectSessionPrs(tx, student, plan.id, day, items, normalizedSetLogs, effectiveSets);
   const { weeklyRing, streakWeeks } = await computeStudentAnalytics(tx, student, 'week', day);

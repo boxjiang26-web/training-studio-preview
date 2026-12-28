@@ -69,7 +69,8 @@ export default async function verify(api) {
   await coach('coach/cycle/confirm-review', { student, cycle, note: '完成阶段', reviewRev: 0 });
   const { version } = await coach('coach/cycle/preview-report', { student, cycle });
   await coach('coach/cycle/send-report', { student, cycle, version });
-  assert.equal((await mp('mp/cycle-reports'))[0].report.note, '完成阶段');
+  // V2.9 A4: Student-facing endpoints must NEVER expose coach notes (note stripped to '')
+  assert.equal((await mp('mp/cycle-reports'))[0].report.note, '');
   await coach('coach/assessments/preview', {}, 404);
   await coach('coach/assessments/confirm', {}, 404);
   const create = 'coach/assessments/create';

@@ -9,6 +9,7 @@ import {
   revokeUserSessions,
 } from './auth.mjs';
 import { requirePrimaryCoach, requireStudent } from './scope.mjs';
+import { cancelFutureBookingsForCoach, cancelFutureBookingsForStudent } from './bookings.mjs';
 
 function requiredText(value) {
   check(typeof value === 'string' && value.trim(), '请填写必填字段');
@@ -136,6 +137,7 @@ async function updateStaff(tx, session, body, resetPassword) {
       userId,
     );
     if (body.disabled) {
+      await cancelFutureBookingsForCoach(tx, gymId, userId);
       // Preserve access to other gyms, but never revive a last-membership token on reactivation.
       await tx.run(
         `UPDATE sessions SET active_gym_id=NULL,
@@ -225,6 +227,7 @@ async function gymRoute(tx, session, route, body, isPost) {
         body.studentId,
       );
       check(student, '本馆学员不存在', 404);
+      await cancelFutureBookingsForStudent(tx, gymId, body.studentId);
       await tx.run(
         'DELETE FROM student_coaches WHERE gym_id=? AND student_id=? AND coach_user_id=?',
         gymId, body.studentId, body.coachUserId,

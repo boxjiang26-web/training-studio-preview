@@ -13,6 +13,130 @@
   <block wx:else>
     <view wx:if="{{refreshing}}" class="muted center refreshing-note">正在更新本{{ranges[range]}}数据…</view>
 
+    <!-- 0. Stage Summary Card (Top of Student Homepage, Same Engine as Coach Report, Zero Coach Notes) -->
+    <view wx:if="{{stageSummary}}" class="card stage-card">
+      <view class="spread">
+        <view>
+          <view class="heading">阶段小结</view>
+          <view class="muted">{{stageSummary.periodLabel}}</view>
+        </view>
+        <text wx:if="{{!stageSummary.empty}}" class="pill green">出勤 {{stageSummary.adherencePct}}%</text>
+      </view>
+
+      <view wx:if="{{stageSummary.empty}}" class="stage-empty space">
+        本周期暂无已完成训练记录，完成一次训练后这里会自动生成你的阶段小结。
+      </view>
+      <block wx:else>
+        <view class="stage-hero space">
+          <view class="spread">
+            <view class="row baseline">
+              <text class="stage-big">{{stageSummary.sessionsCompleted}} 练</text>
+              <text wx:if="{{stageSummary.planMeta}}" class="muted">{{stageSummary.planMeta}}</text>
+            </view>
+            <text class="stage-pct">{{stageSummary.adherencePct}}%</text>
+          </view>
+          <view class="stage-bar-track">
+            <view class="stage-bar-fill" style="width: {{stageSummary.adherenceWidth}}%;"></view>
+          </view>
+          <view class="muted stage-facts">{{stageSummary.subFacts}}</view>
+        </view>
+
+        <block wx:if="{{stageSummary.lifts.length}}">
+          <view class="stage-label">主要动作进步</view>
+          <view wx:for="{{stageSummary.lifts}}" wx:key="index" class="stage-row">
+            <view class="grow">
+              <view class="stage-title">{{item.title}}</view>
+              <view class="muted stage-sub">{{item.subText}}</view>
+            </view>
+            <view class="stage-right">
+              <text wx:if="{{item.beforeText}}" class="stage-before">{{item.beforeText}} →</text>
+              <text class="stage-after">{{item.afterText}}</text>
+              <text class="stage-delta {{item.positive ? 'good' : ''}}">{{item.deltaText}}</text>
+            </view>
+          </view>
+        </block>
+
+        <block wx:if="{{stageSummary.assessments.length}}">
+          <view class="stage-label">专项实测对照</view>
+          <view wx:for="{{stageSummary.assessments}}" wx:key="index" class="stage-row">
+            <view class="grow">
+              <view class="stage-title">{{item.title}}</view>
+              <view class="muted stage-sub">{{item.subText}}</view>
+            </view>
+            <view class="stage-right">
+              <text wx:if="{{item.beforeText}}" class="stage-before">{{item.beforeText}} →</text>
+              <text class="stage-after">{{item.afterText}}</text>
+              <text class="stage-delta {{item.positive ? 'good' : ''}}">{{item.deltaText}}</text>
+            </view>
+          </view>
+        </block>
+      </block>
+    </view>
+
+    <!-- 0.5. Student Course Bookings Card -->
+    <view class="card">
+      <view class="spread">
+        <view>
+          <view class="heading">预约课程</view>
+          <view class="muted">{{bookingCoachName ? ('授课教练 ' + bookingCoachName) : '可按日期和精确分钟自助约课'}}</view>
+        </view>
+        <button class="chip-btn {{bookingFormOpen ? '' : 'primary'}}" bindtap="toggleBookingForm">
+          {{bookingFormOpen ? '收起' : '+ 约课'}}
+        </button>
+      </view>
+
+      <view wx:if="{{bookingFormOpen}}" class="booking-drawer space">
+        <view class="heading">{{bookingEditId ? '改期预约课程' : '自助预约课程'}}</view>
+        <view class="row space-sm">
+          <picker class="grow" mode="date" value="{{bookingDay}}" bindchange="pickBookingDay">
+            <view class="field spread">
+              <text class="muted">日期</text>
+              <text>{{bookingDay}}</text>
+            </view>
+          </picker>
+          <picker class="grow" mode="time" value="{{bookingStartTime}}" bindchange="pickBookingTime">
+            <view class="field spread">
+              <text class="muted">开始</text>
+              <text>{{bookingStartTime}}</text>
+            </view>
+          </picker>
+        </view>
+        <view class="muted space-sm">
+          {{busySlotsText ? ('教练当日已约时段：' + busySlotsText) : '教练当日暂无已约时段'}}
+        </view>
+        <view class="muted space-sm">课程时长</view>
+        <view class="wrap space-sm">
+          <button wx:for="{{bookingDurations}}" wx:key="*this" class="chip-btn {{bookingDuration === item ? 'primary' : ''}}" data-duration="{{item}}" bindtap="pickBookingDuration">
+            {{item}} 分钟
+          </button>
+        </view>
+        <input class="space-sm" placeholder="训练备注（选填）" value="{{bookingNote}}" bindinput="editBookingNote" maxlength="80" />
+        <view wx:if="{{bookingError}}" class="booking-error space-sm">{{bookingError}}</view>
+        <view class="row space">
+          <button class="grow primary" disabled="{{bookingBusy}}" loading="{{bookingBusy}}" bindtap="submitBooking">{{bookingEditId ? '保存改期' : '确认预约'}}</button>
+          <button class="chip-btn" disabled="{{bookingBusy}}" bindtap="toggleBookingForm">取消</button>
+        </view>
+      </view>
+
+      <view wx:if="{{!studentBookings.length && !bookingFormOpen}}" class="muted space-sm">
+        暂无课程预约，点击右上角「+ 约课」可随时预约。
+      </view>
+      <view wx:for="{{studentBookings}}" wx:key="id" class="sb-row">
+        <view class="spread">
+          <view class="row sb-time-wrap">
+            <text class="sb-day">{{item.day}}</text>
+            <text class="sb-time">{{item.timeRange}}</text>
+          </view>
+          <text class="pill {{item.status === 'completed' ? 'green' : 'blue'}}">{{item.statusLabel}}</text>
+        </view>
+        <view class="muted sb-meta">{{item.durationMin}} 分钟 · 教练 {{item.coachName}}{{item.note ? (' · ' + item.note) : ''}}</view>
+        <view wx:if="{{item.status === 'booked'}}" class="row sb-actions space-sm">
+          <button class="chip-btn" data-id="{{item.id}}" disabled="{{bookingBusy}}" bindtap="openEditBooking">改期</button>
+          <button class="link red" data-id="{{item.id}}" disabled="{{bookingBusy}}" bindtap="cancelBooking">取消预约</button>
+        </view>
+      </view>
+    </view>
+
     <!-- 1. Weekly Consistency Anchor -->
     <view class="card">
       <view class="spread">
@@ -143,30 +267,6 @@
         <view>{{item.names}} · {{item.level}} / 10</view>
         <view wx:if="{{item.note}}" class="muted">{{item.note}}</view>
       </view>
-    </view>
-
-    <!-- 7. Coach Period Reports (single canonical location, no duplicate in profile) -->
-    <view wx:if="{{reports.length}}" class="card">
-      <view class="heading">教练周期小结</view>
-      <block wx:for="{{reports}}" wx:key="cycle" wx:for-item="entry">
-        <button class="full space spread report-btn" data-cycle="{{entry.cycle}}" bindtap="toggleReport">
-          <text class="grow report-title">{{entry.report.goal}}</text>
-          <view class="row muted">
-            <text>{{entry.report.start}}</text>
-            <view class="ico ico-sm {{selectedReport === entry.cycle ? 'ico-minus' : 'ico-plus'}}"></view>
-          </view>
-        </button>
-        <view wx:if="{{selectedReport === entry.cycle}}" class="space">
-          <view wx:if="{{entry.report.note}}" class="report-note">{{entry.report.note}}</view>
-          <view wx:for="{{entry.report.weeks}}" wx:key="start" wx:for-item="week" class="line">
-            <view class="week-head">{{week.start}} · {{week.published ? '已发布' : '未发布'}}</view>
-            <block wx:if="{{week.published}}">
-              <view class="muted">课次 {{week.reported}} / {{week.sessions}} · 组数 {{week.completed}} / {{week.planned}}</view>
-              <view class="muted">容量 {{week.volumeKg || 0}} kg · RPE {{week.rpe || '—'}}</view>
-            </block>
-          </view>
-        </view>
-      </block>
     </view>
   </block>
 </view>

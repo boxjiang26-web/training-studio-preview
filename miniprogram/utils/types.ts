@@ -87,6 +87,7 @@ export interface StudentProfile {
   weightKg: number | null;
   trainingLevel: string;
   primaryGoal: string;
+  goalTags?: string[];
   injuryTags: string[];
   injuryNotes: string;
 }
@@ -279,6 +280,8 @@ export interface MobileCoachRosterResponse extends Pick<CoachIdentity, 'user' | 
     status: '训练中' | '待训练' | '已完成' | '未排课';
     inProgress: boolean;
     injuryTags: string[];
+    goalTags: string[];
+    primaryGoal: string;
     lowReadiness: boolean;
     readinessScore: number | null;
   }>;
@@ -757,9 +760,112 @@ export interface CoachOverviewResponse {
       rpe: number | null;
       volumeKg: number | null;
       injuryTags: string[];
+      goalTags?: string[];
+      primaryGoal?: string;
       painLevel: number | null;
       painAreas: string[];
       readinessScore: number | null;
     }
   >;
+}
+
+export type BookingStatus = 'booked' | 'completed' | 'cancelled';
+export type BookingDuration = 30 | 45 | 60 | 90 | 120;
+
+export interface CoachBooking {
+  id: string;
+  gymId: number;
+  coachUserId: number;
+  coachName: string;
+  studentId: number;
+  studentName: string;
+  goalTags: string[];
+  primaryGoal: string;
+  day: string;
+  startMin: number;
+  durationMin: BookingDuration;
+  startTime: string;
+  endTime: string;
+  status: BookingStatus;
+  note: string;
+  createdByRole: 'coach' | 'student';
+  feedbackId: string | null;
+  rev: number;
+}
+
+export interface StudentBooking {
+  id: string;
+  coachUserId: number;
+  coachName: string;
+  day: string;
+  startMin: number;
+  durationMin: BookingDuration;
+  startTime: string;
+  endTime: string;
+  status: BookingStatus;
+  note: string;
+  createdByRole: 'coach' | 'student';
+  rev: number;
+}
+
+export interface BusySlot {
+  startMin: number;
+  endMin: number;
+  startTime: string;
+  endTime: string;
+}
+
+export interface StudentBookingsResponse {
+  day: string;
+  gymId: number;
+  studentId: number;
+  coach: { id: number; name: string };
+  bookings: StudentBooking[];
+  busySlots: BusySlot[];
+}
+
+export interface CoachSessionStatRow {
+  coachId: number;
+  displayName: string;
+  role: Role;
+  disabled: boolean;
+  completed: number;
+  booked: number;
+}
+
+export interface MonthlySessionStatRow {
+  month: string;
+  label: string;
+  completed: number;
+  booked: number;
+}
+
+export interface SessionStatsResponse {
+  role: 'admin' | 'coach';
+  month: string;
+  summary: { completed: number; booked: number };
+  coaches: CoachSessionStatRow[];
+  monthly: MonthlySessionStatRow[];
+}
+
+export type StudentSynthesisAssessment = Omit<SynthesisAssessment, 'points'>;
+
+export interface StudentSynthesisResponse {
+  range: 'week' | 'month' | 'quarter' | 'year';
+  startDay: string;
+  endDay: string;
+  student: { id: number; name: string; weeklyGoal: number };
+  overview: {
+    sessionsPlanned: number;
+    sessionsCompleted: number;
+    adherencePct: number;
+    completedSets: number;
+    plannedSets: number;
+    totalVolumeKg: number;
+    avgRpe: number | null;
+    streakWeeks: number;
+    activeDays: number;
+  };
+  liftHighlights: LiftHighlight[];
+  assessments: StudentSynthesisAssessment[];
 }

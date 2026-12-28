@@ -119,7 +119,7 @@ async function profile(page, service) {
   const { me, posts } = service;
   await page.refresh();
   page.chooseGoal(event({ goal: 4 }));
-  page.edit(input('primaryGoal', '进步'));
+  page.edit(input('injuryNotes', '右肩热身'));
   page.edit(input('weightKg', '55'));
   assert.equal(posts('profile').length, 0);
   await delay(710);

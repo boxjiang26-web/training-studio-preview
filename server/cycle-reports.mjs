@@ -33,5 +33,8 @@ export async function studentReports(all, student) {
     student.gym_id,
     student.id,
   );
-  return rows.map((row) => ({ cycle: row.cycle, report: JSON.parse(row.content) }));
+  return rows.map((row) => {
+    const parsed = JSON.parse(row.content);
+    return { cycle: row.cycle, report: { ...parsed, note: '' } };
+  });
 }

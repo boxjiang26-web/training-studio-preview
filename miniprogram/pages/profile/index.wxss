@@ -41,3 +41,19 @@
 .muted-ico {
   color: var(--text-secondary);
 }
+
+.goal-readonly {
+  padding: 18rpx 20rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+}
+
+.goal-tags-row {
+  gap: 8rpx;
+  align-items: center;
+}
+
+.goal-readonly-note {
+  font-size: 24rpx;
+  color: var(--text-primary);
+}

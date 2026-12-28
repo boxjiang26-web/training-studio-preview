@@ -12,10 +12,331 @@
   align-items: center;
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
-  font-size: 22rpx;
+  font-size: 21rpx;
   font-weight: 600;
   background: var(--bg-rail);
   color: var(--text-primary);
+}
+
+.role-badge.role-admin {
+  background: var(--tint-blue);
+  color: var(--accent-strength);
+}
+
+.role-badge.role-coach {
+  background: var(--tint-em);
+  color: var(--accent-em);
+}
+
+/* Student Training Goal Tags & Compact Truncated Note */
+.goal-line {
+  gap: 8rpx;
+  align-items: center;
+}
+
+.goal-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  line-height: 1.45;
+  background: var(--tint-em);
+  color: var(--accent-em);
+  flex-shrink: 0;
+}
+
+.goal-note {
+  font-size: 21rpx;
+  color: var(--text-secondary);
+  max-width: 240rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Course Bookings Card */
+.booking-card {
+  padding: 24rpx;
+  margin-bottom: 18rpx;
+}
+
+.booking-row {
+  margin-top: 18rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid var(--border-subtle);
+}
+
+.booking-time-wrap {
+  gap: 10rpx;
+  align-items: baseline;
+}
+
+.booking-time {
+  font-size: 30rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.booking-dur {
+  font-size: 22rpx;
+}
+
+.booking-who {
+  gap: 8rpx;
+  align-items: center;
+}
+
+.booking-stu {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.booking-coach,
+.booking-note {
+  font-size: 22rpx;
+}
+
+.booking-note {
+  margin-top: 6rpx;
+}
+
+.booking-actions {
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+
+.booking-error {
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  background: var(--tint-danger);
+  color: var(--alert-danger);
+  font-size: 24rpx;
+  font-weight: 500;
+}
+
+/* Overview Session Volume Charts (Admin 3D Cylinder + Coach 6-Month Bar) */
+.stats-card {
+  padding: 26rpx 24rpx;
+}
+
+.stats-sub {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+}
+
+.month-nav {
+  gap: 4rpx;
+  flex-shrink: 0;
+}
+
+.month-step {
+  min-width: 52rpx;
+  min-height: 58rpx;
+  padding: 4rpx;
+}
+
+.month-readout {
+  font-size: 25rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.cyl-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.cyl-stage {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 24rpx;
+  min-width: 100%;
+  padding: 12rpx 8rpx 6rpx;
+  box-sizing: border-box;
+}
+
+.cyl-col {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 112rpx;
+  flex: 1 0 112rpx;
+}
+
+.cyl-count {
+  font-size: 28rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  margin-bottom: 10rpx;
+}
+
+.cyl-track {
+  width: 66rpx;
+  height: 210rpx;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 8rpx;
+  border-bottom: 1rpx solid var(--border-subtle);
+}
+
+.cyl-bar {
+  position: relative;
+  width: 56rpx;
+  min-height: 20rpx;
+  display: flex;
+  flex-direction: column;
+  transition: height 220ms ease;
+}
+
+.cyl-cap {
+  position: absolute;
+  top: -8rpx;
+  left: 0;
+  right: 0;
+  height: 16rpx;
+  border-radius: 50%;
+  background: #60A5FA;
+  z-index: 2;
+}
+
+.cyl-body {
+  flex: 1;
+  width: 100%;
+  background: linear-gradient(90deg, #2563EB 0%, #60A5FA 38%, #1D4ED8 100%);
+  border-radius: 6rpx 6rpx 10rpx 10rpx;
+}
+
+.cyl-base {
+  position: absolute;
+  bottom: -6rpx;
+  left: 0;
+  right: 0;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #1E40AF;
+  opacity: 0.72;
+}
+
+.cyl-bar.is-top .cyl-cap {
+  background: #34D399;
+}
+
+.cyl-bar.is-top .cyl-body {
+  background: linear-gradient(90deg, #059669 0%, #34D399 40%, #047857 100%);
+}
+
+.cyl-bar.is-top .cyl-base {
+  background: #065F46;
+}
+
+.cyl-bar.is-disabled .cyl-cap {
+  background: #94A3B8;
+}
+
+.cyl-bar.is-disabled .cyl-body {
+  background: linear-gradient(90deg, #64748B 0%, #94A3B8 42%, #475569 100%);
+}
+
+.cyl-bar.is-disabled .cyl-base {
+  background: #475569;
+}
+
+.cyl-name {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--text-primary);
+  max-width: 118rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyl-sub {
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: var(--text-secondary);
+}
+
+.month-stage {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 12rpx 4rpx 4rpx;
+}
+
+.month-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.month-count {
+  font-size: 26rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  margin-bottom: 10rpx;
+}
+
+.month-col.active .month-count {
+  color: var(--accent-em);
+}
+
+.month-track {
+  width: 44rpx;
+  height: 190rpx;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1rpx solid var(--border-subtle);
+  padding-bottom: 6rpx;
+}
+
+.month-bar {
+  width: 100%;
+  min-height: 12rpx;
+  border-radius: 12rpx 12rpx 6rpx 6rpx;
+  background: var(--bg-rail);
+  transition: height 220ms ease;
+}
+
+.month-bar.active {
+  background: linear-gradient(180deg, #34D399 0%, #059669 100%);
+}
+
+.month-label {
+  margin-top: 10rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.month-sub {
+  margin-top: 4rpx;
+  min-height: 26rpx;
+  font-size: 20rpx;
+  color: var(--accent-strength);
+}
+
+.report-stu-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 12rpx 20rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .ghost-pill {

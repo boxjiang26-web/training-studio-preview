@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { schema, databaseOps } from './schema.mjs';
+import { schema, databaseOps, backfillFeedbackAttributionsSql } from './schema.mjs';
 
 function initializeSchema(db, dataDir) {
   const missing = (table, field) => {
@@ -22,33 +22,45 @@ function initializeSchema(db, dataDir) {
     fs.mkdirSync(backups, { recursive: true });
     db.prepare('VACUUM INTO ?').run(path.join(backups, `studio-v2-${randomUUID()}.sqlite`));
   }
-  db.exec('BEGIN IMMEDIATE');
-  if (rebuildFeedback) db.exec('ALTER TABLE feedback RENAME TO feedback_v20');
-  if (addKind) {
-    db.exec(`ALTER TABLE plans ADD COLUMN kind TEXT NOT NULL DEFAULT 'scheduled'
-      CHECK(kind IN ('scheduled','adhoc'))`);
+  if (rebuildFeedback || rebuildTests) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('PRAGMA legacy_alter_table = ON');
   }
-  if (rebuildTests) {
-    db.exec('ALTER TABLE assessments RENAME TO assessments_v23');
-    db.exec('DROP INDEX IF EXISTS assessments_student_day');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    if (rebuildFeedback) db.exec('ALTER TABLE feedback RENAME TO feedback_v20');
+    if (addKind) {
+      db.exec(`ALTER TABLE plans ADD COLUMN kind TEXT NOT NULL DEFAULT 'scheduled'
+        CHECK(kind IN ('scheduled','adhoc'))`);
+    }
+    if (rebuildTests) {
+      db.exec('ALTER TABLE assessments RENAME TO assessments_v23');
+      db.exec('DROP INDEX IF EXISTS assessments_student_day');
+    }
+    db.exec(schema(false));
+    if (rebuildTests) {
+      const fields = assessments.map(column => column.name)
+        .filter(name => ['student', 'day', 'metric', 'unit', 'score', 'condition', 'note'].includes(name))
+        .join(',');
+      db.exec(`INSERT INTO assessments(${fields}) SELECT ${fields} FROM assessments_v23`);
+      db.exec('DROP TABLE assessments_v23');
+    }
+    if (rebuildFeedback) {
+      const fields = 'id, plan, rpe, note, sets, set_logs, pain_flags, submitted_at';
+      db.exec(`INSERT INTO feedback(${fields}) SELECT ${fields} FROM feedback_v20`);
+      db.exec('DROP TABLE feedback_v20');
+    }
+    db.exec(backfillFeedbackAttributionsSql());
+    if ((rebuildTests || rebuildFeedback || addKind) && db.prepare('PRAGMA foreign_key_check').get()) {
+      throw new Error('升级后数据关联检查失败');
+    }
+    db.exec('COMMIT');
+  } finally {
+    if (rebuildFeedback || rebuildTests) {
+      db.exec('PRAGMA legacy_alter_table = OFF');
+      db.exec('PRAGMA foreign_keys = ON');
+    }
   }
-  db.exec(schema(false));
-  if (rebuildTests) {
-    const fields = assessments.map(column => column.name)
-      .filter(name => ['student', 'day', 'metric', 'unit', 'score', 'condition', 'note'].includes(name))
-      .join(',');
-    db.exec(`INSERT INTO assessments(${fields}) SELECT ${fields} FROM assessments_v23`);
-    db.exec('DROP TABLE assessments_v23');
-  }
-  if (rebuildFeedback) {
-    const fields = 'id, plan, rpe, note, sets, set_logs, pain_flags, submitted_at';
-    db.exec(`INSERT INTO feedback(${fields}) SELECT ${fields} FROM feedback_v20`);
-    db.exec('DROP TABLE feedback_v20');
-  }
-  if ((rebuildTests || rebuildFeedback || addKind) && db.prepare('PRAGMA foreign_key_check').get()) {
-    throw new Error('升级后数据关联检查失败');
-  }
-  db.exec('COMMIT');
 }
 
 export function createSqliteAdapter(dataDir) {

@@ -17,6 +17,7 @@ export const PAIN_AREAS = [
 
 export const GENDER_OPTIONS = ['', '男', '女', '其他'];
 export const TRAINING_LEVELS = ['', '新手', '进阶', '高阶', '竞技'];
+export const GOAL_TAGS = ['减脂', '增肌', '力量', '体态', '体能', '康复'];
 
 export function decodeJson(value) {
   if (value === undefined || value === null || value === '') return null;
@@ -66,6 +67,12 @@ export function normalizeStudentProfile(raw) {
   const primaryGoal = raw.primaryGoal == null ? '' : String(raw.primaryGoal).trim();
   check(primaryGoal.length <= 200, '核心目标最多 200 字');
 
+  const goalTags = cleanTags(raw.goalTags, 2, 12, '训练目标标签');
+  check(
+    goalTags.every((tag) => GOAL_TAGS.includes(tag)),
+    `训练目标标签仅支持：${GOAL_TAGS.join('、')}`,
+  );
+
   const injuryTags = cleanTags(raw.injuryTags, 12, 24, '伤病/禁忌部位');
 
   const injuryNotes = raw.injuryNotes == null ? '' : String(raw.injuryNotes).trim();
@@ -83,6 +90,7 @@ export function normalizeStudentProfile(raw) {
     weightKg !== null ||
     Boolean(trainingLevel) ||
     Boolean(primaryGoal) ||
+    goalTags.length > 0 ||
     injuryTags.length > 0 ||
     Boolean(injuryNotes);
 
@@ -97,6 +105,7 @@ export function normalizeStudentProfile(raw) {
     weightKg,
     trainingLevel,
     primaryGoal,
+    goalTags,
     injuryTags,
     injuryNotes,
   };

@@ -17,6 +17,7 @@ import { completedTargetSetsFor } from './training-metrics.mjs';
 import { aliasMaps, canonicalItems, canonicalTests, handleAliases } from './aliases.mjs';
 import { stageSummary } from './stage-summary.mjs';
 import { computeTrainingSynthesis } from './synthesis.mjs';
+import { cancelFutureBookingsForStudent, handleCoachBookings } from './bookings.mjs';
 
 export async function gymCoaches(db, gymId) {
   const rows = await db.all(
@@ -50,7 +51,8 @@ function weeklyGoal(goal) {
   return goal;
 }
 
-export async function saveProfile(db, student, body) {
+export async function saveProfile(db, student, body, options = {}) {
+  const allowGoalEdit = options.allowGoalEdit !== false;
   const goal = weeklyGoal(body.weeklyGoal === undefined ? student.weekly_goal : body.weeklyGoal);
   const current = decode(student.profile);
   let profile = current;
@@ -59,7 +61,23 @@ export async function saveProfile(db, student, body) {
       body.profile === null || (typeof body.profile === 'object' && !Array.isArray(body.profile)),
       '档案格式错误',
     );
-    profile = body.profile === null ? null : normalizeStudentProfile({ ...current, ...body.profile });
+    if (body.profile === null) {
+      if (!allowGoalEdit && (current?.primaryGoal || current?.goalTags?.length)) {
+        profile = normalizeStudentProfile({
+          primaryGoal: current.primaryGoal ?? '',
+          goalTags: current.goalTags ?? [],
+        });
+      } else {
+        profile = null;
+      }
+    } else {
+      const incoming = { ...body.profile };
+      if (!allowGoalEdit) {
+        delete incoming.goalTags;
+        delete incoming.primaryGoal;
+      }
+      profile = normalizeStudentProfile({ ...current, ...incoming });
+    }
   }
   const profileRev = profileRevision({ id: student.id, weekly_goal: goal, profile });
   if (body.profileRev !== undefined) {
@@ -86,6 +104,13 @@ export async function coachTools(db, route, body, url, post, session) {
   const admin = session.isSuperadmin || session.gymRole === 'gym_admin';
   const query = readCoachQuery(url);
   const input = post ? body : query;
+  if (
+    route === '/api/coach/session-stats' ||
+    route === '/api/coach/bookings' ||
+    route.startsWith('/api/coach/bookings/')
+  ) {
+    return handleCoachBookings(db, route, body, url, post, session);
+  }
   if (route === '/api/students' && post) {
     const coach = admin ? (body.coachUserId ?? coachId) : coachId;
     await requireActiveCoach(db, gymId, coach);
@@ -145,6 +170,7 @@ export async function coachTools(db, route, body, url, post, session) {
       student.id,
     );
     if (body.archived) {
+      await cancelFutureBookingsForStudent(db, gymId, student.id);
       await run(
         'DELETE FROM bind_codes WHERE gym_id=? AND student_id=? AND used_at IS NULL',
         gymId,
@@ -177,7 +203,8 @@ export async function coachTools(db, route, body, url, post, session) {
       gymId,
       student.id,
     );
-    return { id: student.id, name, weeklyGoal: goal };
+    const nextRev = profileRevision({ id: student.id, weekly_goal: goal, profile: decode(student.profile) });
+    return { id: student.id, name, weeklyGoal: goal, profileRev: nextRev };
   }
   if (route === '/api/coach/profile') {
     const person = await requireStudent(db, session, input.student);

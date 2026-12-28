@@ -7,10 +7,24 @@ export const PAIN_AREAS = [
 ];
 export const GENDER_OPTIONS = ['', '男', '女', '其他'];
 export const TRAINING_LEVELS = ['', '新手', '进阶', '高阶', '竞技'];
+export const GOAL_TAGS = ['减脂', '增肌', '力量', '体态', '体能', '康复'] as const;
+export const BOOKING_DURATIONS = [30, 45, 60, 90, 120] as const;
 
 export function formatLocalDate(date: Date = new Date()): string {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map(part => String(part).padStart(2, '0')).join('-');
+}
+
+export function formatLocalMonth(date: Date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const total = y * 12 + (m - 1) + delta;
+  const nextY = Math.floor(total / 12);
+  const nextM = (total % 12) + 1;
+  return `${nextY}-${String(nextM).padStart(2, '0')}`;
 }
 
 export function shiftDay(day: string, delta: number): string {

@@ -354,11 +354,13 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   await a('coach/cycle/confirm-review', { student, cycle, note: '阶段小结', reviewRev: 0 });
   const { version } = await a('coach/cycle/preview-report', { student, cycle });
   await a('coach/cycle/send-report', { student, cycle, version });
-  assert.equal((await mp.getCycleReports())[0].report.note, '阶段小结');
+  // V2.9 A4: Student-facing cycle-reports and progress stageSummary strictly omit coach notes
+  assert.equal((await mp.getCycleReports())[0].report.note, '');
   await profilePage.refresh();
   assert.equal(profilePage.data.form.injuryTags, '左肩、右膝');
-  await progress.load('week');
-  assert.equal(progress.data.reports[0].report.note, '阶段小结');
+  await progress.load('month');
+  assert.ok(progress.data.stageSummary && progress.data.stageSummary.sessionsCompleted >= 1);
+  assert.equal(JSON.stringify(progress.data.synthesis).includes('阶段小结'), false);
   const exercises = await mp.getExercises();
   assert.ok(exercises.catalog.some(row => row.video));
   assert.deepEqual(exercises.customExercises, [exercise]);

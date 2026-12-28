@@ -14,10 +14,13 @@ export default async function verify(api, base) {
     pg.replaceAll('SERIAL', 'INTEGER').replaceAll('JSONB', 'TEXT').replaceAll('BIGINT', 'INTEGER'),
     sqlite,
   );
-  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 23);
+  assert.equal(pg.match(/CREATE TABLE IF NOT EXISTS/g).length, 25);
   assert.match(pg, /idx_exercise_aliases_canonical ON exercise_aliases/);
   assert.match(pg, /idx_stage_summaries_student ON stage_summaries/);
   assert.match(pg, /idx_student_coaches_gym_coach ON student_coaches\(gym_id, coach_user_id\)/);
+  assert.match(pg, /idx_bookings_gym_coach_day ON bookings\(gym_id, coach_user_id, day, status\)/);
+  assert.match(pg, /idx_bookings_feedback ON bookings\(feedback_id\) WHERE feedback_id IS NOT NULL/);
+  assert.match(pg, /idx_feedback_attr_gym_coach_day ON feedback_attributions\(gym_id, coach_user_id, day\)/);
   assert.match(pg, /workout_progress\([\s\S]+?set_logs JSONB NOT NULL/);
   assert.match(pg, /rpe INTEGER,\s+source TEXT NOT NULL DEFAULT 'student'/);
   assert.doesNotMatch(pg, /PRAGMA|AUTOINCREMENT|INSERT OR/i);
@@ -30,7 +33,15 @@ export default async function verify(api, base) {
   assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v23 FROM PUBLIC/);
   assert.match(upgrade, /ADD COLUMN IF NOT EXISTS condition[\s\S]+ADD COLUMN IF NOT EXISTS note/);
   assert.match(upgrade, /DROP CONSTRAINT %I[\s\S]+ADD PRIMARY KEY \(student, metric, unit, condition, day\)/);
-  const laterTables = ['workout_progress', 'cycle_templates', 'student_coaches', 'exercise_aliases', 'stage_summaries'];
+  const laterTables = [
+    'workout_progress',
+    'cycle_templates',
+    'student_coaches',
+    'exercise_aliases',
+    'stage_summaries',
+    'bookings',
+    'feedback_attributions',
+  ];
   for (const [, table] of pg.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)) {
     if (!laterTables.includes(table)) assert.ok(upgrade.includes("'" + table + "'"), table);
   }

@@ -14,7 +14,6 @@ function profileForm(profile: StudentProfile | null) {
     birthYear: String(profile?.birthYear ?? ''),
     weightKg: String(profile?.weightKg ?? ''),
     heightCm: String(profile?.heightCm ?? ''),
-    primaryGoal: profile?.primaryGoal ?? '',
     injuryTags: profile?.injuryTags.join('、') ?? '',
     injuryNotes: profile?.injuryNotes ?? '',
   };

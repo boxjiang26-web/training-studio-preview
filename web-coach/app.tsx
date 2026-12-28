@@ -18,6 +18,8 @@ import { TrainingReportModal } from './components/training-report-modal';
 import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
 import { IconArrowRight, IconCalendar, IconChevronDown, IconRefresh, IconUsers } from './components/icons';
 
+const GOAL_TAG_CHOICES = ['减脂', '增肌', '力量', '体态', '体能', '康复'] as const;
+
 function ThemeSwitch() {
   const root = document.documentElement;
   const [mode, setMode] = useState<'system' | 'light' | 'dark'>(
@@ -391,7 +393,7 @@ function App() {
                     onClick={() => setWorkspaceMode(focused ? 'overview' : 'focus')}
                   >
                     <IconChevronDown size={16} />
-                    {focused ? '展开今日总览' : '收起总览，专注带课'}
+                    {focused ? '展开今日总览' : '收起总览，专注上课'}
                   </button>
                 </div>
               )}
@@ -460,7 +462,15 @@ function App() {
                     </span>
                     <span className="pill">每周 {selectedStudent.weeklyGoal} 次</span>
                     <span className="pill">{selectedStudent.coachName}</span>
-                    {selectedStudent.isSubstitute && <span className="pill warn">代课协管</span>}
+                    {(selectedStudent.profile?.goalTags ?? []).map((tag) => (
+                      <span key={tag} className="pill good">{tag}</span>
+                    ))}
+                    {selectedStudent.profile?.primaryGoal && (
+                      <span className="pill" title={selectedStudent.profile.primaryGoal}>
+                        {selectedStudent.profile.primaryGoal}
+                      </span>
+                    )}
+                    {selectedStudent.isSubstitute && <span className="pill warn">协管教练</span>}
                     {selectedStudent.profile?.isMinor && <span className="pill warn">未成年</span>}
                   </div>
                 )}
@@ -560,7 +570,9 @@ function App() {
                             const rawWeight = String(data.get('weightKg') ?? '').trim();
                             const nextWeight = rawWeight ? Number(rawWeight) : null;
                             const nextMinor = data.get('isMinor') === 'on';
-                            await api('coach/student/update', {
+                            const nextGoalTags = data.getAll('goalTags').map(String).slice(0, 2);
+                            const nextPrimaryGoal = String(data.get('primaryGoal') ?? '').trim();
+                            const updatedMeta = await api<{ profileRev?: number }>('coach/student/update', {
                               student: selectedStudentId,
                               name: nextName,
                               weeklyGoal: nextGoal,
@@ -568,14 +580,28 @@ function App() {
                             });
                             const prevWeight = selectedStudent.profile?.weightKg ?? null;
                             const prevMinor = Boolean(selectedStudent.profile?.isMinor);
-                            if (nextWeight !== prevWeight || nextMinor !== prevMinor) {
+                            const prevGoalTags = selectedStudent.profile?.goalTags ?? [];
+                            const prevPrimaryGoal = selectedStudent.profile?.primaryGoal ?? '';
+                            const tagsChanged =
+                              nextGoalTags.length !== prevGoalTags.length ||
+                              nextGoalTags.some((t, i) => t !== prevGoalTags[i]);
+                            if (
+                              nextWeight !== prevWeight ||
+                              nextMinor !== prevMinor ||
+                              tagsChanged ||
+                              nextPrimaryGoal !== prevPrimaryGoal
+                            ) {
                               await api('coach/profile', {
                                 student: selectedStudentId,
                                 weeklyGoal: nextGoal,
+                                rev: updatedMeta.profileRev ?? selectedStudent.profileRev,
                                 profile: {
+                                  ...(selectedStudent.profile ?? {}),
                                   weightKg: nextWeight,
                                   isMinor: nextMinor,
                                   reportRecipient: nextMinor ? 'guardian' : selectedStudent.profile?.reportRecipient || '',
+                                  goalTags: nextGoalTags,
+                                  primaryGoal: nextPrimaryGoal,
                                 },
                               });
                             }
@@ -617,6 +643,42 @@ function App() {
                           />
                           未成年学员（报告默认建议发家长）
                         </label>
+                        <div className="goal-tags-field">
+                          <small>训练目标标签（最多选 2 个，仅教练/馆长维护）</small>
+                          <div className="goal-tags-grid">
+                            {GOAL_TAG_CHOICES.map((tag) => (
+                              <label key={tag} className="check">
+                                <input
+                                  type="checkbox"
+                                  name="goalTags"
+                                  value={tag}
+                                  defaultChecked={(selectedStudent.profile?.goalTags ?? []).includes(tag)}
+                                  onChange={(event) => {
+                                    const form = event.currentTarget.form;
+                                    if (!form) return;
+                                    const checked = form.querySelectorAll('input[name="goalTags"]:checked');
+                                    if (checked.length > 2) {
+                                      event.currentTarget.checked = false;
+                                      setErrorMsg('训练目标标签最多选 2 个');
+                                    } else {
+                                      setErrorMsg('');
+                                    }
+                                  }}
+                                />
+                                {tag}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <label>
+                          训练目标简短备注（选填）
+                          <input
+                            maxLength={60}
+                            name="primaryGoal"
+                            placeholder="例如 3 个月减脂 5kg"
+                            defaultValue={selectedStudent.profile?.primaryGoal ?? ''}
+                          />
+                        </label>
                         <button>保存档案</button>
                         {!selectedStudent.isSubstitute && (
                           <button
@@ -640,7 +702,7 @@ function App() {
                     )}
                     {selectedStudent && !selectedStudent.isSubstitute && gymCoaches.length > 1 && (
                       <div className="substitute-box">
-                        <small>同馆代课 / 协管教练（可看历史、现场代记与调排期）</small>
+                        <small>同馆协管教练（可看历史、现场代记与调排期）</small>
                         <div className="substitute-list">
                           {gymCoaches
                             .filter((person) => person.id !== selectedStudent.coachUserId)
@@ -651,7 +713,7 @@ function App() {
                                 <label key={person.id} className="check">
                                   <input
                                     type="checkbox"
-                                    aria-label={'代课教练 ' + person.displayName}
+                                    aria-label={'协管教练 ' + person.displayName}
                                     checked={checked}
                                     onChange={(event) => {
                                       const nextIds = event.target.checked

@@ -266,6 +266,12 @@ export function CoachOverview({
                             onClick={() => onSelectStudent(row.id, data.day, { focusInspector: false })}
                           >
                             <span className="queue-student-name">{row.name}</span>
+                            {(row.goalTags ?? []).map((tag) => (
+                              <span key={tag} className="goal-tag-chip">{tag}</span>
+                            ))}
+                            {row.primaryGoal && (
+                              <span className="goal-note-inline" title={row.primaryGoal}>{row.primaryGoal}</span>
+                            )}
                           </button>
                         </td>
                         <td>

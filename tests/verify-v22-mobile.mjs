@@ -41,7 +41,8 @@ export default async function verify(api, base) {
     id: student, name: '甲', status: '待训练', inProgress: false,
     weeklyGoal: 3, coachUserId: coach.id, coachName: login.identifier,
     profileRev: webStudent.profileRev, isMinor: false, substituteCoaches: [],
-    injuryTags: [], lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true,
+    injuryTags: [], goalTags: [], primaryGoal: '',
+    lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true,
     recentHighlights: { day: null, exercises: [], assessments: [] },
     recentExerciseNames: [],
     recentAssessmentMetrics: [],
@@ -297,10 +298,18 @@ export default async function verify(api, base) {
     page.pickReportRange({ currentTarget: { dataset: { range: 'biweek' } } });
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(page.data.reportRange, 'biweek');
+    page.switchTab({ currentTarget: { dataset: { tab: 'report' } } });
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.error, '');
+    assert.equal(page.data.tab, 'report');
+    assert.ok(page.data.synthesis && page.data.editorial);
     page.switchTab({ currentTarget: { dataset: { tab: 'overview' } } });
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(page.data.error, '');
     assert.ok(page.data.overview && page.data.overview.totalStudents >= 2);
+    assert.ok(page.data.sessionStats && page.data.sessionStats.role === 'coach');
+    assert.deepEqual(page.data.sessionStats.coaches, []);
+    assert.equal(page.data.monthlyBars.length, 6);
     assert.ok(Array.isArray(page.data.painAlertViews));
   } finally {
     hooks.deregister();

@@ -2,10 +2,13 @@ import { shiftDay } from '../../utils/format';
 import { isFullBodyweightExercise } from '../../utils/strength-calc';
 import { isExtraSet } from '../../utils/workout-flow';
 import type {
+  CoachBooking,
   CoachOverviewResponse,
+  CoachSessionStatRow,
   ExerciseItem,
   LiftHighlight,
   MobileCoachRosterResponse,
+  MonthlySessionStatRow,
   SetLogEntry,
   SetTarget,
   SynthesisAssessment,
@@ -18,7 +21,7 @@ export type Learner = MobileCoachRosterResponse['students'][number] & {
   lastLine?: string;
 };
 export type Roster = Omit<MobileCoachRosterResponse, 'students'> & { students: Learner[] };
-export type CoachTab = 'floor' | 'overview' | 'library' | 'manage';
+export type CoachTab = 'floor' | 'overview' | 'report' | 'manage';
 export type StudentSubTab = 'execute' | 'plan' | 'report';
 export type ReportRange = 'week' | 'biweek' | 'month' | 'custom';
 export type Field = 'weight' | 'reps';
@@ -85,6 +88,62 @@ export interface OverviewPrView {
   exercise: string;
   valueText: string;
   deltaText: string;
+}
+
+export interface CoachBookingView extends CoachBooking {
+  timeRange: string;
+  statusLabel: string;
+  goalTags: string[];
+  primaryGoal: string;
+}
+
+export interface CoachCylinderBarView extends CoachSessionStatRow {
+  heightPct: number;
+  isTop: boolean;
+}
+
+export interface MonthlyBarView extends MonthlySessionStatRow {
+  shortMonth: string;
+  heightPct: number;
+  active: boolean;
+}
+
+export function buildBookingViews(
+  bookings: CoachBooking[],
+  students: Learner[],
+): CoachBookingView[] {
+  const byId = new Map<number, Learner>(students.map(s => [s.id, s]));
+  return bookings
+    .filter(b => b.status !== 'cancelled')
+    .map(b => {
+      const stu = byId.get(b.studentId);
+      return {
+        ...b,
+        timeRange: `${b.startTime}–${b.endTime}`,
+        statusLabel: b.status === 'completed' ? '已完成' : '已预约',
+        goalTags: stu?.goalTags ?? [],
+        primaryGoal: stu?.primaryGoal ?? '',
+      };
+    });
+}
+
+export function buildCoachCylinderBars(rows: CoachSessionStatRow[]): CoachCylinderBarView[] {
+  const maxVal = Math.max(1, ...rows.map(r => r.completed));
+  return rows.map(row => ({
+    ...row,
+    heightPct: row.completed > 0 ? Math.max(16, Math.round((row.completed / maxVal) * 100)) : 6,
+    isTop: row.completed > 0 && row.completed === maxVal,
+  }));
+}
+
+export function buildMonthlyBars(rows: MonthlySessionStatRow[], activeMonth: string): MonthlyBarView[] {
+  const maxVal = Math.max(1, ...rows.map(r => r.completed));
+  return rows.map(row => ({
+    ...row,
+    shortMonth: `${Number(row.month.slice(5, 7))}月`,
+    heightPct: row.completed > 0 ? Math.max(14, Math.round((row.completed / maxVal) * 100)) : 6,
+    active: row.month === activeMonth,
+  }));
 }
 
 const METHOD_LABELS: Partial<Record<TrainingMethod, string>> = {

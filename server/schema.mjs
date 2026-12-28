@@ -217,6 +217,33 @@ CREATE TABLE IF NOT EXISTS cycle_reviews(
   note TEXT NOT NULL,
   rev INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bookings(
+  id TEXT PRIMARY KEY NOT NULL,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  coach_user_id INTEGER NOT NULL REFERENCES users(id),
+  student_id INTEGER NOT NULL REFERENCES students(id),
+  day TEXT NOT NULL,
+  start_min INTEGER NOT NULL CHECK(start_min >= 0 AND start_min < 1440),
+  duration_min INTEGER NOT NULL CHECK(duration_min IN (30,45,60,90,120)),
+  status TEXT NOT NULL DEFAULT 'booked' CHECK(status IN ('booked','completed','cancelled')),
+  note TEXT NOT NULL DEFAULT '',
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_by_role TEXT NOT NULL CHECK(created_by_role IN ('coach','student')),
+  feedback_id TEXT REFERENCES feedback(id),
+  client_request_id TEXT,
+  rev INTEGER NOT NULL DEFAULT 1 CHECK(rev > 0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK(start_min + duration_min <= 1440)
+);
+CREATE TABLE IF NOT EXISTS feedback_attributions(
+  feedback_id TEXT PRIMARY KEY NOT NULL REFERENCES feedback(id),
+  gym_id INTEGER NOT NULL REFERENCES gyms(id),
+  student_id INTEGER NOT NULL REFERENCES students(id),
+  coach_user_id INTEGER NOT NULL REFERENCES users(id),
+  day TEXT NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('booking','coach_action','primary_frozen','legacy_backfill'))
+);
 CREATE INDEX IF NOT EXISTS idx_students_gym_coach ON students(gym_id, coach_user_id, archived);
 CREATE INDEX IF NOT EXISTS idx_students_user ON students(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -224,6 +251,22 @@ CREATE INDEX IF NOT EXISTS idx_bind_codes_gym ON bind_codes(gym_id);
 CREATE INDEX IF NOT EXISTS plans_owner_day_rev ON plans(owner, day, rev);
 CREATE INDEX IF NOT EXISTS assessments_student_day ON assessments(student, day);
 CREATE INDEX IF NOT EXISTS training_cycles_student_start ON training_cycles(student, start_day);
+CREATE INDEX IF NOT EXISTS idx_bookings_gym_coach_day ON bookings(gym_id, coach_user_id, day, status);
+CREATE INDEX IF NOT EXISTS idx_bookings_gym_student_day ON bookings(gym_id, student_id, day, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_feedback ON bookings(feedback_id) WHERE feedback_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_client_req ON bookings(gym_id, client_request_id) WHERE client_request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_feedback_attr_gym_coach_day ON feedback_attributions(gym_id, coach_user_id, day);
+`;
+}
+
+export function backfillFeedbackAttributionsSql() {
+  return `
+INSERT INTO feedback_attributions(feedback_id, gym_id, student_id, coach_user_id, day, source)
+SELECT f.id, s.gym_id, s.id, s.coach_user_id, p.day, 'legacy_backfill'
+FROM feedback f
+JOIN plans p ON p.id = f.plan
+JOIN students s ON s.id = p.owner
+ON CONFLICT(feedback_id) DO NOTHING;
 `;
 }
 
