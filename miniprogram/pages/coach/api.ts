@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from '../../utils/config';
-import type { CoachCatalogItem, CoachCatalogResponse, CustomExercise, SetLogEntry } from '../../utils/types';
+import type { CoachCatalogItem, CoachCatalogResponse, CustomExercise, SetLogEntry, WorkoutProgress } from '../../utils/types';
 
 export class CoachApiError extends Error {
   readonly status: number;
@@ -15,6 +15,11 @@ export class CoachApiError extends Error {
 
 export interface OfflineWorkoutBackup {
   planId: number;
+  planInstanceId: string | null;
+  reopenToken?: string;
+  reopened: boolean;
+  reopenDraft?: WorkoutProgress['reopenDraft'];
+  structure: string;
   workoutRev: number;
   rows: SetLogEntry[][];
   updatedAt: number;
@@ -72,7 +77,7 @@ export function savePinned(gymId: number, ids: number[], coachUserId = 0): void 
   try {
     wx.setStorageSync(coachPinKey(gymId, coachUserId), ids.slice(0, 3));
   } catch {
-    // Ignore storage quota errors without disrupting floor flow
+    wx.showToast({ title: '本地缓存更新失败', icon: 'none' });
   }
 }
 
@@ -99,7 +104,7 @@ export function clearCoachOffline(key: string): void {
   try {
     wx.removeStorageSync(key);
   } catch {
-    // Ignore removal failures
+    wx.showToast({ title: '本地缓存更新失败', icon: 'none' });
   }
 }
 
@@ -119,7 +124,7 @@ export function saveCatalogCache(gymId: number, payload: CatalogCachePayload): v
   try {
     wx.setStorageSync(catalogCacheKey(gymId), payload);
   } catch {
-    // Quota full: keep catalog in memory for the current session
+    wx.showToast({ title: '本地缓存更新失败', icon: 'none' });
   }
 }
 
@@ -183,9 +188,8 @@ export function coachRequest<T>(path: string, data?: object): Promise<T> {
 
 export async function fetchCoachCatalog(
   gymId: number,
-  memoryCache?: CatalogCachePayload | null,
 ): Promise<{ catalogVersion: string; catalog: CoachCatalogItem[]; customExercises: CustomExercise[] }> {
-  const cached = memoryCache ?? loadCatalogCache(gymId);
+  const cached = loadCatalogCache(gymId);
   const query = cached?.catalogVersion ? 'catalog?version=' + encodeURIComponent(cached.catalogVersion) : 'catalog';
   const res = await coachRequest<CoachCatalogResponse>(query);
   const catalog = res.catalog ?? cached?.catalog ?? [];

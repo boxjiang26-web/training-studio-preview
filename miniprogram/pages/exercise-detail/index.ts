@@ -31,6 +31,10 @@ function describe(row: Exercise, base: string) {
   const equipment = row.equipment.join('、');
   return {
     ...row, category, muscles, equipment,
+    original: row.video,
+    originalPoster: row.poster,
+    video: row.preview ? base + row.preview + '.mp4' : row.video,
+    poster: row.preview ? base + row.preview + '.webp' : row.poster,
     search: [row.name, row.en, category, muscles, equipment].join(' ').toLowerCase(),
     gif: row.video ? base + '/exercise-preview/' + row.id + '.gif' : '',
   };
@@ -128,6 +132,11 @@ Page({
   },
 
   mediaError() {
+    const { detail, gif } = this.data;
+    if (!gif && detail?.original && detail.video !== detail.original) {
+      this.setData({ detail: { ...detail, video: detail.original, poster: detail.originalPoster } });
+      return;
+    }
     this.setData({ failed: true });
   },
 });

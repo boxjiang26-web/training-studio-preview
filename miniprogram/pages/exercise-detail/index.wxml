@@ -12,15 +12,15 @@
       <block wx:if="{{detail.video}}">
         <view class="row space">
           <button class="grow {{!gif ? 'selected' : ''}}" data-mode="video" bindtap="switchMedia">视频</button>
-          <button class="grow {{gif ? 'selected' : ''}}" data-mode="gif" bindtap="switchMedia">循环 GIF</button>
+          <button wx:if="{{detail.gif}}" class="grow {{gif ? 'selected' : ''}}" data-mode="gif" bindtap="switchMedia">循环 GIF</button>
         </view>
         <view wx:if="{{failed}}" class="space muted">示范加载失败，可点上方按钮重试或切换格式。</view>
         <image wx:elif="{{gif}}" class="media" mode="aspectFit" src="{{detail.gif}}" binderror="mediaError" />
-        <video wx:else class="media" src="{{detail.video}}" poster="{{detail.poster}}" controls binderror="mediaError" />
+        <video wx:else class="media" src="{{detail.video}}" poster="{{detail.poster}}" controls loop muted binderror="mediaError" />
       </block>
       <view wx:else class="space muted">此动作暂无视频示范</view>
-      <view class="caption">主要肌群</view>
-      <view>{{detail.muscles || '未标注'}}</view>
+      <view class="caption">重点锻炼部位</view>
+      <view class="muscle-highlight">{{detail.muscles || '未标注'}}</view>
       <view class="caption">使用器械</view>
       <view>{{detail.equipment || '未标注'}}</view>
       <view class="caption">动作要领</view>

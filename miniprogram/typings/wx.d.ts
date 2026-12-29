@@ -150,7 +150,7 @@ declare namespace WechatMiniprogram {
     removeStorageSync(key: string): void;
     reLaunch(options: { url: string }): void;
     navigateTo(options: { url: string }): void;
-    pageScrollTo?(options: { scrollTop: number; duration: number }): void;
+    pageScrollTo?(options: { scrollTop?: number; selector?: string; duration: number }): void;
     switchTab(options: { url: string }): void;
     vibrateShort?(options: { type: 'heavy' | 'medium' | 'light' }): void;
     setClipboardData?(options: Callbacks & { data: string }): void;

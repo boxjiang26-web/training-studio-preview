@@ -118,6 +118,7 @@ Page({
     if (this.data.busy || !activeStudent(this.data.me)) return;
     const key = event.currentTarget.dataset.key;
     let value = event.detail.value;
+    if (key === 'weightKg' && !/^\d*(\.\d?)?$/.test(value)) return this.data.form.weightKg;
     if (key === 'gender') {
       this.setData({ genderIndex: Number(value) });
       value = GENDER_OPTIONS[Number(value)];
@@ -154,6 +155,11 @@ Page({
     while (this.dirty) {
       const { me, goal, form, conflict } = this.data;
       if (conflict || !activeStudent(me)) return false;
+      if (form.weightKg && (!/^\d+(\.\d)?$/.test(form.weightKg) ||
+          Number(form.weightKg) < 20 || Number(form.weightKg) > 300)) {
+        this.setData({ saveStatus: '', saveError: '体重须为 20–300 kg，最多 1 位小数' });
+        return false;
+      }
       const version = this.version;
       this.setData({ saveStatus: '正在保存…', saveError: '' });
       try {

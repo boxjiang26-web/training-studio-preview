@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { check } from './auth.mjs';
 import { decodeJson } from './profile-pain.mjs';
@@ -5,32 +6,100 @@ import { normalizeSetLogs } from './strength.mjs';
 import { trainingHistoryFor } from './analytics.mjs';
 import { createInitialSetLogs, hasFloorOverlay, startedExerciseRows } from '../shared/strength-calc.ts';
 
-// All callers resolve the current plan through the authorized student and day.
-export async function readWorkout(db, plan) {
-  const row = await db.one('SELECT * FROM workout_progress WHERE plan=?', plan.id);
-  if (!row) return null;
+export function planInfo(plan, items = decodeJson(plan.items)) {
+  return { id: plan.id, rev: plan.rev, kind: plan.kind, instanceId: plan.instance_id ?? plan.instanceId ?? null, items };
+}
+
+function workoutInfo(row, meta = decodeJson(row.reopen_meta)) {
   return {
     plan: row.plan,
     rev: row.rev,
     source: row.source,
     setLogs: decodeJson(row.set_logs),
+    ...(meta ? {
+      reopened: true,
+      reopenToken: meta.reopenToken,
+      reopenDraft: { rpe: meta.rpe, coachNote: meta.coachNote, adhocNote: meta.kind === 'adhoc' ? meta.note : '' },
+    } : {}),
   };
+}
+
+export async function readWorkout(db, plan) {
+  const row = await db.one('SELECT * FROM workout_progress WHERE plan=?', plan.id);
+  return row ? workoutInfo(row) : null;
+}
+
+export async function resolveDayState(db, studentId, day) {
+  const latestPlan = await db.one('SELECT * FROM plans WHERE owner=? AND day=? ORDER BY rev DESC LIMIT 1', studentId, day);
+  const draft = await db.one('SELECT * FROM drafts WHERE owner=? AND day=?', studentId, day);
+  const feedback = latestPlan && await db.one('SELECT * FROM feedback WHERE plan=?', latestPlan.id);
+  const row = latestPlan && await db.one('SELECT * FROM workout_progress WHERE plan=?', latestPlan.id);
+  const reopenMeta = row ? decodeJson(row.reopen_meta) : null;
+  const workout = row ? workoutInfo(row, reopenMeta) : null;
+  const phase = !latestPlan ? 'empty' : feedback
+    ? (reopenMeta ? 'reopened' : 'completed')
+    : (workout ? 'in_progress' : 'scheduled');
+  return { phase, latestPlan, feedback, workout, draft, reopenMeta };
+}
+
+export function checkPlanInstance(plan, body) {
+  check(body.planInstanceId === undefined || body.planInstanceId === (plan?.instance_id ?? plan?.instanceId ?? null),
+    '计划已更新，请刷新', 409);
+}
+
+export function checkReopen(state, body, rev = body.workoutRev) {
+  if (state.phase === 'reopened') {
+    check(body.reopenToken === state.reopenMeta.reopenToken && rev === state.workout.rev,
+      '该训练已重新打开，请刷新核对最新记录', 409);
+  } else {
+    check(body.reopenToken === undefined, '训练状态已变化，请刷新', 409);
+  }
+}
+
+export async function reopenFeedback(db, state, body, actor) {
+  const { latestPlan: plan, feedback, phase } = state;
+  check(phase === 'completed' && body.plan === plan.id &&
+    (body.feedbackId === undefined || body.feedbackId === feedback.id), '训练状态已变化，请刷新', 409);
+  checkPlanInstance(plan, body);
+  const items = decodeJson(plan.items).map(item => ({ ...item, id: item.id ?? randomUUID() }));
+  const originalLogs = createInitialSetLogs(items, decodeJson(feedback.set_logs), decodeJson(feedback.sets));
+  const setLogs = originalLogs.map(row => row.map(({ rpe, ...entry }) => entry));
+  const reopenMeta = {
+    reopenToken: randomUUID(), origFeedbackId: feedback.id, origPlanId: plan.id,
+    items, kind: plan.kind, rpe: feedback.rpe, note: feedback.note, coachNote: feedback.coach_note,
+    origSource: feedback.source, origSubmittedAt: feedback.submitted_at,
+    origPainFlags: decodeJson(feedback.pain_flags),
+    setOrigins: Object.fromEntries(items.map(item => [item.id, Array.from({ length: item.sets }, (_, i) => i)])),
+    origSetRpes: Object.fromEntries(items.map((item, index) => [item.id, originalLogs[index]])),
+    reopenedBy: actor, reopenedAt: new Date().toISOString(),
+  };
+  await db.run(`INSERT INTO workout_progress(plan,rev,set_logs,source,reopen_meta) VALUES(?,1,?,'coach',?)`,
+    plan.id, JSON.stringify(setLogs), JSON.stringify(reopenMeta));
+  return { plan: planInfo(plan, items), workout: await readWorkout(db, plan), feedback: null };
+}
+
+export async function cancelReopen(db, state, body) {
+  check(state.phase === 'reopened' && state.latestPlan.id === body.plan, '训练状态已变化，请刷新', 409);
+  checkPlanInstance(state.latestPlan, body);
+  checkReopen(state, body);
+  await db.run('DELETE FROM workout_progress WHERE plan=?', state.latestPlan.id);
+  return { cancelled: true };
 }
 
 export function checkWorkoutRevision(current, rev) {
   check(rev === (current?.rev ?? 0), '另一端已更新训练记录，请刷新后继续', 409);
 }
 
-export async function saveWorkout(db, plan, body, source) {
+export async function saveWorkout(db, plan, body, source, state) {
   check(plan && body.plan === plan.id, '计划已更新，请刷新', 409);
-  const submitted = await db.one('SELECT id FROM feedback WHERE plan=?', plan.id);
-  check(!submitted, '本次训练已提交，请刷新', 409);
-  const setLogs = normalizeSetLogs(body.setLogs, decodeJson(plan.items));
-  // Subjective ratings stay on the device until the student submits feedback.
+  checkPlanInstance(plan, body);
+  check(state.phase !== 'completed' && (source === 'coach' || state.phase !== 'reopened'), '本次训练已提交，请刷新', 409);
+  checkReopen(state, body, body.rev);
+  const current = state.workout;
+  const setLogs = normalizeSetLogs(body.setLogs, state.reopenMeta?.items ?? decodeJson(plan.items), current?.setLogs);
   for (const row of setLogs) {
     for (const entry of row) delete entry.rpe;
   }
-  const current = await readWorkout(db, plan);
   if (current && isDeepStrictEqual(setLogs, current.setLogs)) return current;
   checkWorkoutRevision(current, body.rev);
   const rev = body.rev + 1;
@@ -38,14 +107,10 @@ export async function saveWorkout(db, plan, body, source) {
     `INSERT INTO workout_progress(plan, rev, set_logs, source) VALUES(?,?,?,?)
      ON CONFLICT(plan) DO UPDATE SET rev=excluded.rev, set_logs=excluded.set_logs, source=excluded.source
      WHERE workout_progress.rev=? RETURNING rev`,
-    plan.id,
-    rev,
-    JSON.stringify(setLogs),
-    source,
-    body.rev,
+    plan.id, rev, JSON.stringify(setLogs), source, body.rev,
   );
   check(saved, '进度已变化，请刷新', 409);
-  return { plan: plan.id, rev, setLogs, source };
+  return readWorkout(db, plan);
 }
 
 export async function initialOptions(db, student, day, items) {

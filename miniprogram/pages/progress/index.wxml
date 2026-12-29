@@ -74,53 +74,66 @@
     </view>
 
     <!-- 0.5. Student Course Bookings Card -->
-    <view class="card">
+    <view class="card student-bookings">
       <view class="spread">
-        <view>
+        <view class="grow">
           <view class="heading">预约课程</view>
-          <view class="muted">{{bookingCoachName ? ('授课教练 ' + bookingCoachName) : '可按日期和精确分钟自助约课'}}</view>
+          <view class="muted">{{bookingCoachName ? ('授课教练 ' + bookingCoachName) : '选择日期与时间预约'}}</view>
         </view>
-        <button class="chip-btn {{bookingFormOpen ? '' : 'primary'}}" bindtap="toggleBookingForm">
-          {{bookingFormOpen ? '收起' : '+ 约课'}}
+        <button class="chip-btn booking-trigger {{bookingFormOpen ? '' : 'primary'}}" disabled="{{bookingBusy}}" bindtap="toggleBookingForm">
+          {{bookingFormOpen ? '收起' : bookingDraftActive ? '继续编辑' : '+ 约课'}}
         </button>
       </view>
 
-      <view wx:if="{{bookingFormOpen}}" class="booking-drawer space">
+      <view wx:if="{{bookingDraftActive && !bookingFormOpen}}" class="booking-draft-note">预约修改尚未提交，可继续编辑。</view>
+      <view wx:if="{{bookingFormOpen}}" id="student-booking-form" class="booking-drawer space">
         <view class="heading">{{bookingEditId ? '改期预约课程' : '自助预约课程'}}</view>
+        <view wx:if="{{bookingEditLabel}}" class="muted space-sm">原预约 {{bookingEditLabel}}</view>
         <view class="row space-sm">
-          <picker class="grow" mode="date" value="{{bookingDay}}" bindchange="pickBookingDay">
+          <picker class="grow" mode="date" value="{{bookingDay}}" disabled="{{bookingBusy}}" bindchange="pickBookingDay">
             <view class="field spread">
               <text class="muted">日期</text>
               <text>{{bookingDay}}</text>
             </view>
           </picker>
-          <picker class="grow" mode="time" value="{{bookingStartTime}}" bindchange="pickBookingTime">
+          <picker class="grow" mode="time" value="{{bookingStartTime}}" disabled="{{bookingBusy}}" bindchange="pickBookingTime">
             <view class="field spread">
               <text class="muted">开始</text>
               <text>{{bookingStartTime}}</text>
             </view>
           </picker>
         </view>
-        <view class="muted space-sm">
+        <view wx:if="{{bookingLoadState === 'loading'}}" class="muted space-sm">正在查询教练已约时段…</view>
+        <view wx:elif="{{bookingLoadState === 'error'}}" class="booking-availability-error space-sm">
+          <text>暂时无法查询教练时段</text>
+          <button class="link" disabled="{{bookingBusy}}" bindtap="retryBookings">重试</button>
+        </view>
+        <view wx:else class="muted space-sm">
           {{busySlotsText ? ('教练当日已约时段：' + busySlotsText) : '教练当日暂无已约时段'}}
         </view>
         <view class="muted space-sm">课程时长</view>
         <view class="wrap space-sm">
-          <button wx:for="{{bookingDurations}}" wx:key="*this" class="chip-btn {{bookingDuration === item ? 'primary' : ''}}" data-duration="{{item}}" bindtap="pickBookingDuration">
+          <button wx:for="{{bookingDurations}}" wx:key="*this" class="chip-btn duration-option {{bookingDuration === item ? 'primary' : ''}}" disabled="{{bookingBusy}}" data-duration="{{item}}" bindtap="pickBookingDuration">
             {{item}} 分钟
           </button>
         </view>
-        <input class="space-sm" placeholder="训练备注（选填）" value="{{bookingNote}}" bindinput="editBookingNote" maxlength="80" />
+        <input class="space-sm" placeholder="训练备注（选填）" value="{{bookingNote}}" disabled="{{bookingBusy}}" bindinput="editBookingNote" maxlength="80" />
         <view wx:if="{{bookingError}}" class="booking-error space-sm">{{bookingError}}</view>
-        <view class="row space">
+        <view class="row booking-submit">
           <button class="grow primary" disabled="{{bookingBusy}}" loading="{{bookingBusy}}" bindtap="submitBooking">{{bookingEditId ? '保存改期' : '确认预约'}}</button>
-          <button class="chip-btn" disabled="{{bookingBusy}}" bindtap="toggleBookingForm">取消</button>
+          <button class="chip-btn" disabled="{{bookingBusy}}" bindtap="discardBookingDraft">放弃</button>
         </view>
       </view>
 
-      <view wx:if="{{!studentBookings.length && !bookingFormOpen}}" class="muted space-sm">
-        暂无课程预约，点击右上角「+ 约课」可随时预约。
+      <view wx:if="{{bookingLoadState === 'loading' && !bookingFormOpen}}" class="muted booking-list-state">正在读取预约…</view>
+      <view wx:elif="{{bookingLoadState === 'error' && !bookingFormOpen}}" class="booking-list-state booking-availability-error">
+        <text>预约信息读取失败</text>
+        <button class="link" disabled="{{bookingBusy}}" bindtap="retryBookings">重试</button>
       </view>
+      <view wx:elif="{{bookingLoadState === 'ready' && !studentBookings.length && !bookingFormOpen}}" class="muted booking-list-state">
+        暂无课程预约，点击「+ 约课」选择时间。
+      </view>
+      <block wx:if="{{bookingLoadState === 'ready' && !bookingFormOpen}}">
       <view wx:for="{{studentBookings}}" wx:key="id" class="sb-row">
         <view class="spread">
           <view class="row sb-time-wrap">
@@ -135,6 +148,7 @@
           <button class="link red" data-id="{{item.id}}" disabled="{{bookingBusy}}" bindtap="cancelBooking">取消预约</button>
         </view>
       </view>
+      </block>
     </view>
 
     <!-- 1. Weekly Consistency Anchor -->

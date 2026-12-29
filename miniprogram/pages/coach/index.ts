@@ -10,7 +10,10 @@ import {
   shiftMonth,
 } from '../../utils/format';
 import {
-  createInitialSetLogs,
+  cleanupBrokenGroups,
+  moveExerciseBlock,
+  inferExerciseUnit,
+  inferLoadUnit,
   formatPrescriptionTags,
   getIsoWeekBounds,
   LB_TO_KG,
@@ -27,7 +30,8 @@ import {
 import type { Position as FlowPosition } from '../../utils/workout-flow';
 import type {
   AdHocEntry,
-  AdHocSaveResponse,
+  FloorMutationRequest,
+  FloorCancelResponse,
   AnalyticsResponse,
   BindCode,
   BookingDuration,
@@ -55,7 +59,6 @@ import type {
 } from '../../utils/types';
 import {
   clearCoachToken,
-  CoachApiError,
   coachRequest,
   coachToken,
   confirmAction,
@@ -67,14 +70,17 @@ import {
 } from './api';
 import {
   adjustDraftSets,
+  applyActual,
+  applyDraftField,
+  editedResult,
+  groupLabels,
+  structureBadgesFor,
   buildBookingViews,
   buildCoachCylinderBars,
   buildEditorialReport,
   buildMonthlyBars,
-  buildWeightTexts,
   describeSetTarget,
   formatOverviewPrs,
-  makeDraftCid,
   rangeDatesFor,
   shiftOptionsFor,
   shouldShowWeightRow,
@@ -101,13 +107,12 @@ import {
   buildCatalogIndex,
   filterPickerItems,
   formatClock,
-  inferExerciseUnit,
-  inferLoadUnit,
+  PICKER_PAGE_SIZE,
   MUSCLE_TAG_CHOICES,
   PICKER_GROUPS,
 } from './picker-helpers';
 import type { PickerExerciseItem, PickerGroup, PickerOptionView } from './picker-helpers';
-import { CoachSyncStore } from './sync-store';
+import { CoachSyncStore, readStamp, writeTarget } from './sync-store';
 import type { BucketConflict, FloorViewMode, SessionBucket, SyncStatus } from './sync-store';
 
 type StaffRowView = GymStaff & { canManage: boolean };
@@ -119,13 +124,22 @@ interface OverviewAlertView {
   label: string;
 }
 
+type PickerMode = 'floor' | 'plan' | 'replace';
+type FloorChange = Omit<FloorMutationRequest, keyof ReturnType<typeof writeTarget>>;
+const shiftModes = ['cascade', 'later', 'one', 'all'];
+
+function currentBindCode(learner?: Learner | null): string {
+  const code = learner?.activeBindCode;
+  return !learner?.bound && code && code.expiresAt > Date.now() ? code.code : '';
+}
+
 interface PickerSelection {
+  manualSets?: boolean;
   name: string;
   sets: number;
   loadUnit: Exclude<LoadUnit, '%1RM'>;
   unit: ExerciseUnit;
   muscles: string[];
-  isCustomFreeText: boolean;
 }
 
 interface FocusExerciseChip {
@@ -188,7 +202,6 @@ Page({
     state: null as DayState | null,
     rows: [] as SetLogEntry[][],
     weightTexts: [] as string[][],
-    setTargetsText: [] as string[][],
     itemTags: [] as string[],
     prevLabels: [] as string[],
     startedRows: [] as boolean[],
@@ -228,7 +241,34 @@ Page({
     setTimerText: '',
     // Unified smart exercise picker (shared by Floor Ad-hoc & Plan Editor)
     pickerOpen: false,
-    pickerMode: 'floor' as 'floor' | 'plan',
+    pickerMode: 'floor' as PickerMode,
+    pickerKeyboardHeight: 0,
+    pickerLimit: PICKER_PAGE_SIZE,
+    pickerTotal: 0,
+    pickerPreview: null as PickerOptionView | null,
+    pickerSaving: false,
+    replacing: -1,
+    replaceAdhoc: false,
+    quickNames: [] as string[],
+    groupLabels: [] as string[],
+    canGroupNext: false,
+    canMoveUp: false,
+    canMoveDown: false,
+    manualRestOptions: [60, 90, 120],
+    canFinish: false,
+    finishOpen: false,
+    sessionRpe: null as number | null,
+    rpeOptions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    coachNote: '',
+    attributesOpen: false,
+    exerciseCue: '',
+    exerciseRest: '',
+    exerciseUnit: '次' as ExerciseUnit,
+    exerciseLoad: 'kg' as Exclude<LoadUnit, '%1RM'>,
+    templateOpen: false,
+    startTemplateOpen: false,
+    planTemplateName: '',
+    includeLoad: false,
     pickerQuery: '',
     pickerGroups: [...PICKER_GROUPS] as PickerGroup[],
     pickerGroup: '全部' as PickerGroup,
@@ -247,9 +287,6 @@ Page({
     shiftOpen: false,
     started: false,
     singleCheck: false,
-    search: '',
-    matches: [] as string[],
-    replacing: -1,
     // Roster drawers
     newStudentOpen: false,
     newStudentName: '',
@@ -268,12 +305,18 @@ Page({
     substituteOptions: [] as Array<{ id: number; displayName: string; selected: boolean }>,
     // V2.9 Course Bookings (floor tab)
     dayBookings: [] as CoachBookingView[],
+    bookingLoadState: 'loading' as 'loading' | 'ready' | 'error',
     bookingFormOpen: false,
+    bookingDraftActive: false,
+    bookingDraftDirty: false,
     bookingEditId: '',
     bookingEditRev: 0,
+    bookingEditLabel: '',
     bookingStudentNames: [] as string[],
     bookingStudentIndex: 0,
+    bookingStudentId: 0,
     bookingCoachIndex: 0,
+    bookingCoachId: 0,
     bookingDay: '',
     bookingStartTime: '10:00',
     bookingDuration: 60 as BookingDuration,
@@ -281,18 +324,9 @@ Page({
     bookingNote: '',
     bookingError: '',
     bookingBusy: false,
-    // Floor quick actions & legacy ad-hoc compatibility fields
+    // Floor quick actions
     highlightsOpen: false,
     highlightsDayLabel: '',
-    adhocOpen: false,
-    adhocName: '',
-    adhocLoadUnit: 'kg' as 'kg' | 'lb' | '自重',
-    adhocLoad: '',
-    adhocReps: '5',
-    adhocUnit: '次' as ExerciseUnit,
-    adhocNote: '',
-    adhocQueue: [] as AdHocEntry[],
-    adhocSuggestions: [] as string[],
     testOpen: false,
     testMetric: '',
     testUnit: 'cm',
@@ -324,10 +358,6 @@ Page({
     draftStatus: '',
     draftStatusTone: 'muted' as 'muted' | 'green' | 'orange' | 'red',
     copyFromDay: '',
-    addMoveOpen: false,
-    addMoveSearch: '',
-    addMoveMatches: [] as string[],
-    addMoveCanCreate: false,
     saveTplName: '',
     templateNames: [] as string[],
     templatePickIndex: 0,
@@ -352,14 +382,9 @@ Page({
     // Library, Templates & Ephemeral Batch Distribute tab
     templates: [] as TrainingTemplate[],
     teams: [] as TrainingTeam[],
-    newExName: '',
-    newExMuscles: '',
-    newExNotes: '',
     distTemplateIndex: 0,
     distDay: '',
-    distTeamName: '',
     distSelectedIds: [] as number[],
-    distStudentOptions: [] as Array<{ id: number; name: string; selected: boolean }>,
     // Gym Admin Manage tab (strictly coach-only for gym_admin)
     staffList: [] as StaffRowView[],
     newStaffOpen: false,
@@ -385,10 +410,14 @@ Page({
   syncStore: null as CoachSyncStore | null,
   activeBucketKey: '',
   navGeneration: 0,
+  pickerGeneration: 0,
+  catalogRequest: 0,
+  rosterRequest: 0,
+  pickerTarget: null as (() => boolean) | null,
+  panelTarget: null as (() => boolean) | null,
   weightForceShowKey: '',
   // Catalog cache in memory (per activeGym)
   catalogGymId: 0,
-  catalogVersion: '',
   catalogItems: [] as CoachCatalogItem[],
   catalogIndex: [] as PickerExerciseItem[],
   // Independent daily plan draft auto-save state (P0-5)
@@ -405,7 +434,7 @@ Page({
     if (!this.syncStore) {
       this.syncStore = new CoachSyncStore({
         onBucketChange: bucket => {
-          if (bucket.key === this.activeBucketKey) {
+          if (bucket === this.currentBucket()) {
             this.renderBucket(bucket);
           }
         },
@@ -450,6 +479,7 @@ Page({
 
   onUnload() {
     this.onHide();
+    this.activeBucketKey = '';
     this.navGeneration++;
   },
 
@@ -467,6 +497,7 @@ Page({
       }
       return;
     }
+    if (this.data.bindCode && !currentBindCode(this.data.learner)) this.setData({ bindCode: '' });
     const now = Date.now();
     let restRemaining = 0;
     let restPaused = false;
@@ -515,30 +546,32 @@ Page({
 
   async refreshProgress() {
     const {
-      learner, day, state, busy, replacing, error,
-      adhocOpen, pickerOpen, testOpen, settingsOpen, tab, subTab,
+      learner, day, state, busy, error,
+      pickerOpen, testOpen, settingsOpen, tab, subTab,
     } = this.data;
     const bucket = this.currentBucket();
     if (
       tab !== 'floor' || subTab !== 'execute' || !learner || !state || !bucket ||
-      busy || replacing >= 0 || error || state.feedback ||
-      adhocOpen || pickerOpen || testOpen || settingsOpen ||
+      busy || error || state.feedback ||
+      this.panelVisible() || pickerOpen || testOpen || settingsOpen ||
       bucket.writing || bucket.structuralPending || bucket.conflict ||
       bucket.editSeq > bucket.acknowledgedSeq
     ) {
       return;
     }
     const gen = this.navGeneration;
-    const bucketKey = bucket.key;
+    const stamp = readStamp(bucket);
     try {
       const latest = await coachRequest<DayState>('day?student=' + learner.id + '&day=' + day);
-      if (gen !== this.navGeneration || this.activeBucketKey !== bucketKey || this.data.busy || this.data.replacing >= 0) {
+      if (gen !== this.navGeneration || this.currentBucket() !== bucket || this.data.busy || this.panelVisible() || this.data.pickerOpen) {
         return;
       }
+      if (!this.ensureSyncStore().canMerge(bucket, stamp)) return;
       if (this.data.pollError) this.setData({ pollError: '' });
-      this.ensureSyncStore().mergeRemotePoll(bucket, latest);
+      this.ensureSyncStore().mergeRemotePoll(bucket, latest, stamp);
     } catch (err) {
-      if (gen !== this.navGeneration || this.activeBucketKey !== bucketKey || this.data.busy) return;
+      if (gen !== this.navGeneration || !this.ensureSyncStore().canMerge(bucket, stamp) ||
+          this.currentBucket() !== bucket || this.data.busy) return;
       if (!coachToken()) this.reset();
       this.setData({ pollError: '自动同步暂中断：' + errorText(err) });
     }
@@ -578,8 +611,9 @@ Page({
     this.navGeneration++;
     this.activeBucketKey = '';
     this.weightForceShowKey = '';
+    this.catalogRequest++;
+    this.rosterRequest++;
     this.catalogGymId = 0;
-    this.catalogVersion = '';
     this.catalogItems = [];
     this.catalogIndex = [];
     this.cancelDraftTimer();
@@ -589,24 +623,30 @@ Page({
     this.bookingsRequestSeq++;
     this.reportRequestSeq++;
     this.bookingPendingRequestId = '';
+    this.pickerTarget = null;
+    this.panelTarget = null;
     this.syncStore?.clearAll();
     this.setData({
       tab: 'floor', tabIndex: 0, subTab: 'execute', subTabIndex: 0,
       isAdmin: false, isSuperadmin: false, gyms: [], roster: null, filteredStudents: [],
       studentIdHints: {}, rosterQuery: '',
       pinnedStudents: [], learner: null, state: null, rows: [], weightTexts: [],
-      setTargetsText: [], itemTags: [], prevLabels: [], startedRows: [],
+      itemTags: [], prevLabels: [], startedRows: [],
       isMinor: false, painText: '', bindCode: '',
-      dirty: false, password: '', pollError: '', replacing: -1, matches: [], search: '',
+      dirty: false, password: '', pollError: '', replacing: -1, catalogLoading: false,
       floorView: 'focus', syncStatus: 'idle', syncLabel: '', syncError: '', structuralPending: false,
       conflict: null, focusMove: null, focusRow: null, focusChips: [], directory: [],
       completedCount: 0, plannedCount: 0, completionPct: 0,
       restRemaining: 0, restText: '', restPaused: false, setTimerRemaining: 0, setTimerText: '',
       pickerOpen: false, pickerQuery: '', pickerSelected: [], pickerMatches: [], pickerCanUseFreeText: false, pickerFreeMuscle: '',
-      highlightsOpen: false, adhocOpen: false, adhocQueue: [], testOpen: false, settingsOpen: false,
+      pickerPreview: null, pickerSaving: false, finishOpen: false, coachNote: '', sessionRpe: null,
+      attributesOpen: false, templateOpen: false, startTemplateOpen: false, shiftOpen: false,
+      distSelectedIds: [], templateNames: [], quickNames: [],
+      highlightsOpen: false, testOpen: false, settingsOpen: false,
       editGoalTags: [], editGoalTagOptions: buildGoalTagOptions([]), editPrimaryGoal: '',
-      dayBookings: [], bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0,
-      bookingStudentNames: [], bookingStudentIndex: 0, bookingCoachIndex: 0,
+      dayBookings: [], bookingLoadState: 'loading', bookingFormOpen: false,
+      bookingDraftActive: false, bookingDraftDirty: false, bookingEditId: '', bookingEditRev: 0, bookingEditLabel: '',
+      bookingStudentNames: [], bookingStudentIndex: 0, bookingStudentId: 0, bookingCoachIndex: 0, bookingCoachId: 0,
       bookingNote: '', bookingError: '', bookingBusy: false,
       overview: null, overviewPrs: [], churnAlertViews: [], highRpeAlertViews: [], painAlertViews: [],
       sessionStats: null, coachCylinderBars: [], monthlyBars: [],
@@ -621,27 +661,13 @@ Page({
   field(event: WechatMiniprogram.Input<{ key: string }>) {
     const fieldKey = event.currentTarget.dataset.key;
     const value = event.detail.value;
+    if (fieldKey === 'editWeight' && !/^\d*(\.\d?)?$/.test(value)) return this.data.editWeight;
     this.setData({ [fieldKey]: value });
-    if (fieldKey === 'adhocName') this.updateAdhocSuggestions(value);
-    if (fieldKey === 'addMoveSearch') this.updateAddMoveMatches(value);
-    if (fieldKey === 'pickerQuery') this.refreshPickerMatches(value, this.data.pickerGroup);
-  },
-
-  updateAdhocSuggestions(query: string) {
-    const term = query.trim();
-    const recent = this.data.state?.recentExerciseNames ?? [];
-    const moves = this.data.roster?.moves ?? [];
-    const pool = Array.from(new Set([...recent, ...moves]));
-    const filtered = term ? pool.filter(name => name.includes(term)).slice(0, 8) : recent.slice(0, 8);
-    this.setData({ adhocSuggestions: filtered });
-  },
-
-  updateAddMoveMatches(query: string) {
-    const term = query.trim();
-    const moves = this.data.roster?.moves ?? [];
-    const filtered = term ? moves.filter(name => name.includes(term)).slice(0, 16) : moves.slice(0, 16);
-    const exact = Boolean(term && moves.some(name => name.trim() === term));
-    this.setData({ addMoveMatches: filtered, addMoveCanCreate: Boolean(term && !exact) });
+    if (fieldKey === 'bookingNote') this.setData({ bookingDraftDirty: true });
+    if (fieldKey === 'pickerQuery') {
+      this.setData({ pickerLimit: PICKER_PAGE_SIZE, pickerFreeMuscle: '' });
+      this.refreshPickerMatches(value, this.data.pickerGroup);
+    }
   },
 
   login() {
@@ -699,7 +725,10 @@ Page({
   },
 
   async loadRoster() {
+    const request = ++this.rosterRequest;
+    const gen = this.navGeneration;
     const raw = await coachRequest<MobileCoachRosterResponse>('me?day=' + this.data.day);
+    if (request !== this.rosterRequest || gen !== this.navGeneration) return;
     const rank = ['训练中', '待训练', '已完成', '未排课'];
     const baseStudents: Learner[] = raw.students
       .map(item => ({ ...item, lastLine: summarizeLastLine(item) }))
@@ -721,17 +750,24 @@ Page({
     const assignCoachNames = coaches.map(c => c.displayName);
     const filterIdx = this.data.coachFilterIndex < coachFilterNames.length ? this.data.coachFilterIndex : 0;
     const filteredStudents = this.computeFiltered(roster.students, filterIdx, coaches);
-    const distStudentOptions = roster.students.map(s => ({
-      id: s.id,
-      name: s.name,
-      selected: this.data.distSelectedIds.includes(s.id),
-    }));
     this.activeBucketKey = '';
     this.cancelDraftTimer();
     this.draftEditSeq = 0;
     this.draftAckSeq = 0;
     this.rebuildCatalogIndex(roster, []);
-    const studentNames = roster.students.map(s => s.name);
+    const studentNames = roster.students.map(s =>
+      (nameCounts.get(s.name) ?? 0) > 1 ? `${s.name} · #${s.id}` : s.name,
+    );
+    const bookingStudentIndex = this.data.bookingDraftActive
+      ? roster.students.findIndex(student => student.id === this.data.bookingStudentId)
+      : 0;
+    const bookingCoachIndex = this.data.bookingDraftActive
+      ? coaches.findIndex(coach => coach.id === this.data.bookingCoachId)
+      : 0;
+    const selectionMissing = this.data.bookingDraftActive && !this.data.bookingEditId && (
+      bookingStudentIndex < 0 ||
+      (roster.gymRole === 'gym_admin' && this.data.bookingCoachId > 0 && bookingCoachIndex < 0)
+    );
     const prevReportId = this.data.reportStudentId;
     const reportStudent = roster.students.find(s => s.id === prevReportId) ?? roster.students[0] ?? null;
     const reportStudentIndex = reportStudent ? Math.max(0, roster.students.findIndex(s => s.id === reportStudent.id)) : 0;
@@ -746,14 +782,15 @@ Page({
       coachFilterNames,
       assignCoachNames,
       bookingStudentNames: studentNames,
-      bookingStudentIndex: this.data.bookingStudentIndex < studentNames.length ? this.data.bookingStudentIndex : 0,
-      bookingDay: this.data.day || this.data.todayDate,
+      bookingStudentIndex,
+      bookingCoachIndex,
+      bookingDay: this.data.bookingDraftActive ? this.data.bookingDay : this.data.day || this.data.todayDate,
+      bookingError: selectionMissing ? '所选学员或教练已不在名单中，请重新选择。' : this.data.bookingError,
       reportStudentId: reportStudent?.id ?? 0,
       reportStudentNames: studentNames,
       reportStudentIndex,
       reportSelectedStudent: reportStudent,
       reassignStudentNames: roster.students.map(s => `${s.name}（${s.coachName}）`),
-      distStudentOptions,
       gyms: roster.memberships.map(member => member.gym.name),
       brandName: roster.activeGym?.name ?? '',
       brandSlogan: roster.activeGym?.slogan ?? '',
@@ -762,30 +799,38 @@ Page({
       draftStatus: '', draftStatusTone: 'muted',
       pollError: '', bindCode: '', replacing: -1, conflict: null,
       syncStatus: 'idle', syncLabel: '', syncError: '', structuralPending: false,
-      adhocOpen: false, pickerOpen: false, testOpen: false, settingsOpen: false,
-      addMoveMatches: (roster.moves ?? []).slice(0, 16),
-      addMoveCanCreate: false,
-    });
+      pickerOpen: false, testOpen: false, settingsOpen: false,
+      });
     await this.loadDayBookings(this.data.day, roster.students);
   },
 
   async loadDayBookings(targetDay?: string, studentsOverride?: Learner[]) {
     const day = targetDay || this.data.day || this.data.todayDate;
     const seq = ++this.bookingsRequestSeq;
+    this.setData({ bookingLoadState: 'loading' });
     try {
       const res = await coachRequest<{ bookings: CoachBooking[] }>(`bookings?day=${day}`);
       if (seq !== this.bookingsRequestSeq) return;
       const students = studentsOverride ?? this.data.roster?.students ?? [];
-      this.setData({ dayBookings: buildBookingViews(res.bookings ?? [], students) });
+      this.setData({ dayBookings: buildBookingViews(res.bookings ?? [], students), bookingLoadState: 'ready' });
     } catch {
-      if (seq === this.bookingsRequestSeq) this.setData({ dayBookings: [] });
+      if (seq === this.bookingsRequestSeq) this.setData({ dayBookings: [], bookingLoadState: 'error' });
     }
   },
 
+  retryDayBookings() {
+    void this.loadDayBookings(this.data.day);
+  },
+
   toggleBookingForm() {
+    if (this.data.bookingBusy) return;
     const next = !this.data.bookingFormOpen;
     if (!next) {
-      this.setData({ bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0, bookingError: '' });
+      this.setData({ bookingFormOpen: false });
+      return;
+    }
+    if (this.data.bookingDraftActive) {
+      this.setData({ bookingFormOpen: true });
       return;
     }
     this.bookingPendingRequestId = makeClientRequestId();
@@ -797,11 +842,16 @@ Page({
       : 0;
     this.setData({
       bookingFormOpen: true,
+      bookingDraftActive: true,
+      bookingDraftDirty: false,
       newStudentOpen: false,
       bookingEditId: '',
       bookingEditRev: 0,
+      bookingEditLabel: '',
       bookingStudentIndex: 0,
+      bookingStudentId: defaultStu?.id ?? 0,
       bookingCoachIndex: defaultCoachIdx,
+      bookingCoachId: coaches[defaultCoachIdx]?.id ?? 0,
       bookingDay: this.data.day || this.data.todayDate,
       bookingStartTime: '10:00',
       bookingDuration: 60,
@@ -811,47 +861,113 @@ Page({
   },
 
   openEditBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    if (this.data.bookingBusy) return;
     const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
     if (!target) return;
+    if (this.data.bookingDraftActive && this.data.bookingEditId === target.id) {
+      this.setData({ bookingFormOpen: true }, () => {
+        wx.pageScrollTo?.({ selector: '#coach-booking-form', duration: 0 });
+      });
+      return;
+    }
+    if (this.data.bookingDraftActive && this.data.bookingDraftDirty) {
+      const gymId = this.data.roster?.activeGym?.id;
+      void (async () => {
+        if (await confirmAction('已有未提交的预约修改，放弃后继续改期？') &&
+            !this.data.bookingBusy && gymId === this.data.roster?.activeGym?.id &&
+            this.data.dayBookings.some(booking => booking.id === target.id && booking.rev === target.rev)) {
+          this.startEditBooking(target);
+        }
+      })();
+      return;
+    }
+    this.startEditBooking(target);
+  },
+
+  startEditBooking(target: CoachBookingView) {
     const students = this.data.roster?.students ?? [];
     const coaches = this.data.roster?.coaches ?? [];
     this.setData({
       bookingFormOpen: true,
+      bookingDraftActive: true,
+      bookingDraftDirty: false,
       newStudentOpen: false,
       bookingEditId: target.id,
       bookingEditRev: target.rev,
-      bookingStudentIndex: Math.max(0, students.findIndex(s => s.id === target.studentId)),
-      bookingCoachIndex: Math.max(0, coaches.findIndex(c => c.id === target.coachUserId)),
+      bookingEditLabel: `${target.studentName} · ${target.day} ${target.timeRange}`,
+      bookingStudentIndex: students.findIndex(s => s.id === target.studentId),
+      bookingStudentId: target.studentId,
+      bookingCoachIndex: coaches.findIndex(c => c.id === target.coachUserId),
+      bookingCoachId: target.coachUserId,
       bookingDay: target.day,
       bookingStartTime: target.startTime,
       bookingDuration: target.durationMin,
       bookingNote: target.note || '',
       bookingError: '',
+    }, () => wx.pageScrollTo?.({ selector: '#coach-booking-form', duration: 0 }));
+  },
+
+  discardBookingDraft() {
+    if (this.data.bookingBusy) return;
+    const gymId = this.data.roster?.activeGym?.id;
+    const editId = this.data.bookingEditId;
+    const discard = () => this.setData({
+      bookingFormOpen: false,
+      bookingDraftActive: false,
+      bookingDraftDirty: false,
+      bookingEditId: '',
+      bookingEditRev: 0,
+      bookingEditLabel: '',
+      bookingError: '',
     });
+    if (!this.data.bookingDraftDirty) {
+      discard();
+      return;
+    }
+    void (async () => {
+      if (await confirmAction('放弃尚未提交的预约修改？') &&
+          gymId === this.data.roster?.activeGym?.id && editId === this.data.bookingEditId) discard();
+    })();
   },
 
   pickBookingStudent(event: WechatMiniprogram.Input) {
     const idx = Number(event.detail.value);
     const student = this.data.roster?.students[idx];
     const coaches = this.data.roster?.coaches ?? [];
-    const coachIdx = student ? Math.max(0, coaches.findIndex(c => c.id === student.coachUserId)) : this.data.bookingCoachIndex;
-    this.setData({ bookingStudentIndex: idx, bookingCoachIndex: coachIdx, bookingError: '' });
+    if (!student) return;
+    const foundCoach = coaches.findIndex(c => c.id === student.coachUserId);
+    const coachIdx = foundCoach >= 0 ? foundCoach : this.data.bookingCoachIndex;
+    this.setData({
+      bookingStudentIndex: idx,
+      bookingStudentId: student.id,
+      bookingCoachIndex: coachIdx,
+      bookingCoachId: coaches[coachIdx]?.id ?? 0,
+      bookingDraftDirty: true,
+      bookingError: '',
+    });
   },
 
   pickBookingCoach(event: WechatMiniprogram.Input) {
-    this.setData({ bookingCoachIndex: Number(event.detail.value), bookingError: '' });
+    const index = Number(event.detail.value);
+    const coach = this.data.roster?.coaches?.[index];
+    if (!coach) return;
+    this.setData({ bookingCoachIndex: index, bookingCoachId: coach.id, bookingDraftDirty: true, bookingError: '' });
   },
 
   pickBookingDay(event: WechatMiniprogram.Input) {
-    this.setData({ bookingDay: event.detail.value, bookingError: '' });
+    this.setData({ bookingDay: event.detail.value, bookingDraftDirty: true, bookingError: '' });
   },
 
   pickBookingTime(event: WechatMiniprogram.Input) {
-    this.setData({ bookingStartTime: event.detail.value, bookingError: '' });
+    this.setData({ bookingStartTime: event.detail.value, bookingDraftDirty: true, bookingError: '' });
   },
 
   pickBookingDuration(event: WechatMiniprogram.Tap<{ duration: number }>) {
-    this.setData({ bookingDuration: Number(event.currentTarget.dataset.duration) as BookingDuration, bookingError: '' });
+    this.setData({
+      bookingDuration: Number(event.currentTarget.dataset.duration) as BookingDuration,
+      bookingDraftDirty: true,
+      bookingError: '',
+    });
   },
 
   submitBooking() {
@@ -861,16 +977,21 @@ Page({
     const {
       bookingEditId,
       bookingEditRev,
-      bookingStudentIndex,
-      bookingCoachIndex,
+      bookingStudentId,
+      bookingCoachId,
       bookingDay,
       bookingStartTime,
       bookingDuration,
       bookingNote,
       isAdmin,
     } = this.data;
-    if (!bookingEditId && !students[bookingStudentIndex]) {
+    const student = students.find(item => item.id === bookingStudentId);
+    const coach = coaches.find(item => item.id === bookingCoachId);
+    if (!bookingEditId && !student) {
       return this.setData({ bookingError: '请先新建并选择一位学员' });
+    }
+    if (!bookingEditId && isAdmin && (coaches.length > 0 || bookingCoachId > 0) && !coach) {
+      return this.setData({ bookingError: '所选教练已不在名单中，请重新选择。' });
     }
     this.setData({ bookingBusy: true, bookingError: '' });
     void (async () => {
@@ -885,15 +1006,13 @@ Page({
             note: bookingNote.trim(),
           });
           vibrateLight();
-          notify('预约已改期');
+          notify(`预约已改至 ${bookingDay} ${bookingStartTime}`);
         } else {
-          const student = students[bookingStudentIndex];
-          const coach = isAdmin ? coaches[bookingCoachIndex] : undefined;
           const clientRequestId = this.bookingPendingRequestId || makeClientRequestId();
           this.bookingPendingRequestId = clientRequestId;
           await coachRequest('bookings/create', {
-            student: student.id,
-            ...(coach ? { coachUserId: coach.id } : {}),
+            student: student!.id,
+            ...(isAdmin && coach ? { coachUserId: coach.id } : {}),
             day: bookingDay,
             startTime: bookingStartTime,
             durationMin: bookingDuration,
@@ -902,9 +1021,18 @@ Page({
           });
           this.bookingPendingRequestId = '';
           vibrateLight();
-          notify('预约课程已创建');
+          notify(`已预约 ${bookingDay} ${bookingStartTime}`);
         }
-        this.setData({ bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0, bookingError: '', bookingNote: '' });
+        this.setData({
+          bookingFormOpen: false,
+          bookingDraftActive: false,
+          bookingDraftDirty: false,
+          bookingEditId: '',
+          bookingEditRev: 0,
+          bookingEditLabel: '',
+          bookingError: '',
+          bookingNote: '',
+        });
         await this.loadDayBookings(this.data.day);
       } catch (err) {
         this.setData({ bookingError: errorText(err) });
@@ -915,6 +1043,7 @@ Page({
   },
 
   completeBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    if (this.data.bookingBusy) return;
     const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
     if (!target || target.status !== 'booked') return;
     void this.run(async () => {
@@ -927,6 +1056,7 @@ Page({
   },
 
   cancelBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    if (this.data.bookingBusy) return;
     const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
     if (!target || target.status !== 'booked') return;
     void this.run(async () => {
@@ -947,7 +1077,7 @@ Page({
       subTab: 'execute',
       subTabIndex: 0,
       bookingFormOpen: false,
-      bindCode: '', adhocOpen: false, pickerOpen: false, testOpen: false, settingsOpen: false,
+      bindCode: '', pickerOpen: false, testOpen: false, settingsOpen: false,
       reportNote: '', includeMuscles: false, posterOpen: false, synthesis: null, editorial: null,
     });
     void this.run(() => this.loadDay(learner));
@@ -978,7 +1108,7 @@ Page({
   // --- Top-level Coach Tabs ---
   switchTab(event: WechatMiniprogram.Tap<{ tab: CoachTab }>) {
     const next = event.currentTarget.dataset.tab;
-    if (next === this.data.tab) return;
+    if (next === this.data.tab || this.data.busy) return;
     const bucket = this.currentBucket();
     const needsCheck = Boolean(
       (bucket && bucket.editSeq > bucket.acknowledgedSeq) ||
@@ -1184,10 +1314,13 @@ Page({
   },
 
   gym(event: WechatMiniprogram.Input) {
+    if (this.data.bookingBusy) return notify('预约保存中，请稍候');
     const member = this.data.roster?.memberships[Number(event.detail.value)];
     if (!member) return;
     void this.run(async () => {
       if (!await this.ensureCleanBeforeNavigate()) return;
+      this.navGeneration++;
+      this.setData({ bindCode: '' });
       await coachRequest('switch-gym', { gymId: member.gymId });
       this.reset();
       await this.loadRoster();
@@ -1237,10 +1370,24 @@ Page({
     };
     const startedRows = startedExerciseRows(items, rows, loadOptions);
     const summary = workoutSummary(items, rows);
+    const started = startedRows.some(Boolean);
+    const shiftIndex = Math.max(0, Math.min(started ? 1 : 3, this.data.shiftIndex));
+    const quickNames = state.recentExerciseNames?.length
+      ? state.recentExerciseNames.slice(0, 8)
+      : Array.from(new Set([
+          ...(this.data.roster?.customExercises ?? []).slice(0, 4).map(item => item.name),
+          '杠铃高杠深蹲', '俯卧撑', '平板支撑', '哑铃卧推',
+        ]));
     const safeFocus = clampPosition(items, rows, bucket.focus);
     bucket.focus = safeFocus;
     const focus = focusDetails(items, rows, safeFocus);
     const focusMove = items[focus.exercise] ?? null;
+    let first = focus.exercise;
+    let last = focus.exercise;
+    if (focusMove?.groupId) {
+      while (items[first - 1]?.groupId === focusMove.groupId) first--;
+      while (items[last + 1]?.groupId === focusMove.groupId) last++;
+    }
     const focusRow = summary.directory[focus.exercise] ?? null;
     const focusMetric = summary.metrics.exercises[focus.exercise] ?? { volumeKg: 0, bestE1rmKg: null };
     const focusWeightText = bucket.weightTexts[focus.exercise]?.[focus.set] ?? '';
@@ -1295,11 +1442,18 @@ Page({
       state,
       rows,
       weightTexts: bucket.weightTexts,
-      setTargetsText: items.map(item => Array.from({ length: item.sets }, (_, idx) => describeSetTarget(item, idx))),
       itemTags: items.map(item => formatPrescriptionTags(item).join(' · ')),
       prevLabels,
       startedRows,
-      started: startedRows.some(Boolean),
+      started,
+      shiftIndex,
+      shiftMode: shiftModes[shiftIndex],
+      quickNames,
+      canFinish: summary.completed > 0 || rows.some(row => row.some(editedResult)),
+      groupLabels: groupLabels(items),
+      canGroupNext: Boolean(!focusMove?.groupId && items[last + 1]?.adHoc && !items[last + 1].groupId),
+      canMoveUp: Boolean(items[first - 1]?.adHoc),
+      canMoveDown: Boolean(items[last + 1]?.adHoc),
       singleCheck: rows.reduce((n, row) => n + row.filter(entry => entry.done).length, 0) === 1,
       painText,
       dirty: bucket.editSeq > bucket.acknowledgedSeq,
@@ -1335,9 +1489,19 @@ Page({
   async loadDay(learner: Learner) {
     const targetDay = this.data.day;
     const gen = ++this.navGeneration;
+    const store = this.ensureSyncStore();
+    const key = this.bucketKeyFor(learner.id, targetDay);
+    const existing = store.get(key);
+    const stamp = existing && readStamp(existing);
+    this.setData({ bindCode: '' });
     const state = await coachRequest<DayState>('day?student=' + learner.id + '&day=' + targetDay);
     if (gen !== this.navGeneration) return;
-    this.showDay(learner, state);
+    if (existing && stamp && !store.canMerge(existing, stamp)) {
+      if (!store.valid(existing)) return;
+      this.activateBucket(learner, existing);
+    } else {
+      this.showDay(learner, state);
+    }
     if (this.data.subTab === 'plan') {
       await this.loadWeekCalendar(learner.id, targetDay);
     } else if (this.data.subTab === 'report') {
@@ -1354,6 +1518,9 @@ Page({
   activateBucket(learner: Learner, bucket: SessionBucket, resetDraftEditor = true) {
     const entering = !this.data.learner;
     this.activeBucketKey = bucket.key;
+    this.pickerGeneration++;
+    this.pickerTarget = null;
+    this.panelTarget = null;
     const state = bucket.state;
     const recentNames = state.recentExerciseNames ?? [];
     const subIds = new Set((learner.substituteCoaches ?? []).map(c => c.id));
@@ -1366,7 +1533,9 @@ Page({
       this.cancelDraftTimer();
       this.draftEditSeq = 0;
       this.draftAckSeq = 0;
-      const editableItems = state.draft?.items ?? state.plan?.items ?? [];
+      const editableItems = state.draft?.items ?? (state.plan?.items ?? [])
+        .filter(item => !item.adHoc)
+        .map(({ plannedSets, ...item }) => ({ ...item, sets: plannedSets ?? item.sets }));
       draftPatch.draftItems = toDraftViews(editableItems);
       draftPatch.draftDirty = false;
       draftPatch.draftStatus = '';
@@ -1388,7 +1557,23 @@ Page({
       shiftIndex: 0,
       ...shiftOptionsFor(1),
       shiftOpen: false,
-      adhocSuggestions: recentNames.slice(0, 8),
+      bindCode: currentBindCode(learner),
+      pickerOpen: false,
+      pickerQuery: '',
+      pickerSelected: [],
+      pickerMatches: [],
+      pickerFreeMuscle: '',
+      pickerSaving: false,
+      pickerPreview: null,
+      catalogLoading: false,
+      finishOpen: false,
+      attributesOpen: false,
+      templateOpen: false,
+      startTemplateOpen: false,
+      coachNote: '',
+      sessionRpe: null,
+      cycles: [],
+      cyclesOpen: false,
       editName: learner.name,
       editGoal: String(learner.weeklyGoal ?? 3),
       editWeight: state.studentBodyWeightKg == null ? '' : String(state.studentBodyWeightKg),
@@ -1404,17 +1589,20 @@ Page({
 
   async backgroundRevalidate(learner: Learner, bucket: SessionBucket) {
     const gen = this.navGeneration;
-    const key = bucket.key;
+    const stamp = readStamp(bucket);
     try {
       const latest = await coachRequest<DayState>('day?student=' + learner.id + '&day=' + bucket.day);
-      if (gen !== this.navGeneration || this.activeBucketKey !== key) return;
-      this.ensureSyncStore().mergeRemotePoll(bucket, latest);
-    } catch {
-      // Quiet background check: never interrupt smooth cached switching
+      if (gen !== this.navGeneration || this.currentBucket() !== bucket || this.data.pickerOpen || this.panelVisible()) return;
+      this.ensureSyncStore().mergeRemotePoll(bucket, latest, stamp);
+    } catch (err) {
+      if (gen === this.navGeneration && this.currentBucket() === bucket && this.ensureSyncStore().canMerge(bucket, stamp)) {
+        this.setData({ pollError: '自动同步暂中断：' + errorText(err) });
+      }
     }
   },
 
   select(event: WechatMiniprogram.Tap<{ index: number; id?: number }>) {
+    if (this.data.busy) return;
     const id = event.currentTarget.dataset.id;
     const learner = id
       ? this.data.roster?.students.find(s => s.id === Number(id))
@@ -1422,7 +1610,7 @@ Page({
     if (!learner) return;
     this.setData({
       subTab: 'execute', subTabIndex: 0,
-      bindCode: '', adhocOpen: false, pickerOpen: false, testOpen: false, settingsOpen: false,
+      bindCode: '', pickerOpen: false, testOpen: false, settingsOpen: false,
       reportNote: '', includeMuscles: false, posterOpen: false, synthesis: null, editorial: null,
     });
     const key = this.bucketKeyFor(learner.id, this.data.day);
@@ -1438,25 +1626,34 @@ Page({
 
   switchPinned(event: WechatMiniprogram.Tap<{ id: number }>) {
     const id = Number(event.currentTarget.dataset.id);
-    if (this.data.learner?.id === id) return;
+    if (this.data.learner?.id === id || this.data.busy) return;
     const target = this.data.roster?.students.find(s => s.id === id);
     if (!target) return;
+
+    const resetUi = {
+      bindCode: '', pickerOpen: false, testOpen: false, settingsOpen: false,
+      reportNote: '', includeMuscles: false, posterOpen: false, synthesis: null, editorial: null, error: '',
+    };
+    if (this.data.draftDirty) {
+      this.setData({ bindCode: '' });
+      void this.run(async () => {
+        if (!await this.ensureCleanBeforeNavigate()) {
+          this.setData({ bindCode: currentBindCode(this.data.learner) });
+          return;
+        }
+        this.setData(resetUi);
+        await this.loadDay(target);
+      });
+      return;
+    }
 
     // Kick off silent background flush for outgoing student without blocking
     const outgoing = this.currentBucket();
     if (outgoing && outgoing.editSeq > outgoing.acknowledgedSeq) {
       void this.ensureSyncStore().flush(outgoing);
     }
-    if (this.draftEditSeq > this.draftAckSeq) {
-      void this.flushDraftAutoSave();
-    }
-
     const targetKey = this.bucketKeyFor(target.id, this.data.day);
     const cached = this.ensureSyncStore().get(targetKey);
-    const resetUi = {
-      bindCode: '', adhocOpen: false, adhocQueue: [], pickerOpen: false, testOpen: false, settingsOpen: false,
-      reportNote: '', includeMuscles: false, posterOpen: false, synthesis: null, editorial: null, error: '',
-    };
 
     if (cached && this.data.subTab === 'execute') {
       // 0ms instant switch for semi-private 2-3 athlete coaching!
@@ -1476,8 +1673,11 @@ Page({
   switchSubTab(event: WechatMiniprogram.Tap<{ sub: StudentSubTab }>) {
     const next = event.currentTarget.dataset.sub;
     const learner = this.data.learner;
-    if (!learner || next === this.data.subTab) return;
+    if (!learner || this.data.busy || this.data.structuralPending || next === this.data.subTab) return;
     const applySub = () => {
+      this.closePanel();
+      this.setData({ shiftOpen: false });
+      if (this.data.pickerOpen) this.closePicker();
       this.setData({ subTab: next, subTabIndex: Math.max(0, SUB_TAB_ORDER.indexOf(next)), error: '', pickerOpen: false });
       if (next === 'plan') {
         void this.run(async () => {
@@ -1508,12 +1708,15 @@ Page({
   reload() {
     void this.run(async () => {
       const bucket = this.currentBucket();
+      if (bucket?.structuralPending || bucket?.writing) return notify('正在同步，请稍候刷新');
+      const valid = bucket && this.freezeTarget(bucket);
       if (
         ((bucket && bucket.editSeq > bucket.acknowledgedSeq) || this.data.draftDirty) &&
         !await confirmAction('放弃本机未保存的修改，读取最新记录？')
       ) {
         return;
       }
+      if (valid && !valid()) return;
       this.cancelDraftTimer();
       this.draftEditSeq = 0;
       this.draftAckSeq = 0;
@@ -1537,18 +1740,6 @@ Page({
     });
   },
 
-  payload() {
-    const { learner, state, day } = this.data;
-    const bucket = this.currentBucket();
-    if (!learner || !state?.plan || state.feedback) throw new Error('当前计划不可编辑');
-    return {
-      student: learner.id,
-      day,
-      plan: bucket?.planId ?? state.plan.id,
-      rev: bucket?.workoutRev ?? state.workout?.rev ?? 0,
-    };
-  },
-
   // Preserved public save() contract for tests & explicit flush callers
   async save() {
     const bucket = this.currentBucket();
@@ -1563,7 +1754,7 @@ Page({
     const bucket = this.currentBucket();
     if (!bucket) return;
     void this.ensureSyncStore().flush(bucket).then(ok => {
-      if (ok) {
+      if (ok && bucket === this.currentBucket()) {
         vibrateLight();
         notify('已同步');
       }
@@ -1578,27 +1769,26 @@ Page({
       const prompt = choice === 'cloud'
         ? '采用云端最新记录？本机冲突差异将被替换。'
         : '用本机记录覆盖云端进度？';
-      if (!await confirmAction(prompt)) return;
+      const valid = this.freezeTarget(bucket);
+      if (!await confirmAction(prompt) || !valid()) return;
       const ok = await this.ensureSyncStore().resolveConflict(bucket, choice);
-      if (ok) {
+      if (ok && bucket === this.currentBucket()) {
         vibrateLight();
         notify(choice === 'cloud' ? '已采用云端记录' : '已同步本机记录');
       }
     })();
   },
 
-  sync() {
-    this.retrySync();
-  },
-
   back() {
+    if (this.data.busy) return;
     const proceed = async () => {
       if (!await this.ensureCleanBeforeNavigate()) return;
+      this.navGeneration++;
       this.activeBucketKey = '';
       this.setData({
-        learner: null, state: null, rows: [], weightTexts: [], dirty: false, draftDirty: false,
+        bindCode: '', learner: null, state: null, rows: [], weightTexts: [], dirty: false, draftDirty: false,
         draftStatus: '', conflict: null, syncStatus: 'idle', syncLabel: '', syncError: '',
-        settingsOpen: false, adhocOpen: false, pickerOpen: false, testOpen: false, posterOpen: false,
+        settingsOpen: false, pickerOpen: false, testOpen: false, posterOpen: false,
       });
       if (!this.data.busy) void this.run(() => this.loadRoster());
     };
@@ -1653,10 +1843,10 @@ Page({
     const toKg = entry.unit === 'lb';
     const nextUnit: SetLogUnit = toKg ? 'kg' : 'lb';
     const factor = toKg ? LB_TO_KG : 1 / LB_TO_KG;
-    const nextWeight = entry.weight == null ? null : Number((entry.weight * factor).toFixed(1));
+    const nextWeight = entry.weight == null ? null : Number((entry.weight * factor).toFixed(toKg ? 1 : 2));
     if (nextWeight != null && nextWeight > 2000) return notify('换算后超出 2000 上限');
     this.ensureSyncStore().applyEdit(bucket, (rows, weightTexts) => {
-      rows[ex][set] = { ...rows[ex][set], weight: nextWeight, unit: nextUnit };
+      rows[ex][set] = applyActual(rows[ex][set], { weight: nextWeight, unit: nextUnit });
       weightTexts[ex][set] = nextWeight == null ? '' : String(nextWeight);
     });
   },
@@ -1666,19 +1856,29 @@ Page({
     if (!bucket || bucket.state.feedback || bucket.structuralPending || bucket.conflict) return;
     const { exercise, set } = bucket.focus;
     const current = bucket.rows[exercise]?.[set];
-    if (!current) return;
+    if (current?.weight == null) return notify('请先输入参考重量');
     let updatedCount = 0;
     this.ensureSyncStore().applyEdit(bucket, (rows, weightTexts) => {
       rows[exercise] = rows[exercise].map((entry, idx) => {
         if (idx > set && !entry.done) {
           updatedCount++;
           weightTexts[exercise][idx] = current.weight == null ? '' : String(current.weight);
-          return { ...entry, weight: current.weight, unit: current.unit };
+          // Copying a reference weight alone does not make a later set an actual result.
+          const userEdited = Boolean(entry.userEdited && entry.reps != null);
+          return { ...entry, weight: current.weight, unit: current.unit, userEdited, prefilled: !userEdited };
         }
         return entry;
       });
     });
     notify(updatedCount > 0 ? `已套用到后续 ${updatedCount} 个未完成组` : '后续组均已完成');
+  },
+
+  manualRest(event: WechatMiniprogram.Tap<{ seconds: number }>) {
+    const bucket = this.currentBucket();
+    if (!bucket || bucket.state.feedback || bucket.structuralPending) return;
+    bucket.restDeadline = Date.now() + Number(event.currentTarget.dataset.seconds) * 1000;
+    bucket.restPausedRemaining = 0;
+    this.refreshClockView();
   },
 
   toggleRestPause() {
@@ -1704,7 +1904,7 @@ Page({
 
   toggleSetTimer() {
     const bucket = this.currentBucket();
-    if (!bucket || !bucket.state.plan) return;
+    if (!bucket?.state.plan || bucket.state.feedback || bucket.structuralPending) return;
     if (bucket.setTimerDeadline > 0) {
       bucket.setTimerDeadline = 0;
       bucket.setTimerPos = null;
@@ -1720,116 +1920,243 @@ Page({
     this.refreshClockView();
   },
 
-  // --- Floor Live Structure Mutations (+ 加一组 / 删多余组 / 删临场动作 / 清空单临场实绩) ---
-  floorAddSet(event: WechatMiniprogram.Tap<{ exercise: number }>) {
-    const bucket = this.currentBucket();
-    const exerciseIndex = Number(event.currentTarget.dataset.exercise);
-    const item = bucket?.state.plan?.items[exerciseIndex];
-    if (!bucket || !item || bucket.state.feedback) return;
-    void (async () => {
-      try {
-        await this.ensureSyncStore().runStructural(bucket, async fresh => {
-          const target = fresh.state.plan?.items[exerciseIndex];
-          if (!target || !fresh.state.plan) return;
-          const res = await coachRequest<FloorProgressResponse>('floor/mutate', {
-            student: fresh.studentId,
-            day: fresh.day,
-            plan: fresh.planId,
-            rev: fresh.planRev,
-            workoutRev: fresh.workoutRev,
-            exerciseIndex,
-            ...(target.id ? { exerciseId: target.id } : {}),
-            op: 'add_set',
-          });
-          const nextSet = Math.max(0, (res.plan.items[exerciseIndex]?.sets ?? 1) - 1);
-          this.ensureSyncStore().applyFloorResult(fresh, res, { exercise: exerciseIndex, set: nextSet });
-          vibrateLight();
-          notify('已加一组');
-        });
-      } catch (err) {
-        notify(errorText(err));
-      }
-    })();
+  panelVisible(): boolean {
+    return this.data.shiftOpen || this.data.finishOpen || this.data.templateOpen || this.data.attributesOpen || this.data.startTemplateOpen;
   },
 
-  floorRemoveSet(event: WechatMiniprogram.Tap<{ exercise: number; set: number }>) {
-    const bucket = this.currentBucket();
-    const exerciseIndex = Number(event.currentTarget.dataset.exercise);
-    const setIndex = Number(event.currentTarget.dataset.set);
-    const item = bucket?.state.plan?.items[exerciseIndex];
-    if (!bucket || !item || bucket.state.feedback) return;
-    void (async () => {
-      if (!await confirmAction(`删除「${item.name}」第 ${setIndex + 1} 组？`)) return;
-      try {
-        await this.ensureSyncStore().runStructural(bucket, async fresh => {
-          const target = fresh.state.plan?.items[exerciseIndex];
-          if (!target || !fresh.state.plan) return;
-          const res = await coachRequest<FloorProgressResponse>('floor/mutate', {
-            student: fresh.studentId,
-            day: fresh.day,
-            plan: fresh.planId,
-            rev: fresh.planRev,
-            workoutRev: fresh.workoutRev,
-            exerciseIndex,
-            ...(target.id ? { exerciseId: target.id } : {}),
-            op: 'remove_set',
-            setIndex,
-          });
-          const clampedSet = Math.max(0, Math.min(setIndex, (res.plan.items[exerciseIndex]?.sets ?? 1) - 1));
-          this.ensureSyncStore().applyFloorResult(fresh, res, { exercise: exerciseIndex, set: clampedSet });
-          notify('已删除该组');
-        });
-      } catch (err) {
-        notify(errorText(err));
+  closePanel() {
+    if (this.data.structuralPending) return;
+    this.panelTarget = null;
+    this.setData({ finishOpen: false, templateOpen: false, attributesOpen: false, startTemplateOpen: false });
+  },
+
+  freezeTarget(bucket: SessionBucket, exercise = bucket.focus.exercise, set = bucket.focus.set): () => boolean {
+    const { planId, planInstanceId, reopenToken, structuralSeq, editSeq } = bucket;
+    const gen = this.navGeneration;
+    const exerciseId = bucket.state.plan?.items[exercise]?.id;
+    const entry = bucket.rows[exercise]?.[set];
+    return () => this.navGeneration === gen && this.currentBucket() === bucket &&
+      bucket.planId === planId && bucket.planInstanceId === planInstanceId && bucket.reopenToken === reopenToken &&
+      bucket.structuralSeq === structuralSeq && bucket.editSeq === editSeq &&
+      bucket.state.plan?.items[exercise]?.id === exerciseId && bucket.rows[exercise]?.[set] === entry;
+  },
+
+  async runFloor(
+    bucket: SessionBucket,
+    action: (fresh: SessionBucket, active: () => boolean) => Promise<void>,
+  ): Promise<void> {
+    const gen = this.navGeneration;
+    const active = () => this.currentBucket() === bucket && this.navGeneration === gen;
+    try {
+      await this.ensureSyncStore().runStructural(bucket, async fresh => {
+        if (active()) await action(fresh, active);
+      });
+    } catch (error) {
+      if (active()) {
+        if (this.data.pickerOpen) this.pickerTarget = this.freezeTarget(bucket, this.data.replacing);
+        if (this.panelVisible()) this.panelTarget = this.freezeTarget(bucket);
+        notify(errorText(error));
       }
-    })();
+    }
+  },
+
+  async mutateExercise(exercise: number, change: FloorChange, prompt?: string): Promise<void> {
+    const bucket = this.currentBucket();
+    const item = bucket?.state.plan?.items[exercise];
+    if (!bucket || !item || bucket.state.feedback || bucket.structuralPending) return;
+    const valid = this.freezeTarget(bucket, exercise, change.setIndex ?? bucket.focus.set);
+    const picker = this.pickerGeneration;
+    const panel = this.panelTarget;
+    if (prompt && !await confirmAction(prompt)) return;
+    if (!valid() || picker !== this.pickerGeneration || panel !== this.panelTarget) return;
+    const store = this.ensureSyncStore();
+    await this.runFloor(bucket, async (fresh, active) => {
+      const payload: FloorMutationRequest = {
+        ...writeTarget(fresh),
+        exerciseIndex: exercise,
+        exerciseId: item.id,
+        ...change,
+      };
+      const result = await coachRequest<FloorProgressResponse | FloorCancelResponse>('floor/mutate', payload);
+      if ('cancelled' in result) {
+        await store.applyCancelResult(fresh, result);
+        if (active()) notify('已撤销本次速记');
+        return;
+      }
+      const index = change.op === 'move_exercise'
+        ? result.plan.items.findIndex(move => move.id === item.id)
+        : Math.min(exercise, result.plan.items.length - 1);
+      const set = change.op === 'add_set' ? result.plan.items[index].sets - 1
+        : change.op === 'remove_exercise' ? 0 : change.setIndex ?? fresh.focus.set;
+      store.applyFloorResult(fresh, result, { exercise: index, set });
+      if (!active()) return;
+      if (change.op === 'rename_exercise' && picker === this.pickerGeneration) {
+        this.closePicker();
+        this.catalogGymId = 0;
+      }
+      if (change.op === 'update_exercise') this.setData({ attributesOpen: false });
+      vibrateLight();
+    });
+  },
+
+  floorAddSet(event: WechatMiniprogram.Tap<{ exercise: number }>) {
+    void this.mutateExercise(Number(event.currentTarget.dataset.exercise), { op: 'add_set' });
+  },
+
+  floorRemoveSet(event: WechatMiniprogram.Tap<FlowPosition>) {
+    const exercise = Number(event.currentTarget.dataset.exercise);
+    const setIndex = Number(event.currentTarget.dataset.set);
+    const name = this.data.state?.plan?.items[exercise]?.name;
+    void this.mutateExercise(exercise, { op: 'remove_set', setIndex }, `删除「${name}」第 ${setIndex + 1} 组？`);
   },
 
   floorRemoveExercise(event: WechatMiniprogram.Tap<{ exercise: number }>) {
-    const bucket = this.currentBucket();
-    const exerciseIndex = Number(event.currentTarget.dataset.exercise);
-    const item = bucket?.state.plan?.items[exerciseIndex];
-    if (!bucket || !item || !item.adHoc || bucket.state.feedback) return;
-    void (async () => {
-      if (!await confirmAction(`删除误加的临场动作「${item.name}」？`)) return;
-      try {
-        await this.ensureSyncStore().runStructural(bucket, async fresh => {
-          const target = fresh.state.plan?.items[exerciseIndex];
-          if (!target || !fresh.state.plan) return;
-          const res = await coachRequest<FloorProgressResponse>('floor/mutate', {
-            student: fresh.studentId,
-            day: fresh.day,
-            plan: fresh.planId,
-            rev: fresh.planRev,
-            workoutRev: fresh.workoutRev,
-            exerciseIndex,
-            ...(target.id ? { exerciseId: target.id } : {}),
-            op: 'remove_exercise',
-          });
-          const nextEx = Math.max(0, Math.min(exerciseIndex, res.plan.items.length - 1));
-          this.ensureSyncStore().applyFloorResult(fresh, res, { exercise: nextEx, set: 0 });
-          notify('已移除临场动作');
-        });
-      } catch (err) {
-        notify(errorText(err));
-      }
-    })();
+    const exercise = Number(event.currentTarget.dataset.exercise);
+    const item = this.data.state?.plan?.items[exercise];
+    if (!item?.adHoc) return;
+    void this.mutateExercise(exercise, { op: 'remove_exercise' }, `删除临场动作「${item.name}」及其全部实绩？`);
   },
 
-  resetSingleAdhocLogs() {
+  cancelAdhoc() {
     const bucket = this.currentBucket();
-    if (!bucket || bucket.state.feedback || bucket.state.plan?.kind !== 'adhoc') return;
-    const ex = bucket.focus.exercise;
-    const move = bucket.state.plan.items[ex];
-    if (!move) return;
-    void (async () => {
-      if (!await confirmAction(`清空「${move.name}」已填实绩？若想改练其他动作，可先点「+ 记动作」再删此项。`)) return;
-      this.ensureSyncStore().applyEdit(bucket, (rows, weightTexts) => {
-        rows[ex] = rows[ex].map(entry => ({ ...entry, done: false, weight: null, reps: null }));
-        weightTexts[ex] = rows[ex].map(() => '');
-      }, { immediate: true });
-      notify('已清空实绩');
-    })();
+    if (!bucket || bucket.reopened || !this.data.focusCanResetAdhoc) return;
+    const prompt = this.data.completedCount
+      ? `已有 ${this.data.completedCount} 组完成，撤销会清空当日全部实绩，无法恢复。确定撤销本次速记？`
+      : '撤销本次速记并清空当日实绩？原有排课草稿会保留。';
+    void this.mutateExercise(0, { op: 'cancel_adhoc', confirmCancel: true }, prompt);
+  },
+
+  async resetSingleAdhocLogs() {
+    const bucket = this.currentBucket();
+    if (!bucket || !this.data.focusCanResetAdhoc) return;
+    const valid = this.freezeTarget(bucket);
+    if (!await confirmAction('清空该动作所有实绩和勾选？') || !valid()) return;
+    this.ensureSyncStore().applyEdit(bucket, (rows, weightTexts) => {
+      rows[0] = rows[0].map(entry => ({
+        ...entry, done: false, weight: null, reps: null, rpe: null, prefilled: false, userEdited: false,
+      }));
+      weightTexts[0] = rows[0].map(() => '');
+    }, { immediate: true });
+  },
+
+  moveFloor(event: WechatMiniprogram.Tap<{ delta: number }>) {
+    const delta = Number(event.currentTarget.dataset.delta);
+    void this.mutateExercise(this.data.focus.exercise, { op: 'move_exercise', delta });
+  },
+
+  groupFloor(event: WechatMiniprogram.Tap<{ method: 'normal' | 'compound' | 'superset' }>) {
+    const method = event.currentTarget.dataset.method;
+    const items = this.data.state?.plan?.items ?? [];
+    const index = this.data.focus.exercise;
+    const members = method === 'normal'
+      ? items.filter(item => item.groupId === items[index]?.groupId)
+      : items.slice(index, index + 2);
+    if (!members.length || members.some(item => !item.adHoc || !item.id)) return;
+    void this.mutateExercise(index, { op: 'set_group', method, exerciseIds: members.map(item => item.id!) });
+  },
+
+  openAttributes() {
+    const item = this.data.focusMove;
+    const bucket = this.currentBucket();
+    if (!item?.adHoc || !bucket) return;
+    this.panelTarget = this.freezeTarget(bucket);
+    this.setData({
+      attributesOpen: true,
+      exerciseCue: item.cue ?? '',
+      exerciseRest: String(item.restSec ?? ''),
+      exerciseLoad: item.loadUnit === 'lb' || item.loadUnit === 'kg' ? item.loadUnit : '自重',
+      exerciseUnit: item.unit,
+    });
+  },
+
+  switchAttribute(event: WechatMiniprogram.Tap<{ field: string }>) {
+    const { exerciseLoad, exerciseUnit } = this.data;
+    if (event.currentTarget.dataset.field === 'unit') {
+      this.setData({ exerciseUnit: exerciseUnit === '次' ? '秒' : '次' });
+    } else {
+      this.setData({ exerciseLoad: exerciseLoad === 'kg' ? 'lb' : exerciseLoad === 'lb' ? '自重' : 'kg' });
+    }
+  },
+
+  saveAttributes() {
+    if (!this.panelTarget?.()) return notify('记录已变化，请重新打开属性');
+    const { exerciseRest, exerciseCue, exerciseUnit, exerciseLoad } = this.data;
+    const restSec = exerciseRest === '' ? null : Number(exerciseRest);
+    if (restSec != null && (!Number.isInteger(restSec) || restSec < 0 || restSec > 1800)) {
+      return notify('间歇须为 0–1800 秒');
+    }
+    this.updateFloorType(this.data.focus.exercise, {
+      op: 'update_exercise', cue: exerciseCue.trim(), restSec, unit: exerciseUnit, loadUnit: exerciseLoad,
+    });
+  },
+
+  updateFloorType(index: number, change: FloorChange) {
+    const item = this.data.state?.plan?.items[index];
+    if (!item?.adHoc) return;
+    const resetLogs = item.unit !== change.unit || (item.loadUnit === '自重') !== (change.loadUnit === '自重');
+    const hasLogs = this.data.rows[index].some(entry => entry.done || entry.reps != null || entry.weight != null);
+    const prompt = resetLogs && hasLogs
+      ? `「${item.name}」从 ${item.loadUnit} / ${item.unit} 改为 ${change.loadUnit} / ${change.unit}，将清空该动作的实绩与勾选。确认继续？`
+      : undefined;
+    void this.mutateExercise(index, { ...change, resetLogs }, prompt);
+  },
+
+  async openStartTemplates() {
+    const bucket = this.currentBucket();
+    if (!bucket || bucket.state.plan) return;
+    this.panelTarget = this.freezeTarget(bucket);
+    this.setData({ startTemplateOpen: true });
+    await this.run(() => this.loadResources());
+  },
+
+  startFrom(event: WechatMiniprogram.Tap<{ id?: string }>) {
+    const bucket = this.currentBucket();
+    const templateId = event.currentTarget.dataset.id;
+    if (!bucket || bucket.state.plan || (templateId && !this.panelTarget?.())) return;
+    void this.runFloor(bucket, async (fresh, active) => {
+      const result = await coachRequest<FloorProgressResponse>('floor/start-from', {
+        student: fresh.studentId,
+        day: fresh.day,
+        planInstanceId: fresh.planInstanceId,
+        mode: templateId ? 'template' : 'last_session',
+        templateId,
+      });
+      fresh.floorView = 'focus';
+      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: 0, set: 0 });
+      if (active()) this.setData({ startTemplateOpen: false });
+    });
+  },
+
+  openPlanTemplate() {
+    const bucket = this.currentBucket();
+    if (!bucket?.state.plan) return;
+    this.panelTarget = this.freezeTarget(bucket);
+    this.setData({ templateOpen: true, planTemplateName: '', includeLoad: false });
+  },
+
+  toggleIncludeLoad() {
+    this.setData({ includeLoad: !this.data.includeLoad });
+  },
+
+  savePlanTemplate() {
+    const bucket = this.currentBucket();
+    const name = this.data.planTemplateName.trim();
+    const includeLoad = this.data.includeLoad;
+    if (!name) return notify('请填写模板名');
+    if (!bucket || !this.panelTarget?.()) return notify('记录已变化，请重新打开');
+    void this.runFloor(bucket, async (fresh, active) => {
+      await coachRequest('templates/create', {
+        ...writeTarget(fresh),
+        source: 'plan',
+        feedbackId: fresh.state.feedback?.id,
+        name,
+        includeLoad,
+      });
+      if (active()) {
+        this.setData({ templateOpen: false });
+        notify('已保存到本馆模板');
+      }
+    });
   },
 
   // --- Unified Smart Exercise Picker (Shared by Floor Ad-Hoc & Daily Plan Editor) ---
@@ -1843,20 +2170,18 @@ Page({
   },
 
   async ensureCoachCatalogLoaded() {
-    const roster = this.data.roster;
-    const gymId = roster?.activeGym?.id;
-    if (!roster || !gymId) return;
-    if (this.catalogGymId === gymId && this.catalogItems.length > 0) return;
+    const gymId = this.data.roster?.activeGym?.id;
+    if (!gymId || (this.catalogGymId === gymId && this.catalogItems.length)) return;
+    const request = ++this.catalogRequest;
+    const gen = this.navGeneration;
+    const current = () => request === this.catalogRequest && this.navGeneration === gen &&
+      this.data.roster?.activeGym?.id === gymId;
     this.setData({ catalogLoading: true });
     try {
-      const fetched = await fetchCoachCatalog(
-        gymId,
-        this.catalogGymId === gymId && this.catalogVersion
-          ? { catalogVersion: this.catalogVersion, catalog: this.catalogItems }
-          : null,
-      );
+      const fetched = await fetchCoachCatalog(gymId);
+      const roster = this.data.roster;
+      if (!current() || !roster) return;
       this.catalogGymId = gymId;
-      this.catalogVersion = fetched.catalogVersion;
       this.catalogItems = fetched.catalog;
       const mergedRoster: Roster = {
         ...roster,
@@ -1865,83 +2190,114 @@ Page({
       };
       this.rebuildCatalogIndex(mergedRoster, this.data.state?.recentExerciseNames ?? []);
       this.setData({ roster: mergedRoster });
-      if (this.data.pickerOpen) {
-        this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup);
-      }
-    } catch {
-      // Fallback gracefully to roster.moves + roster.customExercises already in memory
+      if (this.data.pickerOpen) this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup);
+    } catch (error) {
+      if (current() && this.data.pickerOpen) notify('暂用本地动作列表 · ' + errorText(error));
     } finally {
-      this.setData({ catalogLoading: false });
+      if (current()) this.setData({ catalogLoading: false });
     }
   },
 
-  refreshPickerMatches(query: string, group: PickerGroup, selected?: PickerSelection[]) {
-    const chosen = selected ?? this.data.pickerSelected;
-    const { matches, canUseFreeText } = filterPickerItems(this.catalogIndex, {
+  refreshPickerMatches(query: string, group: PickerGroup) {
+    const { matches, canUseFreeText, total } = filterPickerItems(this.catalogIndex, {
       query,
       group,
-      selectedNames: chosen.map(s => s.name),
-      limit: 24,
+      selectedNames: this.data.pickerSelected.map(item => item.name),
+      limit: this.data.pickerLimit,
     });
-    this.setData({
-      pickerMatches: matches,
-      pickerCanUseFreeText: canUseFreeText,
-    });
+    this.setData({ pickerMatches: matches, pickerTotal: total, pickerCanUseFreeText: canUseFreeText });
   },
 
-  openPicker(mode: 'floor' | 'plan', preselectName?: string) {
+  pickerKeyboard(event: { detail: { height: number } }) {
+    if (this.data.pickerOpen) this.setData({ pickerKeyboardHeight: event.detail.height });
+  },
+
+  loadMorePicker() {
+    this.setData({ pickerLimit: this.data.pickerLimit + PICKER_PAGE_SIZE });
+    this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup);
+  },
+
+  pickerImageError(event: WechatMiniprogram.Tap<{ name: string; src: string }>) {
+    const { name, src } = event.currentTarget.dataset;
+    const item = this.catalogIndex.find(row => row.name === name);
+    if (!item || !src || item.thumbnail !== src) return;
+    item.thumbnail = src === item.poster ? '' : item.poster;
+    this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup);
+  },
+
+  previewExercise(event: WechatMiniprogram.Tap<{ name: string }>) {
+    const item = this.data.pickerMatches.find(row => row.name === event.currentTarget.dataset.name);
+    if (!item?.previewVideo) return notify('暂无演示视频');
+    this.setData({ pickerPreview: item });
+  },
+
+  previewError(event: WechatMiniprogram.Tap<{ src: string }>) {
+    const item = this.data.pickerPreview;
+    if (!item || item.previewVideo !== event.currentTarget.dataset.src) return;
+    if (item.video && item.video !== item.previewVideo) {
+      this.setData({ pickerPreview: { ...item, previewVideo: item.video } });
+    } else {
+      this.closePreview();
+      notify('演示暂时无法播放');
+    }
+  },
+
+  closePreview() {
+    this.setData({ pickerPreview: null });
+  },
+
+  openPicker(mode: PickerMode, index = -1) {
     const roster = this.data.roster;
-    if (roster) {
-      this.rebuildCatalogIndex(roster, this.data.state?.recentExerciseNames ?? []);
-    }
-    const defaultSets = mode === 'floor' ? 1 : 3;
-    const initialSelected: PickerSelection[] = [];
-    if (preselectName) {
-      const found = this.catalogIndex.find(item => item.name === preselectName);
-      initialSelected.push({
-        name: preselectName,
-        sets: defaultSets,
-        loadUnit: found?.defaultLoadUnit ?? inferLoadUnit(preselectName),
-        unit: found?.defaultUnit ?? inferExerciseUnit(preselectName),
-        muscles: found?.muscles ?? [],
-        isCustomFreeText: !found,
-      });
-    }
+    const bucket = this.currentBucket();
+    if (!roster || !bucket || bucket.state.feedback || bucket.structuralPending) return;
+    this.pickerGeneration++;
+    this.pickerTarget = this.freezeTarget(bucket, index);
+    this.rebuildCatalogIndex(roster, bucket.state.recentExerciseNames ?? []);
     this.setData({
       pickerOpen: true,
+      pickerSaving: false,
       pickerMode: mode,
+      replacing: index,
+      replaceAdhoc: Boolean(bucket.state.plan?.items[index]?.adHoc),
+      pickerKeyboardHeight: 0,
+      pickerLimit: PICKER_PAGE_SIZE,
       pickerQuery: '',
       pickerGroup: '全部',
       pickerFreeMuscle: '',
-      pickerSelected: initialSelected,
-      adhocOpen: false,
+      pickerSelected: [],
+      pickerPreview: null,
       testOpen: false,
       settingsOpen: false,
       shiftOpen: false,
-    }, () => {
-      if (this.data.pickerOpen) wx.pageScrollTo?.({ scrollTop: 0, duration: 0 });
     });
-    this.refreshPickerMatches('', '全部', initialSelected);
+    this.refreshPickerMatches('', '全部');
     void this.ensureCoachCatalogLoaded();
   },
 
   openFloorPicker() {
-    if (this.data.state?.feedback) return;
     this.openPicker('floor');
   },
 
   openPlanPicker() {
-    if (this.data.state?.feedback) return;
     this.openPicker('plan');
   },
 
+  choose(event: WechatMiniprogram.Tap<{ index: number }>) {
+    this.openPicker('replace', Number(event.currentTarget.dataset.index));
+  },
+
   closePicker() {
-    this.setData({ pickerOpen: false, pickerQuery: '', pickerSelected: [], pickerFreeMuscle: '' });
+    this.pickerGeneration++;
+    this.pickerTarget = null;
+    this.setData({
+      pickerOpen: false, pickerSaving: false, pickerPreview: null, replacing: -1,
+      pickerQuery: '', pickerSelected: [], pickerFreeMuscle: '',
+    });
   },
 
   pickPickerGroup(event: WechatMiniprogram.Tap<{ group: PickerGroup }>) {
     const group = event.currentTarget.dataset.group;
-    this.setData({ pickerGroup: group });
+    this.setData({ pickerGroup: group, pickerLimit: PICKER_PAGE_SIZE });
     this.refreshPickerMatches(this.data.pickerQuery, group);
   },
 
@@ -1950,246 +2306,165 @@ Page({
     this.setData({ pickerFreeMuscle: this.data.pickerFreeMuscle === muscle ? '' : muscle });
   },
 
+  selectionFor(name: string): PickerSelection {
+    const found = this.catalogIndex.find(item => item.name === name);
+    return {
+      name,
+      sets: 3,
+      loadUnit: found?.defaultLoadUnit ?? inferLoadUnit(name),
+      unit: found?.defaultUnit ?? inferExerciseUnit(name),
+      muscles: found?.muscles ?? (this.data.pickerFreeMuscle ? [this.data.pickerFreeMuscle] : []),
+    };
+  },
+
   togglePickerOption(event: WechatMiniprogram.Tap<{ name: string }>) {
     const name = event.currentTarget.dataset.name;
     const current = this.data.pickerSelected;
-    const exists = current.some(item => item.name === name);
-    let next: PickerSelection[];
-    if (exists) {
-      next = current.filter(item => item.name !== name);
-    } else {
-      const found = this.catalogIndex.find(item => item.name === name);
-      next = [
-        ...current,
-        {
-          name,
-          sets: this.data.pickerMode === 'floor' ? 1 : 3,
-          loadUnit: found?.defaultLoadUnit ?? inferLoadUnit(name),
-          unit: found?.defaultUnit ?? inferExerciseUnit(name),
-          muscles: found?.muscles ?? [],
-          isCustomFreeText: !found,
-        },
-      ];
-    }
+    const base = this.data.pickerMode === 'replace' ? [] : current;
+    const next = current.some(item => item.name === name)
+      ? current.filter(item => item.name !== name)
+      : [...base, this.selectionFor(name)];
     this.setData({ pickerSelected: next });
-    this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup, next);
+    this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup);
   },
 
   pickFreeTextExercise() {
     const name = this.data.pickerQuery.trim();
-    if (!name) return;
+    if (!name || this.data.pickerSelected.some(item => item.name === name)) return;
     if (name.length > 60) return notify('动作名称最多 60 字');
-    const exists = this.data.pickerSelected.some(item => item.name === name);
-    if (exists) return;
-    const muscles = this.data.pickerFreeMuscle ? [this.data.pickerFreeMuscle] : [];
-    const next: PickerSelection[] = [
-      ...this.data.pickerSelected,
-      {
-        name,
-        sets: this.data.pickerMode === 'floor' ? 1 : 3,
-        loadUnit: inferLoadUnit(name),
-        unit: inferExerciseUnit(name),
-        muscles,
-        isCustomFreeText: true,
-      },
-    ];
-    this.setData({ pickerSelected: next, pickerQuery: '', pickerFreeMuscle: '' });
-    this.refreshPickerMatches('', this.data.pickerGroup, next);
+    const base = this.data.pickerMode === 'replace' ? [] : this.data.pickerSelected;
+    this.setData({
+      pickerSelected: [...base, this.selectionFor(name)],
+      pickerQuery: '',
+      pickerFreeMuscle: '',
+      pickerLimit: PICKER_PAGE_SIZE,
+    });
+    this.refreshPickerMatches('', this.data.pickerGroup);
   },
 
   quickStartRecentExercise(event: WechatMiniprogram.Tap<{ name: string }>) {
     const name = event.currentTarget.dataset.name;
-    if (!name || this.data.state?.feedback) return;
-    const found = this.catalogIndex.find(item => item.name === name);
-    const selection: PickerSelection = {
-      name,
-      sets: 1,
-      loadUnit: found?.defaultLoadUnit ?? inferLoadUnit(name),
-      unit: found?.defaultUnit ?? inferExerciseUnit(name),
-      muscles: found?.muscles ?? [],
-      isCustomFreeText: !found,
-    };
-    void this.submitFloorSelections([selection]);
+    if (name && !this.data.state?.plan) void this.submitFloorSelections([this.selectionFor(name)]);
   },
 
   adjustPickerSelection(event: WechatMiniprogram.Tap<{ index: number; delta?: number; toggle?: 'load' | 'unit' | 'remove' }>) {
-    const idx = Number(event.currentTarget.dataset.index);
-    const { delta, toggle } = event.currentTarget.dataset;
-    const current = this.data.pickerSelected;
-    if (!current[idx]) return;
-    let next: PickerSelection[];
+    const { index, delta, toggle } = event.currentTarget.dataset;
+    const idx = Number(index);
+    const next = [...this.data.pickerSelected];
+    const item = next[idx];
+    if (!item) return;
     if (toggle === 'remove') {
-      next = current.filter((_, i) => i !== idx);
+      next.splice(idx, 1);
     } else if (toggle === 'load') {
       const order: Array<Exclude<LoadUnit, '%1RM'>> = ['kg', '自重', 'lb'];
-      const cur = current[idx].loadUnit;
-      const nextLoad = order[(order.indexOf(cur) + 1) % order.length];
-      next = current.map((item, i) => (i === idx ? { ...item, loadUnit: nextLoad } : item));
+      next[idx] = { ...item, loadUnit: order[(order.indexOf(item.loadUnit) + 1) % order.length] };
     } else if (toggle === 'unit') {
-      next = current.map((item, i) => (i === idx ? { ...item, unit: item.unit === '次' ? '秒' : '次' } : item));
+      next[idx] = { ...item, unit: item.unit === '次' ? '秒' : '次' };
     } else {
-      const sets = Math.max(1, Math.min(30, current[idx].sets + Number(delta || 0)));
-      next = current.map((item, i) => (i === idx ? { ...item, sets } : item));
+      const sets = Math.max(1, Math.min(30, item.sets + Number(delta || 0)));
+      next[idx] = { ...item, sets, manualSets: true };
     }
     this.setData({ pickerSelected: next });
-    this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup, next);
+    this.refreshPickerMatches(this.data.pickerQuery, this.data.pickerGroup);
   },
 
   confirmPicker() {
-    let list = [...this.data.pickerSelected];
-    // If user typed a free-text name and directly hit confirm without tapping add first
-    if (!list.length && this.data.pickerQuery.trim()) {
-      const name = this.data.pickerQuery.trim();
-      const found = this.catalogIndex.find(item => item.name === name);
-      list = [{
-        name,
-        sets: this.data.pickerMode === 'floor' ? 1 : 3,
-        loadUnit: found?.defaultLoadUnit ?? inferLoadUnit(name),
-        unit: found?.defaultUnit ?? inferExerciseUnit(name),
-        muscles: this.data.pickerFreeMuscle ? [this.data.pickerFreeMuscle] : (found?.muscles ?? []),
-        isCustomFreeText: !found,
-      }];
-    }
+    if (!this.data.pickerOpen || this.data.pickerSaving || this.data.structuralPending) return;
+    if (!this.pickerTarget?.()) return notify('训练已变化，请重新选择');
+    const name = this.data.pickerQuery.trim();
+    const list = this.data.pickerSelected.length ? this.data.pickerSelected : name ? [this.selectionFor(name)] : [];
     if (!list.length) return notify('请先选择或输入至少一个动作');
-    if (this.data.pickerMode === 'floor') {
+    if (this.data.pickerMode === 'replace') {
+      const index = this.data.replacing;
+      const { name, unit, loadUnit, muscles } = list[0];
+      if (this.data.replaceAdhoc) {
+        this.updateFloorType(index, { op: 'rename_exercise', name, unit, loadUnit, muscles });
+      } else {
+        void this.replaceScheduled(index, list[0]);
+      }
+    } else if (this.data.pickerMode === 'floor') {
       void this.submitFloorSelections(list);
     } else {
       void this.submitPlanSelections(list);
     }
   },
 
+  async registerSelection(item: PickerSelection): Promise<void> {
+    if (this.data.roster?.moves.includes(item.name)) return;
+    await coachRequest('exercises', { name: item.name, muscles: item.muscles, notes: '' });
+  },
+
+  async replaceScheduled(index: number, selection: PickerSelection) {
+    const bucket = this.currentBucket();
+    const generation = this.pickerGeneration;
+    if (!bucket || !await confirmAction('改为「' + selection.name + '」并保留组次、负荷等处方？')) return;
+    if (generation !== this.pickerGeneration || !this.pickerTarget?.()) return;
+    await this.runFloor(bucket, async (fresh, active) => {
+      await this.registerSelection(selection);
+      if (!active() || generation !== this.pickerGeneration) return;
+      await coachRequest('replace-exercise', { ...writeTarget(fresh), index, name: selection.name });
+      await this.ensureSyncStore().refreshDay(fresh);
+      if (!active() || generation !== this.pickerGeneration) return;
+      this.catalogGymId = 0;
+      this.closePicker();
+      if (!this.data.draftDirty && fresh.state.draft) this.setData({ draftItems: toDraftViews(fresh.state.draft.items) });
+      notify('已换为「' + selection.name + '」');
+    });
+  },
+
   async submitFloorSelections(selections: PickerSelection[]) {
     const bucket = this.currentBucket();
     if (!bucket || bucket.state.feedback) return;
-    // P1-5: Explicitly submit blank uncompleted setLogs so coach lands straight in Focus Mode to record
+    const generation = this.pickerGeneration;
     const entries: AdHocEntry[] = selections.map(sel => ({
       name: sel.name,
       unit: sel.unit,
       loadUnit: sel.loadUnit,
+      ...(sel.manualSets ? { sets: sel.sets } : {}),
       ...(sel.muscles.length ? { muscles: sel.muscles } : {}),
-      setLogs: Array.from({ length: sel.sets }, () => ({
-        done: false,
-        weight: null,
-        unit: sel.loadUnit === 'lb' ? 'lb' : 'kg',
-        reps: null,
-      })),
     }));
-
-    try {
-      await this.ensureSyncStore().runStructural(bucket, async fresh => {
-        const hadPlan = Boolean(fresh.state.plan);
-        const startIdx = fresh.state.plan?.items.length ?? 0;
-        let res: FloorProgressResponse;
-        if (!hadPlan) {
-          res = await coachRequest<FloorProgressResponse>('adhoc/save', {
-            student: fresh.studentId,
-            day: fresh.day,
-            plan: null,
-            rev: 0,
-            workoutRev: 0,
-            entries,
-            confirm: false,
-          });
-        } else {
-          res = await coachRequest<FloorProgressResponse>('floor/append', {
-            student: fresh.studentId,
-            day: fresh.day,
-            plan: fresh.planId,
-            rev: fresh.planRev,
-            workoutRev: fresh.workoutRev,
-            entries,
-          });
-        }
-        // Merge any newly created free-text names into local roster & catalog index
-        const roster = this.data.roster;
-        if (roster) {
-          let changed = false;
-          const nextMoves = [...roster.moves];
-          const nextCustom = [...roster.customExercises];
-          for (const sel of selections) {
-            if (!nextMoves.includes(sel.name)) {
-              nextMoves.unshift(sel.name);
-              changed = true;
-            }
-            if (sel.isCustomFreeText && !nextCustom.some(c => c.name === sel.name)) {
-              nextCustom.unshift({
-                id: 'local-' + sel.name,
-                gymId: roster.activeGym?.id ?? 0,
-                createdBy: roster.user.id,
-                name: sel.name,
-                category: 'custom',
-                muscles: sel.muscles,
-                equipment: [],
-                notes: '',
-                created: new Date().toISOString(),
-                custom: true,
-              });
-              changed = true;
-            }
-          }
-          if (changed) {
-            const updatedRoster: Roster = { ...roster, moves: nextMoves, customExercises: nextCustom };
-            this.rebuildCatalogIndex(updatedRoster, fresh.state.recentExerciseNames ?? []);
-            this.setData({ roster: updatedRoster });
-          }
-        }
-        fresh.floorView = 'focus';
-        this.ensureSyncStore().applyFloorResult(fresh, res, { exercise: startIdx, set: 0 });
-        this.setData({ pickerOpen: false, pickerQuery: '', pickerSelected: [], pickerFreeMuscle: '' });
-        vibrateLight();
-        notify(`已加入 ${selections.length} 个动作`);
+    await this.runFloor(bucket, async (fresh, active) => {
+      const start = fresh.state.plan?.items.length ?? 0;
+      const result = await coachRequest<FloorProgressResponse>(fresh.planId ? 'floor/append' : 'adhoc/save', {
+        ...writeTarget(fresh),
+        plan: fresh.planId || null,
+        entries,
+        prefill: true,
+        confirm: false,
       });
-    } catch (err) {
-      notify(errorText(err));
-    }
+      fresh.floorView = 'focus';
+      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: start, set: 0 });
+      if (!active() || generation !== this.pickerGeneration) return;
+      if (selections.some(item => !this.data.roster?.moves.includes(item.name))) this.catalogGymId = 0;
+      this.closePicker();
+      vibrateLight();
+      notify(`已加入 ${selections.length} 个动作`);
+    });
   },
 
   async submitPlanSelections(selections: PickerSelection[]) {
-    const roster = this.data.roster;
-    if (!roster) return;
-    const knownNames = new Set(roster.moves);
-    const toCreate = selections.filter(sel => !knownNames.has(sel.name));
-    if (toCreate.length) {
-      try {
-        for (const sel of toCreate) {
-          await coachRequest('exercises', { name: sel.name, muscles: sel.muscles, notes: '' });
-          knownNames.add(sel.name);
-        }
-        const nextMoves = [...toCreate.map(s => s.name), ...roster.moves];
-        const updatedRoster: Roster = { ...roster, moves: nextMoves };
-        this.rebuildCatalogIndex(updatedRoster, this.data.state?.recentExerciseNames ?? []);
-        this.setData({ roster: updatedRoster });
-      } catch (err) {
-        notify(errorText(err));
-        return;
+    const generation = this.pickerGeneration;
+    const active = () => generation === this.pickerGeneration && this.pickerTarget?.();
+    this.setData({ pickerSaving: true });
+    try {
+      for (const selection of selections) {
+        await this.registerSelection(selection);
+        if (!active()) return;
       }
+      const added = toDraftViews(selections.map(item => ({
+        name: item.name, sets: item.sets, qty: item.unit === '秒' ? 30 : 10,
+        unit: item.unit, loadUnit: item.loadUnit, targetRpe: 8, restSec: 90,
+      })));
+      this.catalogGymId = 0;
+      this.setData({ draftItems: [...this.data.draftItems, ...added] });
+      this.closePicker();
+      this.markDraftEdited();
+      notify(`已加入 ${added.length} 个动作`);
+    } catch (error) {
+      if (active()) notify(errorText(error));
+    } finally {
+      if (generation === this.pickerGeneration) this.setData({ pickerSaving: false });
     }
-    const added: DraftItemView[] = selections.map(sel => ({
-      _cid: makeDraftCid(),
-      name: sel.name,
-      sets: sel.sets,
-      qty: sel.unit === '秒' ? 30 : 10,
-      qtyText: sel.unit === '秒' ? '30' : '10',
-      unit: sel.unit,
-      loadUnit: sel.loadUnit,
-      load: null,
-      targetRpe: 8,
-      restSec: 90,
-      cue: '',
-      loadText: '',
-      rpeText: '8',
-      restText: '90',
-      structureBadges: [],
-    }));
-    this.setData({
-      draftItems: [...this.data.draftItems, ...added],
-      pickerOpen: false,
-      pickerQuery: '',
-      pickerSelected: [],
-      pickerFreeMuscle: '',
-    });
-    this.markDraftEdited();
-    notify(`已加入 ${added.length} 个动作`);
   },
 
   toggleHighlights() {
@@ -2200,7 +2475,6 @@ Page({
   toggleSettings() {
     this.setData({
       settingsOpen: !this.data.settingsOpen,
-      adhocOpen: false,
       pickerOpen: false,
       testOpen: false,
       shiftOpen: false,
@@ -2238,14 +2512,16 @@ Page({
   saveStudentSettings() {
     const learner = this.data.learner;
     if (!learner) return;
+    const bucket = this.currentBucket();
+    if (!bucket) return;
     const name = this.data.editName.trim();
     const weeklyGoal = Number(this.data.editGoal);
     if (!name) return notify('请填写学员姓名');
     if (!Number.isInteger(weeklyGoal) || weeklyGoal < 1 || weeklyGoal > 7) return notify('周目标须为 1–7');
     const rawWeight = this.data.editWeight.trim();
     const weightKg = rawWeight ? Number(rawWeight) : null;
-    if (rawWeight && (!Number.isFinite(weightKg) || (weightKg as number) < 20 || (weightKg as number) > 250)) {
-      return notify('体重须在 20–250 kg');
+    if (weightKg != null && (!/^\d+(\.\d)?$/.test(rawWeight) || weightKg < 20 || weightKg > 300)) {
+      return notify('体重须为 20–300 kg，最多 1 位小数');
     }
     void this.run(async () => {
       if (!await this.ensureCleanBeforeNavigate()) return;
@@ -2255,6 +2531,7 @@ Page({
         weeklyGoal,
         profileRev: learner.profileRev,
       });
+      if (this.currentBucket() !== bucket) return;
       const existingProfile = this.data.state?.studentProfile;
       await coachRequest('profile', {
         student: learner.id,
@@ -2269,10 +2546,12 @@ Page({
           primaryGoal: this.data.editPrimaryGoal.trim(),
         },
       });
+      if (this.currentBucket() !== bucket) return;
       if (!learner.isSubstitute && this.data.substituteOptions.length) {
         const coachUserIds = this.data.substituteOptions.filter(o => o.selected).map(o => o.id);
         await coachRequest('student/coaches', { student: learner.id, coachUserIds });
       }
+      if (this.currentBucket() !== bucket) return;
       this.ensureSyncStore().invalidateStudent(learner.id);
       await this.loadRoster();
       const updated = this.data.roster?.students.find(s => s.id === learner.id);
@@ -2381,6 +2660,7 @@ Page({
           return false;
         }
         const frozenSeq = this.draftEditSeq;
+        const frozenGen = this.navGeneration;
         const frozenStudentId = learner.id;
         const frozenDay = day;
         const frozenCids = this.data.draftItems.map(item => item._cid);
@@ -2395,7 +2675,7 @@ Page({
             items: validation.items,
           });
           // Guard against navigation while request was in flight
-          if (this.data.learner?.id !== frozenStudentId || this.data.day !== frozenDay) {
+          if (this.navGeneration !== frozenGen || this.data.learner?.id !== frozenStudentId || this.data.day !== frozenDay) {
             return true;
           }
           // Backfill stable server IDs onto current draftItems by _cid without clobbering active typing (P0-5)
@@ -2430,7 +2710,7 @@ Page({
           // Newer edits arrived while saving: persist updated rev & IDs and loop
           this.setData({ state: nextState, draftItems: nextDraftItems });
         } catch (err) {
-          if (this.data.learner?.id === frozenStudentId && this.data.day === frozenDay) {
+          if (this.navGeneration === frozenGen && this.data.learner?.id === frozenStudentId && this.data.day === frozenDay) {
             this.setData({
               draftStatus: '草稿保存失败：' + errorText(err),
               draftStatusTone: 'red',
@@ -2450,7 +2730,9 @@ Page({
 
   async loadWeekCalendar(studentId: number, day: string) {
     const weekStart = getIsoWeekBounds(day).weekStart;
+    const gen = this.navGeneration;
     const cal = await coachRequest<CalendarResponse>(`calendar?student=${studentId}&day=${weekStart}`);
+    if (gen !== this.navGeneration || this.data.learner?.id !== studentId || this.data.day !== day) return;
     const byDay = new Map<string, CalendarDay>(cal.days.map(d => [d.day, d]));
     const weekDays = buildWeekDays(day, cal.days).map(entry => ({
       ...entry,
@@ -2472,61 +2754,7 @@ Page({
     });
   },
 
-  toggleAddMove() {
-    this.openPlanPicker();
-  },
-
-  appendDraftMove(name: string) {
-    const found = this.catalogIndex.find(item => item.name === name);
-    const loadUnit = found?.defaultLoadUnit ?? inferLoadUnit(name);
-    const unit = found?.defaultUnit ?? inferExerciseUnit(name);
-    const qty = unit === '秒' ? 30 : 10;
-    const nextItem: DraftItemView = {
-      _cid: makeDraftCid(),
-      name,
-      sets: 3,
-      qty,
-      qtyText: String(qty),
-      unit,
-      loadUnit,
-      load: null,
-      targetRpe: 8,
-      restSec: 90,
-      cue: '',
-      loadText: '',
-      rpeText: '8',
-      restText: '90',
-      structureBadges: [],
-    };
-    this.setData({
-      draftItems: [...this.data.draftItems, nextItem],
-      addMoveOpen: false,
-      addMoveSearch: '',
-      addMoveCanCreate: false,
-    });
-    this.markDraftEdited();
-  },
-
-  addMoveToDraft(event: WechatMiniprogram.Tap<{ name: string }>) {
-    this.appendDraftMove(event.currentTarget.dataset.name);
-  },
-
-  quickCreateAndAddMove() {
-    const name = this.data.addMoveSearch.trim();
-    if (!name) return;
-    void this.run(async () => {
-      await coachRequest('exercises', { name, muscles: [], notes: '' });
-      const roster = this.data.roster;
-      if (roster && !roster.moves.includes(name)) {
-        const nextMoves = [name, ...roster.moves];
-        this.setData({ roster: { ...roster, moves: nextMoves } });
-      }
-      this.appendDraftMove(name);
-      notify(`已新建动作「${name}」并加入`);
-    });
-  },
-
-  editDraftNum(event: WechatMiniprogram.Tap<{ index: number; key: 'sets' | 'qty'; delta: number }>) {
+  editDraftNum(event: WechatMiniprogram.Tap<{ index: number; key: 'sets' | 'qty' | 'load'; delta: number }>) {
     const { index, key: fieldKey, delta } = event.currentTarget.dataset;
     const idx = Number(index);
     const items = this.data.draftItems.map((item, i) => {
@@ -2534,8 +2762,13 @@ Page({
       if (fieldKey === 'sets') {
         return adjustDraftSets(item, (Number(item.sets) || 1) + Number(delta));
       }
+      if (fieldKey === 'load') {
+        const load = (Number(item.loadText) || 0) + Number(delta);
+        const next = item.loadUnit === '%1RM' ? Math.min(200, Math.max(1, load)) : Math.min(2000, Math.max(0, load));
+        return applyDraftField(item, 'loadText', String(Number(next.toFixed(item.loadUnit === 'kg' ? 1 : 2))));
+      }
       const nextQty = Math.max(1, Math.min(3600, (Number(item.qtyText) || item.qty || 1) + Number(delta)));
-      return { ...item, qty: nextQty, qtyText: String(nextQty) };
+      return applyDraftField(item, 'qtyText', String(nextQty));
     });
     this.setData({ draftItems: items });
     this.markDraftEdited();
@@ -2545,20 +2778,14 @@ Page({
     const { index, key: fieldKey } = event.currentTarget.dataset;
     const idx = Number(index);
     const raw = event.detail.value;
-    const items = this.data.draftItems.map((item, i) => {
-      if (i !== idx) return item;
-      if (fieldKey === 'qtyText') {
-        const parsed = Number(raw);
-        return {
-          ...item,
-          qtyText: raw,
-          ...(raw.trim() && /^\d+$/.test(raw.trim()) && parsed >= 1 ? { qty: parsed } : {}),
-        };
-      }
-      return { ...item, [fieldKey]: raw };
-    });
+    const item = this.data.draftItems[idx];
+    if (!item) return;
+    if (fieldKey === 'loadText' && item.loadUnit === 'kg' && !/^\d*(\.\d?)?$/.test(raw)) return item.loadText;
+    const items = [...this.data.draftItems];
+    items[idx] = applyDraftField(item, fieldKey, raw);
     this.setData({ draftItems: items });
     this.markDraftEdited();
+    return raw;
   },
 
   toggleDraftUnit(event: WechatMiniprogram.Tap<{ index: number }>) {
@@ -2576,7 +2803,14 @@ Page({
     const items = this.data.draftItems.map((item, i) => {
       if (i !== idx) return item;
       const next = order[(order.indexOf(item.loadUnit || 'kg') + 1) % order.length];
-      return { ...item, loadUnit: next, loadText: next === '自重' ? '' : item.loadText };
+      if (next !== '自重') return { ...item, loadUnit: next };
+      return {
+        ...item,
+        loadUnit: next,
+        loadText: '',
+        load: null,
+        setTargets: item.setTargets?.map(target => ({ ...target, load: null })),
+      };
     });
     this.setData({ draftItems: items });
     this.markDraftEdited();
@@ -2584,19 +2818,20 @@ Page({
 
   moveDraftItem(event: WechatMiniprogram.Tap<{ index: number; delta: number }>) {
     const idx = Number(event.currentTarget.dataset.index);
-    const target = idx + Number(event.currentTarget.dataset.delta);
-    const list = [...this.data.draftItems];
-    if (target < 0 || target >= list.length) return;
-    [list[idx], list[target]] = [list[target], list[idx]];
-    this.setData({ draftItems: list });
-    this.markDraftEdited();
+    const list = moveExerciseBlock(this.data.draftItems, idx, Number(event.currentTarget.dataset.delta));
+    if (list !== this.data.draftItems) this.applyDraftStructure(list);
   },
 
   removeDraftItem(event: WechatMiniprogram.Tap<{ index: number }>) {
     const idx = Number(event.currentTarget.dataset.index);
-    this.setData({
-      draftItems: this.data.draftItems.filter((_, i) => i !== idx),
-    });
+    this.applyDraftStructure(this.data.draftItems.filter((_, i) => i !== idx));
+  },
+
+  applyDraftStructure(list: DraftItemView[]) {
+    const draftItems = cleanupBrokenGroups(list).map(item => ({
+      ...item, structureBadges: structureBadgesFor(item),
+    }));
+    this.setData({ draftItems });
     this.markDraftEdited();
   },
 
@@ -2721,7 +2956,7 @@ Page({
     const goal = this.data.newCycleGoal.trim();
     const weeks = Number(this.data.newCycleWeeks);
     if (!learner || !goal) return notify('请填写周期目标');
-    if (!Number.isInteger(weeks) || weeks < 1 || weeks > 12) return notify('周数须为 1–12');
+    if (!Number.isInteger(weeks) || weeks < 2 || weeks > 52) return notify('周数须为 2–52');
     void this.run(async () => {
       await coachRequest('cycle/create', {
         student: learner.id,
@@ -2817,95 +3052,13 @@ Page({
 
   // --- Library, Templates & Ephemeral Batch Distribute Tab ---
   async loadResources() {
+    const gen = this.navGeneration;
     const res = await coachRequest<{ teams: TrainingTeam[]; templates: TrainingTemplate[] }>('resources');
+    if (gen !== this.navGeneration) return;
     this.setData({
       teams: res.teams ?? [],
       templates: res.templates ?? [],
       templateNames: (res.templates ?? []).map(t => t.name),
-    });
-  },
-
-  createCustomExercise() {
-    const name = this.data.newExName.trim();
-    if (!name) return notify('请填写动作名称');
-    const muscles = this.data.newExMuscles
-      .split(/[、,，\s]+/)
-      .map(s => s.trim())
-      .filter(Boolean);
-    void this.run(async () => {
-      await coachRequest('exercises', {
-        name,
-        muscles,
-        notes: this.data.newExNotes.trim(),
-      });
-      this.setData({ newExName: '', newExMuscles: '', newExNotes: '' });
-      await this.loadRoster();
-      notify('自定义动作已入库');
-    });
-  },
-
-  deleteCustomExercise(event: WechatMiniprogram.Tap<{ id: string; name: string }>) {
-    const { id, name } = event.currentTarget.dataset;
-    void this.run(async () => {
-      if (!await confirmAction(`删除自定义动作「${name}」？`)) return;
-      await coachRequest('exercises/delete', { id });
-      await this.loadRoster();
-      notify('已删除动作');
-    });
-  },
-
-  deleteTemplate(event: WechatMiniprogram.Tap<{ id: string; name: string }>) {
-    const { id, name } = event.currentTarget.dataset;
-    void this.run(async () => {
-      if (!await confirmAction(`删除训练模板「${name}」？`)) return;
-      await coachRequest('templates/delete', { id });
-      await this.loadResources();
-      notify('已删除模板');
-    });
-  },
-
-  pickDistTemplate(event: WechatMiniprogram.Input) {
-    this.setData({ distTemplateIndex: Number(event.detail.value) });
-  },
-
-  pickDistDay(event: WechatMiniprogram.Input) {
-    this.setData({ distDay: event.detail.value });
-  },
-
-  applySavedTeam(event: WechatMiniprogram.Tap<{ index: number }>) {
-    const team = this.data.teams[Number(event.currentTarget.dataset.index)];
-    if (!team) return;
-    const validIds = new Set((this.data.roster?.students ?? []).map(s => s.id));
-    const nextIds = team.members.filter(id => validIds.has(id));
-    this.setData({
-      distSelectedIds: nextIds,
-      distStudentOptions: this.data.distStudentOptions.map(s => ({ ...s, selected: nextIds.includes(s.id) })),
-    });
-    notify(`已选中「${team.name}」${nextIds.length} 人`);
-  },
-
-  toggleDistStudent(event: WechatMiniprogram.Tap<{ id: number }>) {
-    const id = Number(event.currentTarget.dataset.id);
-    const exists = this.data.distSelectedIds.includes(id);
-    const nextIds = exists
-      ? this.data.distSelectedIds.filter(item => item !== id)
-      : [...this.data.distSelectedIds, id];
-    this.setData({
-      distSelectedIds: nextIds,
-      distStudentOptions: this.data.distStudentOptions.map(s => ({ ...s, selected: nextIds.includes(s.id) })),
-    });
-  },
-
-  saveDistTeam() {
-    const name = this.data.distTeamName.trim();
-    const members = this.data.distSelectedIds;
-    if (!name) return notify('请填写分组名称');
-    if (!members.length) return notify('请先勾选至少一位学员');
-    void this.run(async () => {
-      await coachRequest('teams/create', { name, members });
-      this.setData({ distTeamName: '' });
-      await this.loadResources();
-      notify(`已保存分组「${name}」`);
     });
   },
 
@@ -3070,118 +3223,8 @@ Page({
     });
   },
 
-  // --- Legacy Floor Ad-hoc Compatibility Handlers & Conditioned Assessments ---
-  toggleAdhoc() {
-    const next = !this.data.adhocOpen;
-    this.setData({
-      adhocOpen: next,
-      pickerOpen: false,
-      testOpen: false,
-      settingsOpen: false,
-      ...(next ? { adhocSuggestions: (this.data.state?.recentExerciseNames ?? []).slice(0, 8) } : {}),
-    });
-  },
-
-  pickAdhocName(event: WechatMiniprogram.Tap<{ name: string }>) {
-    const name = event.currentTarget.dataset.name;
-    this.setData({ adhocName: name });
-    this.updateAdhocSuggestions(name);
-  },
-
-  pickAdhocLoadUnit(event: WechatMiniprogram.Tap<{ unit: 'kg' | 'lb' | '自重' }>) {
-    this.setData({ adhocLoadUnit: event.currentTarget.dataset.unit });
-  },
-
-  pickAdhocUnit(event: WechatMiniprogram.Tap<{ unit: ExerciseUnit }>) {
-    this.setData({ adhocUnit: event.currentTarget.dataset.unit });
-  },
-
-  buildAdhocEntry(): AdHocEntry | null {
-    const name = this.data.adhocName.trim();
-    if (!name) return null;
-    const loadVal = this.data.adhocLoadUnit === '自重' || this.data.adhocLoad === '' ? null : Number(this.data.adhocLoad);
-    const repsVal = this.data.adhocReps === '' ? null : Number(this.data.adhocReps);
-    return {
-      name,
-      unit: this.data.adhocUnit,
-      loadUnit: this.data.adhocLoadUnit,
-      load: loadVal != null && Number.isFinite(loadVal) ? loadVal : null,
-      reps: repsVal != null && Number.isFinite(repsVal) ? repsVal : null,
-      note: this.data.adhocNote.trim(),
-    };
-  },
-
-  queueAdhoc() {
-    const entry = this.buildAdhocEntry();
-    if (!entry) return notify('请先填写动作名称');
-    this.setData({
-      adhocQueue: [...this.data.adhocQueue, entry],
-      adhocName: '',
-      adhocLoad: '',
-      adhocReps: '5',
-      adhocNote: '',
-      adhocSuggestions: (this.data.state?.recentExerciseNames ?? []).slice(0, 8),
-    });
-  },
-
-  removeAdhocItem(event: WechatMiniprogram.Tap<{ index: number }>) {
-    const idx = Number(event.currentTarget.dataset.index);
-    this.setData({ adhocQueue: this.data.adhocQueue.filter((_, i) => i !== idx) });
-  },
-
-  saveAdhoc(event: WechatMiniprogram.Tap<{ confirm: string }>) {
-    const confirmNow = event.currentTarget.dataset.confirm === '1';
-    const current = this.buildAdhocEntry();
-    const entries = current ? [...this.data.adhocQueue, current] : this.data.adhocQueue;
-    if (!entries.length) return notify('请先填写至少一个动作');
-    void this.run(async () => {
-      const { learner, day, state } = this.data;
-      if (!learner || !state) return;
-      if (confirmNow && !await confirmAction('确认提交本次临场记录？提交后立即生效并计入学员实绩。')) return;
-      await coachRequest<AdHocSaveResponse>('adhoc/save', {
-        student: learner.id,
-        day,
-        plan: state.plan?.id ?? null,
-        rev: state.plan?.rev ?? 0,
-        workoutRev: state.workout?.rev ?? 0,
-        entries,
-        confirm: confirmNow,
-      });
-      if (confirmNow) vibrateLight();
-      this.setData({
-        adhocOpen: false, adhocQueue: [], adhocName: '', adhocLoad: '', adhocReps: '5', adhocNote: '',
-      });
-      this.ensureSyncStore().invalidateStudent(learner.id, [day]);
-      await this.loadDay(learner);
-      notify(confirmNow ? '临场记录已确认生效' : '已暂存练中记录');
-    });
-  },
-
-  appendFloor() {
-    const entry = this.buildAdhocEntry();
-    if (!entry) return notify('请填写要加记的动作名称');
-    void this.run(async () => {
-      const bucket = this.currentBucket();
-      if (!bucket || !bucket.state.plan) return;
-      await this.ensureSyncStore().runStructural(bucket, async fresh => {
-        const startIdx = fresh.state.plan?.items.length ?? 0;
-        const res = await coachRequest<FloorProgressResponse>('floor/append', {
-          student: fresh.studentId,
-          day: fresh.day,
-          plan: fresh.planId,
-          rev: fresh.planRev,
-          workoutRev: fresh.workoutRev,
-          entry,
-        });
-        this.ensureSyncStore().applyFloorResult(fresh, res, { exercise: startIdx, set: 0 });
-        this.setData({ adhocOpen: false, adhocName: '', adhocLoad: '', adhocReps: '5', adhocNote: '' });
-        notify('已加记临场动作');
-      });
-    });
-  },
-
   toggleTest() {
-    this.setData({ testOpen: !this.data.testOpen, adhocOpen: false, pickerOpen: false, settingsOpen: false });
+    this.setData({ testOpen: !this.data.testOpen, pickerOpen: false, settingsOpen: false });
   },
 
   pickTestHistory(event: WechatMiniprogram.Tap<{ index: number }>) {
@@ -3202,6 +3245,7 @@ Page({
     }
     void this.run(async () => {
       const { learner, day } = this.data;
+      const gen = this.navGeneration;
       if (!learner) return;
       await coachRequest('assessments/create', {
         student: learner.id,
@@ -3212,6 +3256,7 @@ Page({
         note: this.data.testNote.trim(),
         score,
       });
+      if (gen !== this.navGeneration) return;
       vibrateLight();
       this.setData({ testOpen: false, testScore: '', testNote: '' });
       // Refresh recent assessment metrics quietly without dropping unsaved workout edits
@@ -3224,10 +3269,8 @@ Page({
           recentHighlights: latest.recentHighlights,
         };
         this.renderBucket(bucket);
-      } else {
-        this.showDay(learner, latest);
+        notify('专项测试已保存');
       }
-      notify('专项测试已保存');
     });
   },
 
@@ -3235,8 +3278,19 @@ Page({
     const { learner } = this.data;
     if (!learner) return;
     void this.run(async () => {
+      const gen = this.navGeneration;
       const res = await coachRequest<BindCode>('bind-code', { student: learner.id });
-      this.setData({ bindCode: res.code });
+      const roster = this.data.roster;
+      if (!roster || gen !== this.navGeneration || this.data.learner?.id !== learner.id) return;
+      const updated = { ...learner, activeBindCode: { code: res.code, expiresAt: res.expiresAt } };
+      const refresh = (students: Learner[]) => students.map(item => item.id === learner.id ? updated : item);
+      this.setData({
+        bindCode: currentBindCode(updated),
+        learner: updated,
+        roster: { ...roster, students: refresh(roster.students) },
+        filteredStudents: refresh(this.data.filteredStudents),
+        pinnedStudents: refresh(this.data.pinnedStudents),
+      });
       notify('绑定码已生成');
     });
   },
@@ -3257,7 +3311,7 @@ Page({
     const set = Number(position.set);
     if (!bucket.rows[ex]?.[set]) return;
     this.ensureSyncStore().applyEdit(bucket, (rows, weightTexts) => {
-      rows[ex][set] = { ...rows[ex][set], ...patch };
+      rows[ex][set] = applyActual(rows[ex][set], patch);
       if (rawWeight !== undefined) {
         weightTexts[ex][set] = rawWeight;
       } else if ('weight' in patch) {
@@ -3300,7 +3354,7 @@ Page({
     const current = entry[field] ?? 0;
     const limit = field === 'weight' ? 2000 : 3600;
     const next = Math.min(limit, Math.max(0, current + Number(pos.delta)));
-    const rounded = field === 'weight' ? Number(next.toFixed(1)) : Math.round(next);
+    const rounded = field === 'weight' ? Number(next.toFixed(entry.unit === 'lb' ? 2 : 1)) : Math.round(next);
     this.change({ exercise: ex, set, field }, { [field]: rounded });
   },
 
@@ -3341,101 +3395,108 @@ Page({
   },
 
   finish() {
-    void this.run(async () => {
-      const bucket = this.currentBucket();
-      const learner = this.data.learner;
-      if (!bucket || !learner || !bucket.state.plan || bucket.state.feedback) return;
-      if (!await confirmAction('确认结束本次训练？提交后立即生效且不能再改组次。')) return;
-      await this.ensureSyncStore().runStructural(bucket, async fresh => {
-        await coachRequest('feedback', {
-          student: fresh.studentId,
-          day: fresh.day,
-          plan: fresh.planId,
-          rev: fresh.workoutRev,
-          setLogs: fresh.rows,
-        });
-        vibrateLight();
-        this.ensureSyncStore().invalidateStudent(fresh.studentId, [fresh.day]);
-        await this.loadDay(learner);
-      });
-    });
-  },
-
-  choose(event: WechatMiniprogram.Tap<{ index: number }>) {
-    const index = Number(event.currentTarget.dataset.index);
-    this.setData({
-      replacing: this.data.replacing === index ? -1 : index,
-      search: '',
-      matches: (this.data.roster?.moves ?? []).slice(0, 8),
-    });
-  },
-
-  find(event: WechatMiniprogram.Input) {
-    const search = event.detail.value.trim();
-    this.setData({
-      search,
-      matches: (this.data.roster?.moves ?? []).filter(name => name.includes(search)).slice(0, 12),
-    });
-  },
-
-  replace(event: WechatMiniprogram.Tap<{ name: string }>) {
-    const { name } = event.currentTarget.dataset;
-    const index = this.data.replacing;
     const bucket = this.currentBucket();
-    const learner = this.data.learner;
-    if (!bucket || !learner) return;
-    void this.run(async () => {
-      if (!await confirmAction('改为「' + name + '」并保留组次、负荷等处方，立即生效？')) return;
-      await this.ensureSyncStore().runStructural(bucket, async fresh => {
-        await coachRequest('replace-exercise', {
-          student: fresh.studentId,
-          day: fresh.day,
-          plan: fresh.planId,
-          rev: fresh.workoutRev,
-          workoutRev: fresh.workoutRev,
-          index,
-          name,
-        });
-        this.ensureSyncStore().invalidateStudent(fresh.studentId, [fresh.day]);
-        await this.loadDay(learner);
-        notify(`已换为「${name}」`);
-      });
+    if (!bucket?.state.plan || bucket.state.feedback || bucket.structuralPending || bucket.conflict) return;
+    if (!this.data.canFinish) return notify('请先勾选完成组或手填实绩');
+    this.panelTarget = this.freezeTarget(bucket);
+    this.setData({
+      finishOpen: true,
+      sessionRpe: bucket.reopenDraft?.rpe ?? null,
+      coachNote: bucket.reopenDraft?.coachNote ?? '',
     });
   },
 
-  undoCheck() {
-    void this.run(async () => {
-      const bucket = this.currentBucket();
-      if (!bucket || !this.data.singleCheck || bucket.editSeq > bucket.acknowledgedSeq || bucket.state.feedback) return;
-      if (!await confirmAction('撤销当天唯一的完成勾选？已填写的重量、次数和计划均保留。')) return;
-      const prevDir = this.data.shiftDir;
-      await this.ensureSyncStore().runStructural(bucket, async fresh => {
-        const setLogs = fresh.rows.map(row => row.map(entry => ({ ...entry, done: false })));
-        const workout = await coachRequest<WorkoutProgress>('workout', {
-          student: fresh.studentId,
-          day: fresh.day,
-          plan: fresh.planId,
-          rev: fresh.workoutRev,
-          setLogs,
-        });
-        fresh.workoutRev = workout.rev;
-        fresh.rows = workout.setLogs;
-        fresh.weightTexts = buildWeightTexts(workout.setLogs);
-        fresh.state = { ...fresh.state, workout };
-        fresh.editSeq = 0;
-        fresh.acknowledgedSeq = 0;
-        fresh.syncStatus = 'synced';
-        this.renderBucket(fresh, {
-          shiftOpen: true,
-          shiftDir: prevDir,
-          ...shiftOptionsFor(prevDir),
-        });
-        notify('已撤销勾选');
+  pickSessionRpe(event: WechatMiniprogram.Tap<{ value: number }>) {
+    const rpe = Number(event.currentTarget.dataset.value);
+    this.setData({ sessionRpe: this.data.sessionRpe === rpe ? null : rpe });
+  },
+
+  async submitFinish() {
+    const bucket = this.currentBucket();
+    const valid = this.panelTarget;
+    if (!bucket?.state.plan || !valid?.() || !this.data.finishOpen || bucket.structuralPending) return;
+    const { sessionRpe, coachNote } = this.data;
+    const auto = !bucket.rows.some(row => row.some(entry => entry.done));
+    const count = bucket.rows.reduce((total, row) => total + row.filter(editedResult).length, 0);
+    if (auto && !count) return notify('请先勾选完成组或手填实绩');
+    if (auto && !await confirmAction(`检测到 ${count} 组已手填实绩但未勾选，是否自动勾选并结课？`)) return;
+    if (!valid() || this.panelTarget !== valid) return;
+    const setLogs = bucket.rows.map(row => row.map(entry => ({
+      ...entry,
+      done: entry.done || (auto && editedResult(entry)),
+    })));
+    const ignored = bucket.state.plan.items.filter((item, index) =>
+      item.adHoc && !setLogs[index].some(entry => entry.done),
+    );
+    if (ignored.length && !await confirmAction('将忽略未完成的临场动作：' +
+        ignored.map(item => item.name).join('、') + '。确认结课？')) return;
+    if (!valid() || this.panelTarget !== valid) return;
+    await this.runFloor(bucket, async (fresh, active) => {
+      const payload = {
+        ...writeTarget(fresh),
+        rev: fresh.workoutRev,
+        setLogs,
+        trimAdhoc: true,
+        rpe: sessionRpe,
+        coachNote: coachNote.trim(),
+      };
+      const signature = JSON.stringify(payload);
+      if (fresh.submission?.signature !== signature) {
+        fresh.submission = { signature, id: makeClientRequestId() };
+      }
+      await coachRequest('feedback', { ...payload, clientRequestId: fresh.submission.id });
+      await this.ensureSyncStore().refreshDay(fresh);
+      if (active()) {
+        this.setData({ finishOpen: false });
+        vibrateLight();
+      }
+    });
+  },
+
+  async reopenFeedback() {
+    const bucket = this.currentBucket();
+    const feedbackId = bucket?.state.feedback?.id;
+    if (!bucket || !feedbackId) return;
+    const valid = this.freezeTarget(bucket);
+    if (!await confirmAction('重新打开修改？原结课数据会保留到重新保存。') || !valid()) return;
+    await this.runFloor(bucket, async fresh => {
+      const result = await coachRequest<FloorProgressResponse>('feedback/reopen', {
+        ...writeTarget(fresh), feedbackId,
       });
+      fresh.floorView = 'focus';
+      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: 0, set: 0 });
+    });
+  },
+
+  async cancelReopen() {
+    const bucket = this.currentBucket();
+    if (!bucket?.reopened || !bucket.reopenToken) return;
+    const valid = this.freezeTarget(bucket);
+    if (!await confirmAction('放弃本次全部修改，恢复原结课记录？') || !valid()) return;
+    await this.runFloor(bucket, async fresh => {
+      const result = await coachRequest<Pick<FloorCancelResponse, 'cancelled'>>(
+        'feedback/reopen-cancel', writeTarget(fresh),
+      );
+      await this.ensureSyncStore().applyCancelResult(fresh, result);
+    });
+  },
+
+  async undoCheck() {
+    const bucket = this.currentBucket();
+    if (!bucket || !this.data.singleCheck || this.data.dirty || bucket.state.feedback) return;
+    const valid = this.freezeTarget(bucket);
+    if (!await confirmAction('撤销当天唯一的完成勾选？已填写的重量、次数和计划均保留。') || !valid()) return;
+    await this.runFloor(bucket, async fresh => {
+      const setLogs = fresh.rows.map(row => row.map(entry => ({ ...entry, done: false })));
+      const workout = await coachRequest<WorkoutProgress>('workout', {
+        ...writeTarget(fresh), rev: fresh.workoutRev, setLogs,
+      });
+      this.ensureSyncStore().applyDay(fresh, { ...fresh.state, workout }, fresh.focus);
     });
   },
 
   toggleShift() {
+    if (this.currentBucket()?.reopened) return;
     this.setData({ shiftOpen: !this.data.shiftOpen, settingsOpen: false, pickerOpen: false });
   },
 
@@ -3445,14 +3506,17 @@ Page({
   },
 
   scope(event: WechatMiniprogram.Input) {
-    const mode = ['cascade', 'later', 'one', 'all'][Number(event.detail.value)];
-    if (mode) this.setData({ shiftMode: mode, shiftIndex: Number(event.detail.value) });
+    const shiftIndex = Math.min(this.data.started ? 1 : 3, Math.max(0, Number(event.detail.value)));
+    if (shiftModes[shiftIndex]) this.setData({ shiftMode: shiftModes[shiftIndex], shiftIndex });
   },
 
   postpone() {
     void this.run(async () => {
       const { learner, state, day, shiftMode, offset, shiftDir } = this.data;
-      if (!learner || !state) return;
+      const bucket = this.currentBucket();
+      if (!learner || !state || !bucket || bucket.reopened || bucket.structuralPending) return;
+      const valid = this.freezeTarget(bucket);
+      if (this.data.draftDirty && !await this.flushDraftAutoSave()) return;
       const days = Number(offset);
       if (!Number.isInteger(days) || days < 1 || days > 365) {
         throw new Error('请输入 1–365 之间的整数天数');
@@ -3460,8 +3524,8 @@ Page({
       const afterOnly = Boolean(!state.plan || state.feedback || shiftMode === 'later');
       // Flush all pending edits for this student before rescheduling
       await this.ensureSyncStore().flushAllDirty();
-      const bucket = this.currentBucket();
-      if (bucket && bucket.editSeq > bucket.acknowledgedSeq && !afterOnly) {
+      if (!valid()) return;
+      if (bucket.editSeq > bucket.acknowledgedSeq && !afterOnly) {
         throw new Error('当前有未同步修改，请先处理同步后再调期');
       }
       const word = shiftDir < 0 ? '回退' : '顺延';
@@ -3481,7 +3545,11 @@ Page({
       const dates = moves.slice(0, 5).map(move => move.from + ' → ' + move.to).join('\n');
       const tail = moves.length > 5 ? '\n… 最后一天移至 ' + moves[moves.length - 1].to : '';
       if (!await confirmAction(action + moves.length + ' 个训练日。\n' + warning + dates + tail)) return;
-      await coachRequest('reschedule', { ...payload, version: preview.version });
+      if (!valid()) return;
+      await this.ensureSyncStore().runStructural(bucket, async () => {
+        await coachRequest('reschedule', { ...payload, version: preview.version });
+      });
+      if (this.currentBucket() !== bucket) return;
       // Invalidate all affected days for this student (P0-3 / P1-6)
       const affectedDays = moves.flatMap(m => [m.from, m.to]);
       this.ensureSyncStore().invalidateStudent(learner.id, affectedDays);
@@ -3493,6 +3561,7 @@ Page({
   },
 
   student() {
+    if (this.data.bookingBusy) return notify('预约保存中，请稍候');
     const go = async () => {
       if (!await this.ensureCleanBeforeNavigate()) return;
       wx.reLaunch({ url: '/pages/login/index?choose=1' });
@@ -3501,12 +3570,13 @@ Page({
   },
 
   logout() {
+    if (this.data.bookingBusy) return notify('预约保存中，请稍候');
     const exit = async () => {
       if (!await this.ensureCleanBeforeNavigate()) return;
       try {
         await coachRequest('logout', {});
-      } catch {
-        // Always clear local session even if offline
+      } catch (err) {
+        notify('仅退出本机：' + errorText(err));
       } finally {
         clearCoachToken();
         this.reset();

@@ -24,7 +24,7 @@ function parseJson(value) {
   return typeof value === 'string' ? JSON.parse(value) : value;
 }
 
-function roundTo(value, digits = 1) {
+export function roundTo(value, digits = 1) {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
 }
@@ -47,7 +47,7 @@ export function cleanTagList(value, label) {
   return [...new Set(names)];
 }
 
-function normalizeTarget(raw, unit) {
+function normalizeTarget(raw, unit, previousLoad) {
   check(raw && Number.isInteger(raw.qty) && raw.qty >= 1 && raw.qty <= 3600, '每组次数或秒数须为 1–3600');
   const load = parseOptionalNumber(raw.load);
   const targetRpe = parseOptionalNumber(raw.targetRpe);
@@ -61,12 +61,12 @@ function normalizeTarget(raw, unit) {
   );
   return {
     qty: raw.qty,
-    load: load === null || unit === '自重' ? null : roundTo(load, 2),
+    load: load === null || unit === '自重' ? null : load === previousLoad ? load : roundTo(load, unit === 'kg' ? 1 : 2),
     targetRpe,
   };
 }
 
-function normalizeExerciseItem(raw, allowedNames) {
+function normalizeExerciseItem(raw, allowedNames, previous) {
   check(raw && typeof raw === 'object', '请检查动作、组数和训练量');
   check(
     allowedNames.has(raw.name) &&
@@ -86,7 +86,8 @@ function normalizeExerciseItem(raw, allowedNames) {
   }
   check(LOAD_UNITS.includes(loadUnit), '负重单位无效');
 
-  const { load, targetRpe } = normalizeTarget(raw, loadUnit);
+  const old = previous?.loadUnit === loadUnit ? previous : null;
+  const { load, targetRpe } = normalizeTarget(raw, loadUnit, old?.load);
 
   const restSec = parseOptionalNumber(raw.restSec);
   check(
@@ -127,8 +128,8 @@ function normalizeExerciseItem(raw, allowedNames) {
   }
   if (raw.setTargets != null) {
     check(Array.isArray(raw.setTargets) && raw.setTargets.length === item.sets, '逐组目标数量须与组数一致');
-    item.setTargets = raw.setTargets.map((target) => {
-      const normalized = normalizeTarget(target, loadUnit);
+    item.setTargets = raw.setTargets.map((target, index) => {
+      const normalized = normalizeTarget(target, loadUnit, old?.setTargets?.[index]?.load);
       if (target.load === undefined) normalized.load = load;
       if (target.targetRpe === undefined) normalized.targetRpe = targetRpe;
       check(target.warmup === undefined || typeof target.warmup === 'boolean', '热身组标记无效');
@@ -142,7 +143,7 @@ function normalizeExerciseItem(raw, allowedNames) {
 export function normalizePlanItems(rawItems, allowedNames, previous = []) {
   const ids = new Set(previous.map((item) => item.id).filter(Boolean));
   const items = rawItems.map((raw) => {
-    const item = normalizeExerciseItem(raw, allowedNames);
+    const item = normalizeExerciseItem(raw, allowedNames, ids.has(raw?.id) ? previous.find(old => old.id === raw.id) : undefined);
     if (raw.id && ids.delete(raw.id)) item.id = raw.id;
     return item;
   });
@@ -162,14 +163,14 @@ export function normalizePlanItems(rawItems, allowedNames, previous = []) {
   return items;
 }
 
-export function normalizeSetLogs(rawSetLogs, planItems) {
+export function normalizeSetLogs(rawSetLogs, planItems, previous = null) {
   check(Array.isArray(rawSetLogs) && rawSetLogs.length === planItems.length, '逐组执行记录维度无效');
 
   return rawSetLogs.map((row, itemIndex) => {
     const planItem = planItems[itemIndex];
     check(Array.isArray(row) && row.length === planItem.sets, '逐组执行记录组数无效');
 
-    return row.map((entry) => {
+    return row.map((entry, setIndex) => {
       check(entry && typeof entry === 'object' && typeof entry.done === 'boolean', '逐组执行记录格式无效');
       const weight = parseOptionalNumber(entry.weight);
       check(
@@ -192,13 +193,21 @@ export function normalizeSetLogs(rawSetLogs, planItems) {
         '单组 RPE 须为 1–10 且支持 0.5 步长',
       );
 
+      const old = previous?.[itemIndex]?.[setIndex];
+      const sameWeight = old?.weight === weight && old?.unit === unit;
+      check(entry.prefilled === undefined || typeof entry.prefilled === 'boolean', '预填标记无效');
+      check(entry.userEdited === undefined || typeof entry.userEdited === 'boolean', '手填标记无效');
       const normalized = {
         done: entry.done,
-        weight: weight === null ? null : roundTo(weight, 2),
+        weight: weight === null || sameWeight ? weight : roundTo(weight, unit === 'kg' ? 1 : 2),
         unit,
         reps,
       };
       if (rpe !== null) normalized.rpe = rpe;
+      if (!entry.userEdited && (entry.prefilled || (old?.prefilled && sameWeight && old.reps === reps))) {
+        normalized.prefilled = true;
+      }
+      if (entry.userEdited) normalized.userEdited = true;
       return normalized;
     });
   });

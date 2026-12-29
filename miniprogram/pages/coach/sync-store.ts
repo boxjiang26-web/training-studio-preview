@@ -2,7 +2,7 @@ import { errorText } from '../../utils/format';
 import { createInitialSetLogs } from '../../utils/strength-calc';
 import { clampPosition, differences, nextTurn } from '../../utils/workout-flow';
 import type { Position } from '../../utils/workout-flow';
-import type { DayState, FloorProgressResponse, SetLogEntry, WorkoutProgress } from '../../utils/types';
+import type { DayState, FloorCancelResponse, FloorProgressResponse, SetLogEntry, WorkoutProgress } from '../../utils/types';
 import {
   clearCoachOffline,
   CoachApiError,
@@ -28,6 +28,12 @@ export interface SessionBucket {
   studentId: number;
   day: string;
   planId: number;
+  planInstanceId: string | null;
+  reopenToken?: string;
+  reopened: boolean;
+  reopenDraft?: WorkoutProgress['reopenDraft'];
+  structuralSeq: number;
+  submission?: { signature: string; id: string };
   planRev: number;
   workoutRev: number;
   editSeq: number;
@@ -81,6 +87,60 @@ function buildInitialRows(state: DayState): SetLogEntry[][] {
   );
 }
 
+function identity(state: DayState) {
+  return {
+    planId: state.plan?.id ?? 0,
+    planInstanceId: state.plan?.instanceId ?? null,
+    reopenToken: state.workout?.reopenToken,
+    reopened: Boolean(state.workout?.reopened),
+    reopenDraft: state.workout?.reopenDraft,
+  };
+}
+
+function sameSession(local: Pick<SessionBucket, 'planId' | 'planInstanceId' | 'reopened' | 'reopenToken'>, remote: DayState): boolean {
+  const current = identity(remote);
+  return local.planId === current.planId &&
+    (local.planInstanceId ?? null) === current.planInstanceId &&
+    local.reopenToken === current.reopenToken && Boolean(local.reopened) === current.reopened;
+}
+
+function structure(state: DayState): string {
+  // During a reopen, even a change in exercise order keeps the original plan id.
+  return JSON.stringify(state.plan?.items ?? []);
+}
+
+function persist(bucket: SessionBucket): void {
+  saveCoachOffline(bucket.key, {
+    ...identity(bucket.state),
+    structure: structure(bucket.state),
+    workoutRev: bucket.workoutRev,
+    rows: cloneRows(bucket.rows),
+    updatedAt: Date.now(),
+  });
+}
+
+export function writeTarget(bucket: SessionBucket) {
+  return {
+    student: bucket.studentId,
+    day: bucket.day,
+    plan: bucket.planId,
+    planInstanceId: bucket.planInstanceId,
+    ...(bucket.reopenToken ? { reopenToken: bucket.reopenToken } : {}),
+    rev: bucket.planRev,
+    workoutRev: bucket.workoutRev,
+  };
+}
+
+export function readStamp(bucket: SessionBucket) {
+  return {
+    key: bucket.key,
+    editSeq: bucket.editSeq,
+    structuralSeq: bucket.structuralSeq,
+    workoutRev: bucket.workoutRev,
+    pending: bucket.writing || bucket.structuralPending || bucket.editSeq > bucket.acknowledgedSeq,
+  };
+}
+
 export class CoachSyncStore {
   private buckets = new Map<string, SessionBucket>();
   private hooks: SyncStoreHooks;
@@ -95,6 +155,17 @@ export class CoachSyncStore {
 
   get(key: string): SessionBucket | undefined {
     return this.buckets.get(key);
+  }
+
+  valid(bucket: SessionBucket): boolean {
+    return this.buckets.get(bucket.key) === bucket;
+  }
+
+  canMerge(bucket: SessionBucket, stamp: ReturnType<typeof readStamp>): boolean {
+    return this.valid(bucket) && !stamp.pending && !bucket.writing && !bucket.structuralPending &&
+      !bucket.conflict && !this.hasDirty(bucket) && stamp.key === bucket.key &&
+      stamp.editSeq === bucket.editSeq && stamp.structuralSeq === bucket.structuralSeq &&
+      stamp.workoutRev === bucket.workoutRev;
   }
 
   hasDirty(bucket?: SessionBucket | null): boolean {
@@ -121,11 +192,13 @@ export class CoachSyncStore {
     const planId = remoteState.plan?.id ?? 0;
     const planRev = remoteState.plan?.rev ?? 0;
     const workoutRev = remoteState.workout?.rev ?? 0;
-    const floorView: FloorViewMode = preserveView && existing ? existing.floorView : 'focus';
+    const keepView = preserveView && existing && sameSession(existing, remoteState) &&
+      structure(existing.state) === structure(remoteState) ? existing : undefined;
+    const floorView: FloorViewMode = keepView?.floorView ?? 'focus';
 
     let rows = remoteRows;
     let editSeq = 0;
-    let acknowledgedSeq = 0;
+    const acknowledgedSeq = 0;
     let syncStatus: SyncStatus = planId ? 'synced' : 'idle';
     let syncError = '';
     let conflict: BucketConflict | null = null;
@@ -133,8 +206,17 @@ export class CoachSyncStore {
     // Check offline persisted backup
     const backup = loadCoachOffline(key);
     if (backup) {
-      if (!remoteState.plan) {
-        clearCoachOffline(key);
+      if (!remoteState.plan || !sameSession(backup, remoteState) ||
+          backup.rows.length !== remoteRows.length ||
+          backup.rows.some((row, i) => !Array.isArray(row) || row.length !== remoteRows[i].length) ||
+          (backup.structure && backup.structure !== structure(remoteState))) {
+        conflict = {
+          kind: 'plan_changed',
+          message: '计划或重开记录已变化，本机旧记录不能覆盖当前训练。',
+          diffs: [],
+          remoteState,
+        };
+        syncStatus = 'conflict';
       } else if (remoteState.feedback) {
         conflict = {
           kind: 'submitted',
@@ -145,16 +227,14 @@ export class CoachSyncStore {
           remoteState,
         };
         syncStatus = 'conflict';
-      } else if (backup.planId !== planId) {
-        conflict = {
-          kind: 'plan_changed',
-          message: '该日计划结构已变更，已载入最新计划，禁止按旧位置覆盖。',
-          diffs: [],
-          remoteState,
-        };
-        syncStatus = 'conflict';
       } else if (backup.workoutRev !== workoutRev) {
         const diffs = differences(remoteState.plan.items, backup.rows, remoteRows);
+        const flagsChanged = backup.rows.some((row, index) => row.some((entry, set) => {
+          const remote = remoteRows[index][set];
+          return Boolean(entry.userEdited) !== Boolean(remote.userEdited) ||
+            Boolean(entry.prefilled) !== Boolean(remote.prefilled);
+        }));
+        if (flagsChanged) diffs.push('本机和云端的手填、预填标记不同');
         if (diffs.length) {
           rows = cloneRows(backup.rows);
           editSeq = 1;
@@ -180,14 +260,15 @@ export class CoachSyncStore {
     const focus = defaultFocus(
       remoteState,
       rows,
-      preserveView && existing && existing.planId === planId ? existing.focus : undefined,
+      keepView ? keepView.focus : undefined,
     );
 
     const bucket: SessionBucket = {
       key,
       studentId,
       day,
-      planId,
+      ...identity(remoteState),
+      structuralSeq: 0,
       planRev,
       workoutRev,
       editSeq,
@@ -202,10 +283,10 @@ export class CoachSyncStore {
       syncStatus,
       syncError,
       conflict,
-      restDeadline: preserveView && existing && existing.planId === planId ? existing.restDeadline : 0,
-      restPausedRemaining: preserveView && existing && existing.planId === planId ? existing.restPausedRemaining : 0,
-      setTimerDeadline: preserveView && existing && existing.planId === planId ? existing.setTimerDeadline : 0,
-      setTimerPos: preserveView && existing && existing.planId === planId ? existing.setTimerPos : null,
+      restDeadline: keepView ? keepView.restDeadline : 0,
+      restPausedRemaining: keepView ? keepView.restPausedRemaining : 0,
+      setTimerDeadline: keepView ? keepView.setTimerDeadline : 0,
+      setTimerPos: keepView ? keepView.setTimerPos : null,
       debounceTimer: null,
       writePromise: null,
     };
@@ -219,18 +300,13 @@ export class CoachSyncStore {
     mutator: (rows: SetLogEntry[][], weightTexts: string[][]) => void,
     options?: { immediate?: boolean },
   ): void {
-    if (!bucket.state.plan || bucket.state.feedback || bucket.structuralPending || bucket.conflict) return;
+    if (!this.valid(bucket) || !bucket.state.plan || bucket.state.feedback || bucket.structuralPending || bucket.conflict) return;
     mutator(bucket.rows, bucket.weightTexts);
     bucket.editSeq += 1;
     bucket.syncStatus = 'pending';
     bucket.syncError = '';
 
-    saveCoachOffline(bucket.key, {
-      planId: bucket.planId,
-      workoutRev: bucket.workoutRev,
-      rows: cloneRows(bucket.rows),
-      updatedAt: Date.now(),
-    });
+    persist(bucket);
 
     this.hooks.onBucketChange(bucket);
 
@@ -250,6 +326,7 @@ export class CoachSyncStore {
   }
 
   flush(bucket: SessionBucket): Promise<boolean> {
+    if (!this.valid(bucket)) return Promise.resolve(false);
     if (bucket.debounceTimer) {
       clearTimeout(bucket.debounceTimer);
       bucket.debounceTimer = null;
@@ -280,15 +357,13 @@ export class CoachSyncStore {
           const frozenRows = cloneRows(bucket.rows);
 
           const saved = await coachRequest<WorkoutProgress>('workout', {
-            student: bucket.studentId,
-            day: bucket.day,
-            plan: frozenPlanId,
+            ...writeTarget(bucket),
             rev: frozenRev,
             setLogs: frozenRows,
           });
 
           // If a structural op replaced the plan while this response was in flight, drop stale response
-          if (bucket.planId !== frozenPlanId) return false;
+          if (!this.valid(bucket) || bucket.planId !== frozenPlanId) return false;
 
           // Always advance confirmed server rev even if user typed newer edits while in flight (P0-3)
           bucket.workoutRev = saved.rev;
@@ -303,15 +378,11 @@ export class CoachSyncStore {
             return true;
           }
           // Newer local edits arrived while writing: persist updated base rev and loop once more
-          saveCoachOffline(bucket.key, {
-            planId: bucket.planId,
-            workoutRev: bucket.workoutRev,
-            rows: cloneRows(bucket.rows),
-            updatedAt: Date.now(),
-          });
+          persist(bucket);
         }
         return bucket.editSeq <= bucket.acknowledgedSeq;
       } catch (err) {
+        if (!this.valid(bucket)) return false;
         if (err instanceof CoachApiError) {
           if (err.status === 401) {
             bucket.syncStatus = 'error';
@@ -343,7 +414,7 @@ export class CoachSyncStore {
       } finally {
         bucket.writing = false;
         bucket.writePromise = null;
-        this.hooks.onBucketChange(bucket);
+        if (this.valid(bucket)) this.hooks.onBucketChange(bucket);
       }
     })();
 
@@ -356,21 +427,23 @@ export class CoachSyncStore {
       const remoteState = await coachRequest<DayState>(
         `day?student=${bucket.studentId}&day=${bucket.day}`,
       );
+      if (!this.valid(bucket)) return;
       const remoteRows = buildInitialRows(remoteState);
-      if (remoteState.feedback) {
+      if (!remoteState.plan || !sameSession(bucket, remoteState) ||
+          structure(bucket.state) !== structure(remoteState)) {
+        bucket.conflict = {
+          kind: 'plan_changed',
+          message: '计划或重开记录已变化，请采用最新记录。',
+          diffs: [],
+          remoteState,
+        };
+      } else if (remoteState.feedback) {
         bucket.conflict = {
           kind: 'submitted',
           message: '该训练已被另一端结课，不可覆盖。',
           diffs: remoteState.plan?.id === bucket.planId
             ? differences(remoteState.plan.items, bucket.rows, remoteRows)
             : [],
-          remoteState,
-        };
-      } else if (!remoteState.plan || remoteState.plan.id !== bucket.planId) {
-        bucket.conflict = {
-          kind: 'plan_changed',
-          message: '云端计划结构已变更，请采用最新计划（禁止跨计划覆盖）。',
-          diffs: [],
           remoteState,
         };
       } else {
@@ -384,6 +457,7 @@ export class CoachSyncStore {
       bucket.syncStatus = 'conflict';
       bucket.syncError = bucket.conflict.message;
     } catch (readErr) {
+      if (!this.valid(bucket)) return;
       bucket.syncStatus = 'error';
       bucket.syncError = message + '（读取最新状态失败：' + errorText(readErr) + '）';
     }
@@ -391,24 +465,12 @@ export class CoachSyncStore {
   }
 
   async resolveConflict(bucket: SessionBucket, choice: 'cloud' | 'local'): Promise<boolean> {
+    if (!this.valid(bucket)) return false;
     const conflict = bucket.conflict;
     if (!conflict) return true;
     const remote = conflict.remoteState;
     if (choice === 'cloud' || conflict.kind !== 'same_plan') {
-      clearCoachOffline(bucket.key);
-      bucket.conflict = null;
-      bucket.state = remote;
-      bucket.planId = remote.plan?.id ?? 0;
-      bucket.planRev = remote.plan?.rev ?? 0;
-      bucket.workoutRev = remote.workout?.rev ?? 0;
-      bucket.rows = buildInitialRows(remote);
-      bucket.weightTexts = buildWeightTexts(bucket.rows);
-      bucket.focus = defaultFocus(remote, bucket.rows);
-      bucket.editSeq = 0;
-      bucket.acknowledgedSeq = 0;
-      bucket.syncStatus = remote.plan ? 'synced' : 'idle';
-      bucket.syncError = '';
-      this.hooks.onBucketChange(bucket);
+      this.applyDay(bucket, remote);
       return true;
     }
     // Same plan only: rebase local rows onto latest server workout rev and flush
@@ -418,12 +480,7 @@ export class CoachSyncStore {
     bucket.editSeq += 1;
     bucket.syncStatus = 'pending';
     bucket.syncError = '';
-    saveCoachOffline(bucket.key, {
-      planId: bucket.planId,
-      workoutRev: bucket.workoutRev,
-      rows: cloneRows(bucket.rows),
-      updatedAt: Date.now(),
-    });
+    persist(bucket);
     this.hooks.onBucketChange(bucket);
     return this.flush(bucket);
   }
@@ -435,23 +492,63 @@ export class CoachSyncStore {
     if (bucket.structuralPending) {
       throw new Error('正在更新训练结构，请稍候');
     }
-    if (bucket.state.plan && !bucket.state.feedback) {
-      const ok = await this.flush(bucket);
-      if (!ok) {
+    if (!this.valid(bucket) || bucket.conflict) throw new Error('请先核对最新训练记录');
+    bucket.structuralPending = true;
+    bucket.structuralSeq++;
+    try {
+      this.hooks.onBucketChange(bucket);
+      if (bucket.state.plan && !bucket.state.feedback && !await this.flush(bucket)) {
         throw new Error(bucket.syncError || '请先处理当前未同步修改');
       }
-    }
-    bucket.structuralPending = true;
-    this.hooks.onBucketChange(bucket);
-    try {
+      if (!this.valid(bucket)) throw new Error('当前训练已切换');
       return await action(bucket);
     } finally {
       bucket.structuralPending = false;
-      this.hooks.onBucketChange(bucket);
+      if (this.valid(bucket)) this.hooks.onBucketChange(bucket);
     }
   }
 
+  applyDay(bucket: SessionBucket, state: DayState, preferred?: Position): void {
+    if (!this.valid(bucket)) return;
+    if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
+    bucket.debounceTimer = null;
+    bucket.restDeadline = 0;
+    bucket.restPausedRemaining = 0;
+    bucket.setTimerDeadline = 0;
+    bucket.setTimerPos = null;
+    bucket.structuralSeq++;
+    bucket.submission = undefined;
+    Object.assign(bucket, identity(state));
+    bucket.state = state;
+    bucket.planRev = state.plan?.rev ?? 0;
+    bucket.workoutRev = state.workout?.rev ?? 0;
+    bucket.rows = buildInitialRows(state);
+    bucket.weightTexts = buildWeightTexts(bucket.rows);
+    bucket.focus = defaultFocus(state, bucket.rows, preferred);
+    bucket.editSeq = 0;
+    bucket.acknowledgedSeq = 0;
+    bucket.conflict = null;
+    bucket.syncStatus = state.plan ? 'synced' : 'idle';
+    bucket.syncError = '';
+    clearCoachOffline(bucket.key);
+    this.hooks.onBucketChange(bucket);
+  }
+
+  async refreshDay(bucket: SessionBucket): Promise<void> {
+    if (!this.valid(bucket)) return;
+    const state = await coachRequest<DayState>(`day?student=${bucket.studentId}&day=${bucket.day}`);
+    this.applyDay(bucket, state);
+  }
+
+  async applyCancelResult(bucket: SessionBucket, result: Pick<FloorCancelResponse, 'cancelled'>): Promise<void> {
+    if (!this.valid(bucket) || !result.cancelled) return;
+    bucket.floorView = 'focus';
+    this.applyDay(bucket, { ...bucket.state, plan: null, workout: null, feedback: null });
+    await this.refreshDay(bucket);
+  }
+
   applyFloorResult(bucket: SessionBucket, result: FloorProgressResponse, jumpTo?: Position): void {
+    if (!this.valid(bucket)) return;
     const nextState: DayState = {
       ...bucket.state,
       plan: result.plan,
@@ -462,7 +559,10 @@ export class CoachSyncStore {
     };
     const nextRows = cloneRows(result.workout.setLogs);
     bucket.state = nextState;
-    bucket.planId = result.plan.id;
+    Object.assign(bucket, identity(nextState));
+    bucket.submission = undefined;
+    bucket.setTimerDeadline = 0;
+    bucket.setTimerPos = null;
     bucket.planRev = result.plan.rev;
     bucket.workoutRev = result.workout.rev;
     bucket.rows = nextRows;
@@ -477,33 +577,14 @@ export class CoachSyncStore {
     this.hooks.onBucketChange(bucket);
   }
 
-  mergeRemotePoll(bucket: SessionBucket, latest: DayState): boolean {
-    if (
-      bucket.writing ||
-      bucket.structuralPending ||
-      bucket.conflict ||
-      bucket.editSeq > bucket.acknowledgedSeq
-    ) {
+  mergeRemotePoll(bucket: SessionBucket, latest: DayState, stamp: ReturnType<typeof readStamp>): boolean {
+    if (!this.canMerge(bucket, stamp)) return false;
+    const same = sameSession(bucket, latest) && structure(bucket.state) === structure(latest);
+    if (same && (latest.workout?.rev ?? 0) === bucket.workoutRev &&
+        latest.plan?.rev === bucket.state.plan?.rev && !latest.feedback && !bucket.state.feedback) {
       return false;
     }
-    if (
-      latest.plan?.id === bucket.planId &&
-      latest.workout?.rev === bucket.workoutRev &&
-      !latest.feedback &&
-      !bucket.state.feedback
-    ) {
-      return false;
-    }
-    const nextRows = buildInitialRows(latest);
-    bucket.state = latest;
-    bucket.planId = latest.plan?.id ?? 0;
-    bucket.planRev = latest.plan?.rev ?? 0;
-    bucket.workoutRev = latest.workout?.rev ?? 0;
-    bucket.rows = nextRows;
-    bucket.weightTexts = buildWeightTexts(nextRows);
-    bucket.focus = defaultFocus(latest, nextRows, bucket.focus);
-    bucket.syncStatus = latest.plan ? 'synced' : 'idle';
-    this.hooks.onBucketChange(bucket);
+    this.applyDay(bucket, latest, same ? bucket.focus : undefined);
     return true;
   }
 

@@ -91,7 +91,7 @@ async function verifyCatalog({ api, coach, mobile, token, mp, outsider, base, st
   await coach('coach/catalog', {}, 405);
   await mobile('mp/coach/catalog', {}, 405);
   const catalog = JSON.parse(fs.readFileSync('server/catalog.json', 'utf8'))
-    .map(({ name, muscles, equipment, category }) => ({ name, muscles, equipment, category }));
+    .map(({ id, name, en, muscles, equipment, category, poster, video }) => ({ id, name, en, muscles, equipment, category, poster, video }));
   const version = createHash('sha256').update(JSON.stringify(catalog)).digest('hex');
   for (const [route, auth] of [
     ['coach/catalog', { Cookie: SESSION_COOKIE_NAME + '=' + coach.token }],
@@ -271,7 +271,7 @@ async function verifyAdHoc({ student, coach, mobile, detail, mp }) {
   assert.deepEqual(copy.items.map(row => row.qty), [9, 10]);
   const added = await mobile('mp/' + mutate, mutation(student, day, saved));
   assert.equal(added.plan.items[0].plannedSets, undefined);
-  assert.deepEqual(added.workout.setLogs[0][1], { done: false, weight: 45, unit: 'lb', reps: 9 });
+  assert.deepEqual(added.workout.setLogs[0][1], { done: false, weight: 45, unit: 'lb', reps: 9, prefilled: true });
   const trimmed = await coach(mutate, mutation(student, day, added, 0, 'remove_set', 0));
   assert.deepEqual(trimmed.workout.setLogs[0], [added.workout.setLogs[0][1]]);
   await coach(mutate, mutation(student, day, trimmed, 0, 'remove_set', 0), 400);

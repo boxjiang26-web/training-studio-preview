@@ -121,11 +121,14 @@ export default async function verify(api, base) {
   };
 
   try {
-    const picker = await import('../miniprogram/pages/coach/picker-helpers.ts');
+    const picker = await import('../miniprogram/utils/strength-calc.ts');
     assert.equal(picker.inferLoadUnit('杠铃高杠深蹲', ['杠铃']), 'kg');
     assert.equal(picker.inferLoadUnit('平板支撑', ['自重']), '自重');
     assert.equal(picker.inferExerciseUnit('平板支撑'), '秒');
     assert.equal(picker.inferExerciseUnit('哑铃卧推'), '次');
+    assert.equal(picker.inferLoadUnit('划船机'), '自重');
+    assert.equal(picker.inferLoadUnit('倒蹬机'), 'kg');
+    assert.equal(picker.inferExerciseUnit('跑步机'), '秒');
     const config = await import('../miniprogram/utils/config.ts');
     config.setApiBaseUrl(base);
     await import('../miniprogram/pages/coach/index.ts?v27-sync');
@@ -134,6 +137,95 @@ export default async function verify(api, base) {
     page.setData({ ...login, day });
     page.login();
     await waitUntil(() => !page.data.busy && page.data.roster?.students.length === 3, 'coach login');
+
+    // A roster refresh must preserve the selected person and the unsent booking fields.
+    page.toggleBookingForm();
+    const selectedStudentId = page.data.bookingStudentId;
+    page.pickBookingDay(evt({}, '2027-01-04'));
+    page.field(evt({ key: 'bookingNote' }, '下肢力量'));
+    page.toggleBookingForm();
+    assert.equal(page.data.bookingFormOpen, false);
+    page.toggleBookingForm();
+    assert.equal(page.data.bookingDay, '2027-01-04');
+    assert.equal(page.data.bookingNote, '下肢力量');
+
+    const originalRequest = wx.request;
+    wx.request = options => {
+      if (!options.url.includes('/api/mp/coach/me?day=')) return originalRequest(options);
+      return originalRequest({
+        ...options,
+        success(response) {
+          response.data.students = response.data.students.map(student => ({
+            ...student,
+            status: student.id === selectedStudentId ? '未排课' : '训练中',
+          }));
+          options.success(response);
+        },
+      });
+    };
+    await page.loadRoster();
+    assert.equal(page.data.roster.students[page.data.bookingStudentIndex].id, selectedStudentId);
+    assert.equal(page.data.bookingDay, '2027-01-04');
+    assert.equal(page.data.bookingNote, '下肢力量');
+
+    wx.request = options => {
+      if (!options.url.includes('/api/mp/coach/me?day=')) return originalRequest(options);
+      return originalRequest({
+        ...options,
+        success(response) {
+          response.data.students = response.data.students.filter(student => student.id !== selectedStudentId);
+          options.success(response);
+        },
+      });
+    };
+    await page.loadRoster();
+    assert.equal(page.data.bookingStudentIndex, -1);
+    page.submitBooking();
+    assert.match(page.data.bookingError, /选择.*学员/);
+    wx.request = originalRequest;
+    page.discardBookingDraft();
+    await waitUntil(() => !page.data.bookingDraftActive, 'discard booking draft');
+    await page.loadRoster();
+
+    // An older response cannot replace the latest failed request with a false empty state.
+    let heldBookingRequest;
+    wx.request = options => {
+      if (!options.url.includes('/api/mp/coach/bookings?')) return originalRequest(options);
+      if (!heldBookingRequest) heldBookingRequest = options;
+      else options.success({ statusCode: 400, data: { error: '模拟加载失败' } });
+    };
+    const olderBookingLoad = page.loadDayBookings('2026-12-29');
+    await page.loadDayBookings('2026-12-30');
+    assert.equal(page.data.bookingLoadState, 'error');
+    heldBookingRequest.success({ statusCode: 200, data: { bookings: [] } });
+    await olderBookingLoad;
+    assert.equal(page.data.bookingLoadState, 'error');
+    wx.request = originalRequest;
+    await page.loadDayBookings(day);
+    assert.equal(page.data.bookingLoadState, 'ready');
+
+    // A conflict keeps the draft and reuses the same request ID after reopening.
+    const bookingRequestIds = [];
+    wx.request = options => {
+      if (!options.url.endsWith('/api/mp/coach/bookings/create')) return originalRequest(options);
+      bookingRequestIds.push(options.data.clientRequestId);
+      options.success({ statusCode: 409, data: { error: '时间冲突，请重新选择' } });
+    };
+    page.toggleBookingForm();
+    page.field(evt({ key: 'bookingNote' }, '保留草稿'));
+    page.submitBooking();
+    await waitUntil(() => !page.data.bookingBusy, 'booking conflict');
+    assert.match(page.data.bookingError, /时间冲突/);
+    assert.equal(page.data.bookingNote, '保留草稿');
+    page.toggleBookingForm();
+    page.toggleBookingForm();
+    page.submitBooking();
+    await waitUntil(() => !page.data.bookingBusy, 'booking conflict retry');
+    assert.equal(bookingRequestIds.length, 2);
+    assert.equal(bookingRequestIds[0], bookingRequestIds[1]);
+    wx.request = originalRequest;
+    page.discardBookingDraft();
+    await waitUntil(() => !page.data.bookingDraftActive, 'discard conflicted booking');
 
     // Pin studentA & studentB for semi-private coaching (coachUserId isolated storage key!)
     page.togglePin(evt({ id: studentA }));
@@ -226,9 +318,36 @@ export default async function verify(api, base) {
     const serverA2 = await coach(`day?student=${studentA}&day=${day}`);
     assert.equal(serverA2.workout.setLogs[0][1].weight, 65);
 
+    // A poll already on the wire must not replace a newer structural result.
+    let staleDay;
+    let mutations = 0;
+    const oldSnapshot = structuredClone(page.data.state);
+    wx.request = options => {
+      if (options.url.includes('/coach/day?')) {
+        staleDay = options;
+        return;
+      }
+      if (options.url.endsWith('/floor/mutate')) {
+        mutations++;
+        assert.equal(options.data.planInstanceId, oldSnapshot.plan.instanceId);
+      }
+      return originalRequest(options);
+    };
+    const oldPoll = page.refreshProgress();
+    assert.ok(staleDay);
+
     // Pending edit followed immediately by structural '+ 加一组' (floorAddSet) on superset exercise with setTargets!
     page.step(evt({ exercise: 0, set: 1, field: 'reps', delta: 1 })); // 8 -> 9 (pending debounce)
     page.floorAddSet(evt({ exercise: 0 }));
+    assert.equal(page.data.structuralPending, true);
+    page.floorAddSet(evt({ exercise: 0 }));
+    await waitUntil(() => !page.data.structuralPending, 'synchronous structural lock');
+    assert.equal(mutations, 1);
+    wx.request = originalRequest;
+    staleDay.success({ statusCode: 200, data: oldSnapshot });
+    await oldPoll;
+    assert.equal(page.data.rows[0].length, 4);
+    assert.ok(!page.data.rows[0][3].userEdited);
     await waitUntil(() => !page.data.structuralPending && page.data.state.plan.items[0].sets === 4, 'floorAddSet');
     assert.equal(page.data.rows[0][1].reps, 9, 'pending edit flushed before structural mutate');
     assert.equal(page.data.focus.exercise, 0);
@@ -298,6 +417,39 @@ export default async function verify(api, base) {
     assert.equal(page.data.state.plan, null);
     page.openFloorPicker();
     await waitUntil(() => !page.data.catalogLoading && page.catalogItems.length >= 600, 'coach catalog loaded');
+    assert.equal(page.data.pickerMatches.length, 30);
+    assert.ok(page.data.pickerTotal >= 600);
+    page.loadMorePicker();
+    assert.equal(page.data.pickerMatches.length, 60);
+    const media = page.data.pickerMatches.find(item => item.video && item.en);
+    assert.ok(media);
+    page.togglePickerOption(evt({ name: media.name }));
+    page.previewExercise(evt({ name: media.name }));
+    assert.ok(page.data.pickerPreview.previewVideo);
+    page.closePreview();
+    assert.equal(page.data.pickerMatches.length, 60);
+    assert.equal(page.data.pickerSelected[0].name, media.name);
+    page.field(evt({ key: 'pickerQuery' }, media.en.toUpperCase()));
+    assert.equal(page.data.pickerLimit, 30);
+    assert.ok(page.data.pickerMatches.some(item => item.name === media.name));
+    page.togglePickerOption(evt({ name: media.name }));
+    const { buildCatalogIndex } = await import('../miniprogram/pages/coach/picker-helpers.ts');
+    const [local] = buildCatalogIndex([{
+      name: '封面动作', preview: '/exercise-media/sample', poster: 'https://example.invalid/f.webp',
+      video: 'https://example.invalid/f.mp4', equipment: ['样例器械'],
+    }], [], [], []);
+    assert.equal(local.thumbnail, base + '/exercise-media/sample.webp');
+    page.catalogIndex.push(local);
+    page.field(evt({ key: 'pickerQuery' }, '样例器械'));
+    assert.equal(page.data.pickerMatches[0].name, local.name);
+    page.pickerImageError(evt({ name: local.name, src: local.thumbnail }));
+    assert.equal(local.thumbnail, local.poster);
+    page.pickerImageError(evt({ name: local.name, src: local.poster }));
+    assert.equal(local.thumbnail, '');
+    page.previewExercise(evt({ name: local.name }));
+    page.previewError(evt({ src: local.previewVideo }));
+    assert.equal(page.data.pickerPreview.previewVideo, local.video);
+    page.closePreview();
     // Type personal naming habit not in catalog
     page.field(evt({ key: 'pickerQuery' }, '宽拉自创'));
     assert.equal(page.data.pickerCanUseFreeText, true);
@@ -308,8 +460,8 @@ export default async function verify(api, base) {
     assert.ok(page.data.pickerMatches.length > 0);
     page.togglePickerOption(evt({ name: page.data.pickerMatches[0].name }));
     assert.equal(page.data.pickerSelected.length, 2);
-    // Increase sets of first item to 2
-    page.adjustPickerSelection(evt({ index: 0, delta: 1 }));
+    // Override automatic set count for the first item only.
+    page.adjustPickerSelection(evt({ index: 0, delta: -1 }));
     assert.equal(page.data.pickerSelected[0].sets, 2);
     page.confirmPicker();
     await waitUntil(() => !page.data.structuralPending && page.data.state.plan?.kind === 'adhoc', 'adhoc picker start');
@@ -317,6 +469,7 @@ export default async function verify(api, base) {
     assert.equal(page.data.floorView, 'focus');
     assert.equal(page.data.state.plan.items.length, 2);
     assert.equal(page.data.rows[0].length, 2);
+    assert.equal(page.data.rows[1].length, 3);
     assert.equal(page.data.rows[0][0].done, false);
     assert.equal(page.data.focusMove.name, '宽拉自创');
     // Custom exercise persisted with chosen muscle tag '背'!
@@ -329,6 +482,187 @@ export default async function verify(api, base) {
     await waitUntil(() => !page.data.structuralPending && page.data.state.plan.items.length === 1, 'remove 2nd adhoc');
     assert.equal(page.data.focusCanRemoveExercise, false);
     assert.equal(page.data.focusCanResetAdhoc, true);
+
+    assert.equal(page.data.canFinish, false);
+    page.finish();
+    assert.equal(page.data.finishOpen, false);
+    page.manualRest(evt({ seconds: 120 }));
+    assert.ok(page.data.restRemaining >= 119);
+    page.cancelAdhoc();
+    await waitUntil(() => !page.data.structuralPending && !page.data.state.plan, 'cancel last exercise');
+    assert.equal(page.data.restRemaining, 0);
+    assert.equal(page.data.rows.length, 0);
+    assert.equal(storage.has(page.activeBucketKey), false);
+
+    // Hold an append response while switching students. Only the original bucket may change.
+    page.openFloorPicker();
+    page.togglePickerOption(evt({ name: '哑铃卧推' }));
+    page.field(evt({ key: 'pickerQuery' }, '课堂新动作甲'));
+    assert.equal(page.data.pickerCanUseFreeText, true);
+    page.pickFreeTextExercise();
+    assert.equal(page.data.pickerSelected.length, 2);
+    let releaseStart;
+    wx.request = options => {
+      if (!options.url.endsWith('/adhoc/save')) return originalRequest(options);
+      assert.equal(options.data.prefill, true);
+      assert.ok(options.data.entries.every(entry => !('sets' in entry) && !entry.setLogs));
+      releaseStart = () => originalRequest(options);
+    };
+    page.confirmPicker();
+    const originalBucket = page.currentBucket();
+    page.switchPinned(evt({ id: studentA }));
+    page.openFloorPicker();
+    page.field(evt({ key: 'pickerQuery' }, '甲的输入'));
+    await waitUntil(() => !page.data.catalogLoading, 'active student catalog');
+    const activeRoster = page.data.roster;
+    wx.request = originalRequest;
+    releaseStart();
+    await waitUntil(() => !originalBucket.structuralPending, 'late start');
+    assert.equal(page.data.roster, activeRoster);
+    assert.equal(page.data.pickerOpen, true);
+    assert.equal(page.data.pickerQuery, '甲的输入');
+    page.closePicker();
+    page.switchPinned(evt({ id: studentC }));
+    assert.equal(page.data.state.plan.items.length, 2);
+    assert.ok(page.data.rows.flat().every(entry => entry.prefilled && !entry.userEdited));
+    const firstId = page.data.focusMove.id;
+    page.groupFloor(evt({ method: 'superset' }));
+    await waitUntil(() => !page.data.structuralPending, 'bind group');
+    assert.deepEqual(page.data.groupLabels, ['超级组 A', '超级组 A']);
+    page.groupFloor(evt({ method: 'normal' }));
+    await waitUntil(() => !page.data.structuralPending, 'unbind group');
+    assert.deepEqual(page.data.groupLabels, ['', '']);
+    page.moveFloor(evt({ delta: 1 }));
+    await waitUntil(() => !page.data.structuralPending, 'move');
+    assert.equal(page.data.focus.exercise, 1);
+    assert.equal(page.data.focusMove.id, firstId);
+    page.input(evt({ exercise: 1, set: 0, field: 'weight' }, '42.5'));
+    page.step(evt({ exercise: 1, set: 0, field: 'reps', delta: 5 }));
+    page.applyToRemaining();
+    assert.equal(page.data.rows[1][1].weight, 42.5);
+    assert.equal(page.data.rows[1][1].prefilled, true);
+    assert.equal(page.data.rows[1][1].userEdited, false);
+    page.choose(evt({ index: 1 }));
+    page.field(evt({ key: 'pickerQuery' }, '哑铃卧推测试'));
+    page.confirmPicker();
+    await waitUntil(() => !page.data.pickerOpen, 'rename with performance');
+    assert.equal(page.data.focusMove.id, firstId);
+    assert.equal(page.data.focusMove.name, '哑铃卧推测试');
+    assert.equal(page.data.rows[1][0].weight, 42.5);
+    assert.equal(page.data.rows[1][0].userEdited, true);
+    page.openAttributes();
+    page.setData({ exerciseRest: '90', exerciseCue: '慢放', exerciseLoad: 'lb' });
+    page.saveAttributes();
+    await waitUntil(() => !page.data.attributesOpen, 'attribute update');
+    assert.equal(page.data.focusMove.restSec, 90);
+    assert.equal(page.data.focusMove.cue, '慢放');
+    assert.equal(page.data.rows[1][0].weight, 93.7);
+    page.openPlanTemplate();
+    assert.equal(page.data.includeLoad, false);
+    page.setData({ planTemplateName: '课堂训练' });
+    page.savePlanTemplate();
+    await waitUntil(() => !page.data.templateOpen, 'save plan template');
+
+    const prompts = [];
+    const normalModal = wx.showModal;
+    wx.showModal = options => {
+      prompts.push(options.content);
+      options.success({ confirm: true });
+    };
+    page.finish();
+    page.pickSessionRpe(evt({ value: 7 }));
+    page.setData({ coachNote: '下次加量' });
+    const ids = [];
+    wx.request = options => {
+      if (!options.url.endsWith('/coach/feedback')) return originalRequest(options);
+      ids.push(options.data.clientRequestId);
+      assert.equal(options.data.trimAdhoc, true);
+      assert.equal(options.data.setLogs.flat().filter(entry => entry.done).length, 1);
+      if (ids.length > 1) return originalRequest(options);
+      return originalRequest({
+        ...options,
+        success(response) {
+          assert.equal(response.statusCode, 200);
+          options.fail({ errno: 600001 });
+        },
+      });
+    };
+    await page.submitFinish();
+    assert.equal(page.data.finishOpen, true);
+    assert.equal(page.data.completedCount, 0);
+    await page.submitFinish();
+    assert.ok(ids[0]);
+    assert.deepEqual(ids, [ids[0], ids[0]]);
+    assert.match(prompts[0], /1 组已手填/);
+    assert.match(prompts[1], /课堂新动作甲/);
+    assert.equal(page.data.state.plan.items.length, 1);
+    const savedFeedback = page.data.state.feedback;
+    assert.equal(savedFeedback.coachNote, '下次加量');
+    wx.request = originalRequest;
+    wx.showModal = normalModal;
+
+    await page.reopenFeedback();
+    const reopened = page.currentBucket();
+    assert.ok(reopened.reopened && reopened.reopenToken);
+    page.finish();
+    assert.equal(page.data.coachNote, '下次加量');
+    assert.equal(page.data.sessionRpe, 7);
+    page.closePanel();
+    page.step(evt({ exercise: 0, set: 0, field: 'reps', delta: 5 }));
+    const backup = storage.get(reopened.key);
+    assert.equal(backup.planInstanceId, reopened.planInstanceId);
+    assert.equal(backup.reopenToken, reopened.reopenToken);
+    assert.equal(backup.reopenDraft.rpe, 7);
+    await page.cancelReopen();
+    assert.deepEqual(page.data.state.feedback, savedFeedback);
+    await page.reopenFeedback();
+    assert.notEqual(page.currentBucket().reopenToken, backup.reopenToken);
+    for (const stale of [backup, {
+      ...backup, reopenToken: page.currentBucket().reopenToken, planInstanceId: 'old-instance',
+    }]) {
+      storage.set(reopened.key, stale);
+      await page.loadDay(page.data.learner);
+      assert.equal(page.data.conflict.kind, 'plan_changed');
+      await page.ensureSyncStore().resolveConflict(page.currentBucket(), 'cloud');
+      assert.equal(page.data.rows[0][0].reps, 5);
+    }
+    page.floorAddSet(evt({ exercise: 0 }));
+    await waitUntil(() => !page.data.structuralPending, 'reopen add_set');
+    assert.equal(page.data.rows[0].length, 2);
+    assert.ok(!page.data.rows[0][1].userEdited);
+    page.finish();
+    page.setData({ coachNote: '复核完成' });
+    await page.submitFinish();
+    assert.equal(page.data.state.feedback.id, savedFeedback.id);
+    assert.equal(page.data.state.feedback.coachNote, '复核完成');
+
+    page.setData({ day: '2026-12-29' });
+    await page.loadDay(page.data.learner);
+    page.startFrom(evt());
+    await waitUntil(() => !page.data.structuralPending, 'last session');
+    assert.equal(page.data.rows[0][0].reps, 5);
+    assert.equal(page.data.canFinish, false);
+    page.openAttributes();
+    page.switchAttribute(evt({ field: 'unit' }));
+    page.saveAttributes();
+    await waitUntil(() => !page.data.attributesOpen, 'clear incompatible logs');
+    assert.equal(page.data.focusMove.unit, '秒');
+    assert.equal(page.data.rows[0][0].reps, null);
+    page.step(evt({ exercise: 0, set: 0, field: 'reps', delta: 15 }));
+    await page.resetSingleAdhocLogs();
+    await page.save();
+    assert.equal(page.data.canFinish, false);
+    await page.loadDay(page.data.learner);
+    assert.equal(page.data.rows[0][0].reps, null);
+    page.cancelAdhoc();
+    await waitUntil(() => !page.data.structuralPending && !page.data.state.plan, 'cancel after clear');
+    await page.openStartTemplates();
+    const template = page.data.templates.find(item => item.name === '课堂训练');
+    assert.ok(template);
+    page.startFrom(evt({ id: template.id }));
+    await waitUntil(() => !page.data.structuralPending, 'template start');
+    assert.equal(page.data.state.plan.kind, 'adhoc');
+    assert.equal(page.data.state.plan.items.length, 2);
 
     // P0-5: Independent Daily Plan Draft Auto-Save with stable ID backfill & invalid-input skip
     const planDay = '2027-01-05';
@@ -353,6 +687,44 @@ export default async function verify(api, base) {
     const serverDraft = (await coach(`day?student=${studentC}&day=${planDay}`)).draft;
     assert.equal(serverDraft.items[0].id, stableId);
     assert.equal(serverDraft.items[0].qty, 12);
+
+    page.editDraftField(evt({ index: 0, key: 'qtyText' }, '14'));
+    page.switchPinned(evt({ id: studentA }));
+    await waitUntil(() => !page.data.busy && page.data.learner.id === studentA, 'switch after pending draft');
+    const outgoingDraft = await coach(`day?student=${studentC}&day=${planDay}`);
+    assert.equal(outgoingDraft.draft.items[0].qty, 14);
+    assert.equal(page.data.draftItems.length, 0);
+    page.switchPinned(evt({ id: studentC }));
+    await waitUntil(() => !page.data.busy && page.data.learner.id === studentC, 'return to saved draft');
+    assert.equal(page.data.draftItems[0].qtyText, '14');
+
+    const replaceDay = '2027-01-12';
+    await coach.publish(studentC, replaceDay, [
+      { name: '俯卧撑', sets: 2, qty: 12, unit: '次', loadUnit: '自重' },
+    ]);
+    page.setData({ day: replaceDay, subTab: 'execute' });
+    await page.loadDay(page.data.learner);
+    page.choose(evt({ index: 0 }));
+    page.field(evt({ key: 'pickerQuery' }, '上斜俯卧撑测试'));
+    page.confirmPicker();
+    await waitUntil(() => !page.data.pickerOpen, 'replace scheduled with custom name');
+    assert.equal(page.data.focusMove.name, '上斜俯卧撑测试');
+    assert.equal(page.data.focusMove.qty, 12);
+    assert.equal(page.data.rows[0].length, 2);
+    page.floorAddSet(evt({ exercise: 0 }));
+    await waitUntil(() => !page.data.structuralPending, 'scheduled extra set');
+    let confirmation;
+    wx.showModal = options => {
+      confirmation = options;
+    };
+    page.floorRemoveSet(evt({ exercise: 0, set: 2 }));
+    assert.ok(confirmation);
+    page.step(evt({ exercise: 0, set: 2, field: 'reps', delta: 1 }));
+    confirmation.success({ confirm: true });
+    await page.save();
+    assert.equal(page.data.rows[0].length, 3);
+    assert.equal(page.data.rows[0][2].reps, 13);
+    wx.showModal = normalModal;
 
     page.onUnload();
   } finally {

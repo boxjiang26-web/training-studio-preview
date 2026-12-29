@@ -85,6 +85,10 @@ export function postgresInitialization() {
     ALTER TABLE feedback ALTER COLUMN rpe DROP NOT NULL;
     ALTER TABLE plans ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'scheduled'
       CHECK(kind IN ('scheduled','adhoc'));
+    ALTER TABLE plans ADD COLUMN IF NOT EXISTS instance_id TEXT;
+    ALTER TABLE workout_progress ADD COLUMN IF NOT EXISTS reopen_meta JSONB;
+    ALTER TABLE feedback ADD COLUMN IF NOT EXISTS coach_note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE feedback ADD COLUMN IF NOT EXISTS submit_id TEXT;
     ALTER TABLE assessments ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT '';
     ALTER TABLE assessments ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
     DO $$

@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api';
-import { computeSessionMetrics, createInitialSetLogs, startedExerciseRows } from '../../shared/strength-calc';
+import { computeSessionMetrics, createInitialSetLogs, hasFloorOverlay, startedExerciseRows } from '../../shared/strength-calc';
 import type { DayState, DraftSnapshot, ExerciseItem, MeResponse, TrainingTemplate } from '../../shared/types';
+import type { LibraryExercise } from '../library';
 import { DraftStatus, useDraftSession, type Draft } from './draft-session';
 import { PrescriptionEditor } from './prescription-editor';
 import { WorkoutRecorder } from './workout-recorder';
 
 interface DayProps {
   shiftDialog: React.RefObject<HTMLDialogElement | null>;
+  shiftOpenerRef?: React.RefObject<(() => void) | null>;
   latestE1rms: Record<string, number>;
   deskOpen: boolean;
   me: MeResponse;
@@ -85,6 +87,7 @@ function summarizePrescription(items: ExerciseItem[], state?: DayState): {
 
 export function DayEditor({
   shiftDialog,
+  shiftOpenerRef,
   latestE1rms,
   deskOpen,
   me,
@@ -109,12 +112,18 @@ export function DayEditor({
   const [templateError, setTemplateError] = useState('');
   const recorder = useRef<{ flush: () => Promise<boolean> }>(null);
   const shiftTriggerRef = useRef<HTMLElement | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const scope = me.activeGym.id + ':' + me.user.id;
   const targetLabel = `${studentName ? `${studentName} · ` : ''}${day.slice(5)}`;
 
   async function load(): Promise<Draft> {
     const state = await api<DayState>('day?day=' + day + '&student=' + sid);
-    const items = state.feedback ? state.plan.items : state.draft?.items ?? state.plan?.items ?? [];
+    const planItems = state.plan?.items ?? [];
+    const items = state.feedback || state.workout?.reopened
+      ? planItems
+      : state.plan && hasFloorOverlay(planItems)
+        ? planItems
+        : state.draft?.items ?? planItems;
     return { state, rev: state.draft?.rev ?? 0, days: [items] };
   }
 
@@ -165,9 +174,21 @@ export function DayEditor({
   }, [refreshProfile]);
 
   const isAdhoc = state?.plan?.kind === 'adhoc';
-  const hasChanges = !isAdhoc && (dirty || Boolean(state?.draft && state.draft.rev !== state.plan?.rev));
+  const floorOverlay = Boolean(state?.plan && hasFloorOverlay(state.plan.items));
+  const reopened = Boolean(state?.workout?.reopened);
+  const planRev = state?.plan?.rev;
+  const draftRev = state?.draft?.rev;
+  const draftAhead = !reopened && state?.draft != null && (planRev == null || draftRev! > planRev);
+  const draftStale = state?.draft != null && planRev != null && draftRev! < planRev;
+  const hasChanges = !isAdhoc && !reopened && (
+    dirty || draftAhead || (!floorOverlay && !draftStale && state?.draft != null && draftRev !== planRev)
+  );
   const started = state && startedExercises(state);
   const locked = Boolean(state?.feedback || started || isAdhoc);
+  const structureLocked = floorOverlay || reopened;
+  const expandedKey = sid + ':' + day;
+  const autoExpand = Boolean(isAdhoc || reopened || started);
+  const expanded = expandedKeys[expandedKey] ?? autoExpand;
 
   function openShiftDialog() {
     shiftTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -175,6 +196,14 @@ export function DayEditor({
     setShiftError('');
     shiftDialog.current?.showModal();
   }
+
+  useEffect(() => {
+    if (!shiftOpenerRef) return;
+    shiftOpenerRef.current = openShiftDialog;
+    return () => {
+      shiftOpenerRef.current = null;
+    };
+  });
 
   function closeShiftDialog() {
     setShiftPreview(null);
@@ -294,6 +323,30 @@ export function DayEditor({
 
   const clearDraft = () => submit('draft/delete', {}, '已清空未发布草稿');
 
+  function replaceExercise(index: number, row: LibraryExercise) {
+    if (!confirm(`将第 ${index + 1} 个动作改为「${row.name}」并保留组次与负荷？`)) return;
+    void session.run(async () => {
+      if (recorder.current && !(await recorder.current.flush())) {
+        throw new Error('请先处理未同步的训练记录，再换动作。');
+      }
+      const fresh = await api<DayState>('day?day=' + day + '&student=' + sid);
+      if (!fresh.plan) throw new Error('当天没有可替换的计划，请刷新后重试。');
+      await api('replace-exercise', {
+        student: sid,
+        day,
+        plan: fresh.plan.id,
+        rev: fresh.plan.rev,
+        workoutRev: fresh.workout?.rev ?? 0,
+        planInstanceId: fresh.plan.instanceId ?? null,
+        ...(fresh.workout?.reopenToken ? { reopenToken: fresh.workout.reopenToken } : {}),
+        index,
+        name: row.name,
+      });
+      session.install(await load(), `已换为「${row.name}」`);
+      changed();
+    });
+  }
+
   const statusTone = !state
     ? 'rest'
     : state.feedback
@@ -319,7 +372,8 @@ export function DayEditor({
               : '已发布'
             : '待编排';
 
-  const summary = summarizePrescription(draft?.days[0] ?? [], state);
+  const summaryItems = (isAdhoc || floorOverlay || reopened) && state?.plan ? state.plan.items : (draft?.days[0] ?? []);
+  const summary = summarizePrescription(summaryItems, state);
   const progressMoves = shiftPreview?.moves.filter((move) => move.hasProgress) ?? [];
 
   function handleInspectorKeyDown(event: React.KeyboardEvent<HTMLElement>) {
@@ -524,7 +578,10 @@ export function DayEditor({
           ) : (
             <>
               {state.feedback && <p className="muted-hint">训练已反馈，处方只读。</p>}
-              {started && <p className="muted-hint">训练中仅可原位替换未开始的动作，更新发布后生效。</p>}
+              {started && !structureLocked && <p className="muted-hint">训练中仅可原位替换未开始的动作，更新发布后生效。</p>}
+              {structureLocked && (
+                <p className="muted-hint">当天含现场加记或正在修改已结课记录，处方仅可原位替换未开始的动作。</p>
+              )}
               <fieldset disabled={busy} className="day-controls">
                 {!locked && (
                   <div className="editor-row tools">
@@ -574,10 +631,12 @@ export function DayEditor({
                   onEmpty={hasChanges ? clearDraft : () => window.alert('已发布的单动作计划可直接换动作。')}
                   readOnly={Boolean(state.feedback)}
                   startedItems={started}
+                  structureLocked={structureLocked}
+                  onReplace={started || structureLocked ? replaceExercise : undefined}
                   library={library}
                   closeLibrary={() => toggleLibrary(false)}
                 />
-                {!state.feedback && (
+                {!state.feedback && !structureLocked && (
                   <div className="publish-row">
                     <button type="button" className="danger" disabled={!hasChanges || busy} onClick={clearDraft}>
                       清空未发布草稿
@@ -594,14 +653,21 @@ export function DayEditor({
           <WorkoutRecorder
             ref={recorder}
             disabled={busy}
-            key={state.plan?.id ?? 0}
+            key={(state.plan?.id ?? 0) + (reopened ? ':reopened' : '')}
             state={state}
             exercises={me.customExercises}
+            scope={scope}
+            onCustomChanged={refreshProfile}
             sid={sid}
             studentName={studentName}
             day={day}
+            expanded={expanded}
+            onExpandedChange={(next: boolean) => {
+              setExpandedKeys((previous) => ({ ...previous, [expandedKey]: next }));
+            }}
             onRefresh={async () => {
-              await session.refreshDay();
+              if (!(await session.flush())) return;
+              session.install(await load());
               changed();
             }}
           />

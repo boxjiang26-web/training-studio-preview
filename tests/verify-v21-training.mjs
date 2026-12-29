@@ -12,6 +12,9 @@ async function verifyUpgrade(dir) {
   fs.mkdirSync(folder);
   const before = new DatabaseSync(path.join(folder, 'studio.sqlite'));
   const legacy = schema()
+    .replace(/  instance_id TEXT,\n/, '')
+    .replace(/,\n  reopen_meta TEXT/, '')
+    .replace(/  coach_note TEXT NOT NULL DEFAULT '',\n  submit_id TEXT,\n/, '')
     .replace(/CREATE TABLE IF NOT EXISTS workout_progress\([\s\S]*?\n\);/, '')
     .replace(/rpe INTEGER,\s+source TEXT NOT NULL DEFAULT 'student'[^\n]+/, 'rpe INTEGER NOT NULL,');
   before.exec(legacy);

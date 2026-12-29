@@ -1,13 +1,21 @@
+import { getApiBaseUrl } from '../../utils/config';
+import { inferExerciseUnit, inferLoadUnit } from '../../utils/strength-calc';
 import { MACRO_MUSCLE_GROUPS, muscleGroupFor } from '../../utils/muscle-groups';
 import type { MuscleGroup } from '../../utils/muscle-groups';
 import type { CoachCatalogItem, CustomExercise, ExerciseUnit, LoadUnit } from '../../utils/types';
 
+export const PICKER_PAGE_SIZE = 30;
 export const PICKER_GROUPS = ['全部', '常用', ...MACRO_MUSCLE_GROUPS, '本馆'] as const;
 export type PickerGroup = typeof PICKER_GROUPS[number];
 export const MUSCLE_TAG_CHOICES = [...MACRO_MUSCLE_GROUPS] as MuscleGroup[];
 
 export interface PickerExerciseItem {
   name: string;
+  en: string;
+  poster: string;
+  thumbnail: string;
+  previewVideo: string;
+  video: string;
   group: MuscleGroup;
   muscles: string[];
   equipment: string[];
@@ -22,25 +30,9 @@ export interface PickerOptionView extends PickerExerciseItem {
   selected: boolean;
 }
 
-const WEIGHTED_EQUIPMENT_RE = /杠铃|哑铃|壶铃|龙门架|绳索|史密斯|机|推胸|下拉|药球|雪橇|杠片|负重|地雷杠/;
-const WEIGHTED_NAME_RE = /杠铃|哑铃|壶铃|史密斯|龙门架|绳索|器械|倒蹬|腿举|坐姿推|高位下拉|哈克|负重|蝴蝶机|推胸机|弯举|划船|卧推|深蹲|硬拉|推举|飞鸟|提踵/;
-const BODYWEIGHT_OVERRIDE_RE = /徒手|俯卧撑|引体向上|平板支撑|侧支撑|拉伸|放松|卷腹|跳箱|跳深|波比|开合跳|慢跑|跑步|跳绳|熊爬|爬行|靠墙/;
-const TIMED_NAME_RE = /平板支撑|侧支撑|支撑(?!划船)|静态|等长|保持|拉伸|放松|挂杠|慢跑|跑步|骑行|行走|跳绳|爬行|熊爬|椭圆机|靠墙静蹲|静蹲|桥\(等长\)/;
-
-export function inferLoadUnit(name: string, equipment: readonly string[] = []): Exclude<LoadUnit, '%1RM'> {
-  if (equipment.length) {
-    if (equipment.some(item => WEIGHTED_EQUIPMENT_RE.test(item))) return 'kg';
-    if (equipment.some(item => /自重/.test(item))) return '自重';
-  }
-  if (BODYWEIGHT_OVERRIDE_RE.test(name) && !/杠铃|哑铃|壶铃|负重|器械|龙门架|史密斯/.test(name)) {
-    return '自重';
-  }
-  if (WEIGHTED_NAME_RE.test(name)) return 'kg';
-  return '自重';
-}
-
-export function inferExerciseUnit(name: string): ExerciseUnit {
-  return TIMED_NAME_RE.test(name) ? '秒' : '次';
+function mediaUrl(path?: string): string {
+  if (!path) return '';
+  return /^https?:\/\//i.test(path) ? path : getApiBaseUrl() + '/' + path.replace(/^\//, '');
 }
 
 export function buildCatalogIndex(
@@ -57,6 +49,7 @@ export function buildCatalogIndex(
     muscles: readonly string[],
     equipment: readonly string[],
     custom: boolean,
+    source?: CoachCatalogItem,
   ) => {
     const clean = name.trim();
     if (!clean) return;
@@ -68,7 +61,16 @@ export function buildCatalogIndex(
       defaultLoadUnit === '自重' ? '自重' : '负重',
       defaultUnit === '秒' ? '计时' : '',
     ].filter(Boolean);
+    const original = byName.get(clean);
+    const prefix = mediaUrl(source?.preview);
+    const poster = mediaUrl(source?.poster) || original?.poster || '';
+    const video = mediaUrl(source?.video) || original?.video || '';
     byName.set(clean, {
+      en: source?.en || original?.en || '',
+      poster,
+      video,
+      thumbnail: prefix ? prefix + '.webp' : original?.thumbnail || poster,
+      previewVideo: prefix ? prefix + '.mp4' : original?.previewVideo || video,
       name: clean,
       group,
       muscles: [...muscles],
@@ -82,7 +84,7 @@ export function buildCatalogIndex(
   };
 
   for (const row of catalog) {
-    register(row.name, row.muscles ?? [], row.equipment ?? [], false);
+    register(row.name, row.muscles ?? [], row.equipment ?? [], false, row);
   }
   for (const row of customExercises) {
     register(row.name, row.muscles ?? [], row.equipment ?? [], true);
@@ -119,12 +121,13 @@ export function filterPickerItems(
     selectedNames: readonly string[];
     limit?: number;
   },
-): { matches: PickerOptionView[]; canUseFreeText: boolean } {
+): { matches: PickerOptionView[]; canUseFreeText: boolean; total: number } {
   const term = options.query.trim();
   const lower = term.toLowerCase();
   const selectedSet = new Set(options.selectedNames);
-  const limit = options.limit ?? 24;
+  const limit = options.limit ?? PICKER_PAGE_SIZE;
 
+  let total = 0;
   let exact = false;
   const filtered: PickerOptionView[] = [];
 
@@ -136,22 +139,17 @@ export function filterPickerItems(
       continue;
     }
     if (term) {
-      const hitName = item.name.toLowerCase().includes(lower);
-      const hitMuscle = item.muscles.some(m => m.toLowerCase().includes(lower)) || item.group.includes(term);
-      if (!hitName && !hitMuscle) continue;
+      const values = [item.name, item.en, item.group, ...item.muscles, ...item.equipment];
+      if (!values.some(value => value.toLowerCase().includes(lower))) continue;
     }
-    filtered.push({ ...item, selected: selectedSet.has(item.name) });
-    if (filtered.length >= limit) break;
-  }
-
-  // Also check exact match across whole index even when filtered by a specific group
-  if (term && !exact) {
-    exact = index.some(item => item.name === term);
+    total++;
+    if (total <= limit) filtered.push({ ...item, selected: selectedSet.has(item.name) });
   }
 
   return {
+    total,
     matches: filtered,
-    canUseFreeText: Boolean(term && !exact),
+    canUseFreeText: Boolean(term && !exact && !selectedSet.has(term)),
   };
 }
 

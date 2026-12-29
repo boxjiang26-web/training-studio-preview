@@ -11,6 +11,7 @@ import {
 import { PR_NAMES } from '../../utils/canvas-charts';
 import { BOOKING_DURATIONS, errorText, formatLocalDate, notify } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
+import { getSession } from '../../utils/storage';
 import type {
   AnalyticsResponse,
   BookingDuration,
@@ -66,6 +67,11 @@ function fmtNum(value: number | null | undefined, digits = 1): string {
   if (value == null || !Number.isFinite(value)) return '—';
   const rounded = Number(value.toFixed(digits));
   return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function bookingOwnerKey(): string {
+  const session = getSession();
+  return [session?.user.id, session?.activeMembership?.gymId, session?.activeMembership?.studentId].join(':');
 }
 
 function fmtSigned(value: number | null | undefined, unit = '', digits = 1): string {
@@ -283,9 +289,13 @@ Page({
     bookingCoachName: '',
     studentBookings: [] as StudentBookingView[],
     busySlotsText: '',
+    bookingLoadState: 'loading' as 'loading' | 'ready' | 'error',
     bookingFormOpen: false,
+    bookingDraftActive: false,
+    bookingDraftDirty: false,
     bookingEditId: '',
     bookingEditRev: 0,
+    bookingEditLabel: '',
     bookingDay: '',
     bookingStartTime: '10:00',
     bookingDuration: 60 as BookingDuration,
@@ -296,10 +306,25 @@ Page({
   },
   requestId: 0,
   bookingsReqId: 0,
+  bookingDraftOwner: '',
   pendingBookingClientReqId: '',
   records: [] as RecordGroup[],
 
   onShow() {
+    if (this.data.bookingDraftActive && this.bookingDraftOwner !== bookingOwnerKey()) {
+      this.bookingDraftOwner = '';
+      this.setData({
+        bookingFormOpen: false,
+        bookingDraftActive: false,
+        bookingDraftDirty: false,
+        bookingEditId: '',
+        bookingEditRev: 0,
+        bookingEditLabel: '',
+        bookingNote: '',
+        bookingError: '',
+      });
+      notify('场馆已切换，之前的预约草稿已关闭');
+    }
     if (!this.data.bookingDay) {
       this.setData({ bookingDay: formatLocalDate() });
     }
@@ -335,9 +360,18 @@ Page({
   async refreshBookings(day?: string) {
     const reqId = ++this.bookingsReqId;
     const targetDay = day || this.data.bookingDay || formatLocalDate();
+    const session = getSession();
+    const isCurrent = () => {
+      const current = getSession();
+      return reqId === this.bookingsReqId &&
+        current?.token === session?.token &&
+        current?.activeMembership?.gymId === session?.activeMembership?.gymId &&
+        current?.activeMembership?.studentId === session?.activeMembership?.studentId;
+    };
+    this.setData({ bookingLoadState: 'loading', busySlotsText: '' });
     try {
       const res = await getStudentBookings(targetDay);
-      if (reqId !== this.bookingsReqId) return;
+      if (!isCurrent()) return;
       const busyText = (res.busySlots ?? []).map(s => `${s.startTime}–${s.endTime}`).join('、');
       this.setData({
         bookingsGymId: res.gymId,
@@ -345,24 +379,40 @@ Page({
         bookingCoachName: res.coach?.name ?? '',
         studentBookings: buildStudentBookingViews(res.bookings ?? []),
         busySlotsText: busyText,
+        bookingLoadState: 'ready',
       });
     } catch {
-      // Quietly ignore booking load errors so primary progress dashboard stays visible
+      if (isCurrent()) {
+        this.setData({ bookingLoadState: 'error', busySlotsText: '' });
+      }
     }
   },
 
+  retryBookings() {
+    void this.refreshBookings(this.data.bookingDay);
+  },
+
   toggleBookingForm() {
+    if (this.data.bookingBusy) return;
     const next = !this.data.bookingFormOpen;
     if (!next) {
-      this.setData({ bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0, bookingError: '' });
+      this.setData({ bookingFormOpen: false });
+      return;
+    }
+    if (this.data.bookingDraftActive) {
+      this.setData({ bookingFormOpen: true });
       return;
     }
     this.pendingBookingClientReqId = makeStudentReqId();
+    this.bookingDraftOwner = bookingOwnerKey();
     const day = this.data.bookingDay || formatLocalDate();
     this.setData({
       bookingFormOpen: true,
+      bookingDraftActive: true,
+      bookingDraftDirty: false,
       bookingEditId: '',
       bookingEditRev: 0,
+      bookingEditLabel: '',
       bookingDay: day,
       bookingStartTime: '10:00',
       bookingDuration: 60,
@@ -373,41 +423,106 @@ Page({
   },
 
   openEditBooking(event: WechatMiniprogram.Tap<{ id: string }>) {
+    if (this.data.bookingBusy) return;
     const target = this.data.studentBookings.find(b => b.id === event.currentTarget.dataset.id);
     if (!target) return;
+    if (this.data.bookingDraftActive && this.data.bookingEditId === target.id) {
+      this.setData({ bookingFormOpen: true }, () => {
+        wx.pageScrollTo?.({ selector: '#student-booking-form', duration: 0 });
+      });
+      return;
+    }
+    if (this.data.bookingDraftActive && this.data.bookingDraftDirty) {
+      const owner = bookingOwnerKey();
+      wx.showModal({
+        title: '放弃当前预约修改？',
+        content: '切换后，当前尚未提交的修改不会保留。',
+        confirmText: '放弃',
+        success: result => {
+          if (result.confirm && !this.data.bookingBusy && owner === bookingOwnerKey() &&
+              this.data.studentBookings.some(booking => booking.id === target.id && booking.rev === target.rev)) {
+            this.startEditBooking(target);
+          }
+        },
+      });
+      return;
+    }
+    this.startEditBooking(target);
+  },
+
+  startEditBooking(target: StudentBookingView) {
+    this.bookingDraftOwner = bookingOwnerKey();
     this.setData({
       bookingFormOpen: true,
+      bookingDraftActive: true,
+      bookingDraftDirty: false,
       bookingEditId: target.id,
       bookingEditRev: target.rev,
+      bookingEditLabel: `${target.day} ${target.timeRange}`,
       bookingDay: target.day,
       bookingStartTime: target.startTime,
       bookingDuration: target.durationMin,
       bookingNote: target.note || '',
       bookingError: '',
-    });
+    }, () => wx.pageScrollTo?.({ selector: '#student-booking-form', duration: 0 }));
     void this.refreshBookings(target.day);
+  },
+
+  discardBookingDraft() {
+    if (this.data.bookingBusy) return;
+    const owner = this.bookingDraftOwner;
+    const editId = this.data.bookingEditId;
+    const discard = () => this.setData({
+      bookingFormOpen: false,
+      bookingDraftActive: false,
+      bookingDraftDirty: false,
+      bookingEditId: '',
+      bookingEditRev: 0,
+      bookingEditLabel: '',
+      bookingError: '',
+    });
+    if (!this.data.bookingDraftDirty) {
+      discard();
+      return;
+    }
+    wx.showModal({
+      title: '放弃预约修改？',
+      content: '尚未提交的修改不会保留。',
+      confirmText: '放弃修改',
+      success: result => {
+        if (result.confirm && owner === this.bookingDraftOwner && editId === this.data.bookingEditId) discard();
+      },
+    });
   },
 
   pickBookingDay(event: WechatMiniprogram.Input) {
     const day = event.detail.value;
-    this.setData({ bookingDay: day, bookingError: '' });
+    this.setData({ bookingDay: day, bookingError: '', bookingDraftDirty: true });
     void this.refreshBookings(day);
   },
 
   pickBookingTime(event: WechatMiniprogram.Input) {
-    this.setData({ bookingStartTime: event.detail.value, bookingError: '' });
+    this.setData({ bookingStartTime: event.detail.value, bookingError: '', bookingDraftDirty: true });
   },
 
   pickBookingDuration(event: WechatMiniprogram.Tap<{ duration: number }>) {
-    this.setData({ bookingDuration: Number(event.currentTarget.dataset.duration) as BookingDuration, bookingError: '' });
+    this.setData({
+      bookingDuration: Number(event.currentTarget.dataset.duration) as BookingDuration,
+      bookingError: '',
+      bookingDraftDirty: true,
+    });
   },
 
   editBookingNote(event: WechatMiniprogram.Input) {
-    this.setData({ bookingNote: event.detail.value });
+    this.setData({ bookingNote: event.detail.value, bookingDraftDirty: true });
   },
 
   submitBooking() {
     if (this.data.bookingBusy) return;
+    if (this.bookingDraftOwner !== bookingOwnerKey()) {
+      this.setData({ bookingError: '场馆或账号已切换，请重新选择预约。' });
+      return;
+    }
     const {
       bookingEditId,
       bookingEditRev,
@@ -432,7 +547,7 @@ Page({
             ...(bookingsGymId ? { gymId: bookingsGymId } : {}),
             ...(bookingsStudentId ? { studentId: bookingsStudentId } : {}),
           });
-          notify('预约已改期');
+          notify(`已改期至 ${bookingDay}`);
         } else {
           const clientRequestId = this.pendingBookingClientReqId || makeStudentReqId();
           this.pendingBookingClientReqId = clientRequestId;
@@ -446,9 +561,18 @@ Page({
             ...(bookingsStudentId ? { studentId: bookingsStudentId } : {}),
           });
           this.pendingBookingClientReqId = '';
-          notify('约课成功');
+          notify(`已预约 ${bookingDay}`);
         }
-        this.setData({ bookingFormOpen: false, bookingEditId: '', bookingEditRev: 0, bookingNote: '', bookingError: '' });
+        this.setData({
+          bookingFormOpen: false,
+          bookingDraftActive: false,
+          bookingDraftDirty: false,
+          bookingEditId: '',
+          bookingEditRev: 0,
+          bookingEditLabel: '',
+          bookingNote: '',
+          bookingError: '',
+        });
         await this.refreshBookings(bookingDay);
       } catch (err) {
         this.setData({ bookingError: errorText(err) });
@@ -466,7 +590,7 @@ Page({
       content: `确认取消 ${target.day} ${target.timeRange} 的课程预约？`,
       confirmText: '确认取消',
       success: res => {
-        if (!res.confirm) return;
+        if (!res.confirm || this.data.bookingBusy) return;
         this.setData({ bookingBusy: true });
         void (async () => {
           try {
@@ -507,6 +631,8 @@ Page({
 
   async load(range: Range) {
     const id = ++this.requestId;
+    const bookingDay = this.data.bookingDay || formatLocalDate();
+    void this.refreshBookings(bookingDay);
     this.setData({
       range,
       rangeIndex: Math.max(0, RANGE_ORDER.indexOf(range)),
@@ -515,11 +641,9 @@ Page({
     });
     try {
       const today = formatLocalDate();
-      const bookingDay = this.data.bookingDay || today;
-      const [data, synthesis, bookingRes] = await Promise.all([
+      const [data, synthesis] = await Promise.all([
         getAnalytics(range, today),
         getStudentSynthesis(range, today).catch(() => this.data.synthesis),
-        getStudentBookings(bookingDay).catch(() => null),
       ]);
       if (id !== this.requestId) return;
       const summary = summarize(data);
@@ -533,15 +657,6 @@ Page({
       this.records = groupRecords(data.personalRecords);
       const maxPage = Math.max(0, Math.ceil(this.records.length / 3) - 1);
       const recordPage = Math.min(this.data.recordPage, maxPage);
-      const bookingPatch = bookingRes
-        ? {
-            bookingsGymId: bookingRes.gymId,
-            bookingsStudentId: bookingRes.studentId,
-            bookingCoachName: bookingRes.coach?.name ?? '',
-            studentBookings: buildStudentBookingViews(bookingRes.bookings ?? []),
-            busySlotsText: (bookingRes.busySlots ?? []).map(s => `${s.startTime}–${s.endTime}`).join('、'),
-          }
-        : {};
       this.setData({
         summary,
         synthesis,
@@ -555,7 +670,6 @@ Page({
         recordPage,
         recordTotal: this.records.length,
         visibleRecords: this.records.slice(recordPage * 3, recordPage * 3 + 3),
-        ...bookingPatch,
       });
     } catch (error) {
       if (id === this.requestId) this.setData({ refreshing: false, error: errorText(error) });

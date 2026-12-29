@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import catalog from '../server/catalog.json';
-import type { ApiClient, CustomExercise, LoadUnit } from '../shared/types';
+import { inferExerciseUnit, inferLoadUnit } from '../shared/strength-calc';
+import type { ApiClient, CustomExercise } from '../shared/types';
 
 const CATEGORY_LABELS: Record<string, string> = {
   lower_strength: '下肢力量',
@@ -24,9 +25,10 @@ export interface LibraryExercise {
   poster?: string;
   notes?: string;
   custom?: boolean;
+  free?: boolean;
 }
 
-const quickExercises: LibraryExercise[] = [
+const quickSeeds: LibraryExercise[] = [
   { id: 'quick-squat', name: '徒手深蹲', category: 'lower_strength', muscles: ['股四头', '臀'], equipment: ['自重'] },
   { id: 'quick-hip', name: '髋部拉伸', category: 'prep_recovery', muscles: ['臀', '内收肌'], equipment: ['自重'] },
   { id: 'quick-pushup', name: '俯卧撑', category: 'upper_strength', muscles: ['胸', '三头'], equipment: ['自重'] },
@@ -34,14 +36,76 @@ const quickExercises: LibraryExercise[] = [
   { id: 'quick-row', name: '弹力带划船', category: 'upper_strength', muscles: ['背阔', '二头'], equipment: ['弹力带'] },
 ];
 
+const catalogByName = new Map<string, LibraryExercise>(
+  (catalog as LibraryExercise[]).map((row) => [row.name, row]),
+);
+
+// Pinned quick actions reuse the library cover when the catalog already carries
+// the same movement, so the first screen never shows an empty thumbnail hole.
+const quickExercises: LibraryExercise[] = quickSeeds.map((seed) => catalogByName.get(seed.name) ?? seed);
+
 const builtins: LibraryExercise[] = [
-  ...quickExercises.filter((quick) => !catalog.some((row) => row.name === quick.name)),
-  ...catalog,
+  ...quickExercises,
+  ...(catalog as LibraryExercise[]).filter((row) => !quickSeeds.some((seed) => seed.name === row.name)),
 ];
 
-export function defaultLoadUnit(row: LibraryExercise): LoadUnit {
-  const weighted = /杠铃|哑铃|壶铃|地雷杠|EZ杠|龙门架|下拉机|推胸机|肩推机|屈伸机|史密斯|配重|杠片|药球|铅球|雪橇|固定器械|绳索|负重/i;
-  return row.equipment.some((equipment) => weighted.test(equipment)) ? 'kg' : '自重';
+export function parseMuscleTags(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[，,、/]+/)
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ).slice(0, 10);
+}
+
+export function libraryLoadUnit(row: LibraryExercise) {
+  return inferLoadUnit(row.name, row.equipment);
+}
+
+export function libraryExerciseUnit(row: LibraryExercise) {
+  return inferExerciseUnit(row.name);
+}
+
+function freeExercise(name: string, muscles: string): LibraryExercise {
+  return {
+    id: 'free-' + name,
+    name,
+    category: 'custom',
+    muscles: parseMuscleTags(muscles),
+    equipment: [],
+    free: true,
+  };
+}
+
+function MoveThumb({ row, preview }: { row: LibraryExercise; preview?: string }) {
+  const src = preview ? preview + '.webp' : row.poster;
+  const [failed, setFailed] = useState('');
+
+  useEffect(() => {
+    setFailed('');
+  }, [src]);
+
+  if (!src || failed === src) {
+    return (
+      <span className="move-thumb is-placeholder" aria-hidden="true">
+        {row.name.slice(0, 1)}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      className="move-thumb"
+      alt=""
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      src={src}
+      onError={() => setFailed(src)}
+    />
+  );
 }
 
 function readIds(key: string): string[] {
@@ -58,7 +122,9 @@ export const lookup = new Map<string, LibraryExercise>(
   builtins.map((row) => [row.name, row]),
 );
 
-function Player({ row }: { row: LibraryExercise }) {
+function Player({ row, preview }: { row: LibraryExercise; preview?: string }) {
+  const [original, setOriginal] = useState(false);
+  const local = !original && preview;
   const [mode, setMode] = useState<'video' | 'gif'>('video');
   const [failed, setFailed] = useState(false);
 
@@ -67,7 +133,7 @@ function Player({ row }: { row: LibraryExercise }) {
     setMode(next);
   }
 
-  if (!row.video) return <p>{row.notes ? row.notes : '此动作暂无演示媒体。'}</p>;
+  if (!row.video && !local) return <p>{row.notes ? row.notes : '此动作暂无演示媒体。'}</p>;
 
   return (
     <>
@@ -90,19 +156,28 @@ function Player({ row }: { row: LibraryExercise }) {
             muted
             loop
             playsInline
-            poster={row.poster}
-            src={row.video}
-            onError={() => setFailed(true)}
+            poster={local ? local + '.webp' : row.poster}
+            src={local ? local + '.mp4' : row.video}
+            onError={() => {
+              if (local && row.video) setOriginal(true);
+              else setFailed(true);
+            }}
           />
         )}
       </div>
+      {row.muscles.length > 0 && (
+        <div className="muscle-highlights" aria-label="重点锻炼部位">
+          <span>重点部位</span>
+          {row.muscles.map(muscle => <strong key={muscle}>{muscle}</strong>)}
+        </div>
+      )}
       <div className="switcher">
         <button aria-pressed={mode === 'video'} onClick={() => switchMode('video')}>
-          完整视频
+          {local ? '动作演示' : '完整视频'}
         </button>
-        <button aria-pressed={mode === 'gif'} onClick={() => switchMode('gif')}>
+        {row.video && <button aria-pressed={mode === 'gif'} onClick={() => switchMode('gif')}>
           循环 GIF · 前 5 秒
-        </button>
+        </button>}
       </div>
     </>
   );
@@ -119,6 +194,8 @@ interface LibraryProps {
   api?: ApiClient;
   coach?: boolean;
   onCustomChanged?: () => Promise<void> | void;
+  allowFreeName?: boolean;
+  confirmLabel?: string;
 }
 
 export function Library({
@@ -132,8 +209,26 @@ export function Library({
   api,
   coach = false,
   onCustomChanged,
+  allowFreeName = false,
+  confirmLabel = '加入计划',
 }: LibraryProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [previews, setPreviews] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/exercise-media/index.json', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]) })
+      .then(response => {
+        if (!response.ok) throw Error(String(response.status));
+        return response.json();
+      })
+      .then(setPreviews)
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        console.warn('本地演示索引不可用，使用原素材', error);
+        setPreviews({});
+      });
+    return () => controller.abort();
+  }, []);
   const [muscle, setMuscle] = useState('');
   const [equipment, setEquipment] = useState('');
   const [tab, setTab] = useState('全部');
@@ -154,6 +249,7 @@ export function Library({
   const [newNotes, setNewNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [freeMuscles, setFreeMuscles] = useState('');
 
   const allExercises = useMemo<LibraryExercise[]>(
     () => [...customExercises, ...builtins],
@@ -231,12 +327,27 @@ export function Library({
       (!muscle || row.muscles.includes(muscle)) &&
       (!equipment || row.equipment.includes(equipment)) &&
       (!group || row.category === group) &&
-      (!videoOnly || Boolean(row.video)) &&
+      (!videoOnly || Boolean(row.video || previews?.[row.id])) &&
       tokens.every(token => searchText[index].includes(token)),
   );
 
   if (tab === '最近使用') found.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
   const currentPage = Math.max(0, Math.min(page, Math.ceil(found.length / 12) - 1));
+
+  const freeName = term.trim().slice(0, 60);
+  const freeCandidate = allowFreeName && Boolean(onPick) && freeName.length > 0 &&
+    !allExercises.some((row) => row.name.toLowerCase() === freeName.toLowerCase());
+
+  function pickFreeName() {
+    const row = freeExercise(freeName, freeMuscles);
+    setFreeMuscles('');
+    if (replace) {
+      accept([row]);
+      return;
+    }
+    if (selected.some((item) => item.id === row.id) || selected.length >= capacity) return;
+    setSelected([...selected, row]);
+  }
 
   async function createCustomExercise(event: React.FormEvent) {
     event.preventDefault();
@@ -299,7 +410,7 @@ export function Library({
       {detail ? (
         <div className="detail">
           {detail.en && <p>{detail.en}</p>}
-          <Player key={detail.id} row={detail} />
+          {previews ? <Player key={detail.id} row={detail} preview={previews[detail.id]} /> : <p>加载演示…</p>}
           <p>
             {[
               CATEGORY_LABELS[detail.category] || detail.category,
@@ -458,6 +569,27 @@ export function Library({
           </div>
 
           <small>符合条件的动作 {found.length} 个</small>
+          {freeCandidate && (
+            <div className="free-name-box">
+              <label>
+                目标肌群（逗号分隔，选填）
+                <input
+                  maxLength={120}
+                  placeholder="股四头、臀"
+                  value={freeMuscles}
+                  onChange={(event) => setFreeMuscles(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="alt"
+                disabled={!replace && selected.length >= capacity}
+                onClick={pickFreeName}
+              >
+                {replace ? `替换为自由名称「${freeName}」` : `同时加入自由名称「${freeName}」`}
+              </button>
+            </div>
+          )}
           <div className="move-results">
             {found.slice(currentPage * 12, currentPage * 12 + 12).map((row) => (
               <div key={row.id} className="move-result">
@@ -472,13 +604,10 @@ export function Library({
                   </button>
                 )}
                 <button className="move-preview" onClick={() => setDetail(row)} aria-label={'预览' + row.name}>
-                  {row.poster && (
-                    <img className="move-thumb" alt="" loading="lazy" src={row.poster}
-                      onError={event => { event.currentTarget.hidden = true; }} />
-                  )}
+                  <MoveThumb row={row} preview={previews?.[row.id]} />
                   <b>{row.name}</b>
                   <small>
-                    {[row.custom && '本馆', row.muscles.join('、'), row.equipment.join('、'), row.video && '▶ 演示']
+                    {[row.custom && '本馆', row.muscles.join('、'), row.equipment.join('、'), (row.video || previews?.[row.id]) && '▶ 演示']
                       .filter(Boolean).join(' · ')}
                   </small>
                 </button>
@@ -515,7 +644,7 @@ export function Library({
             ))}
           </div>
           <button disabled={!selected.length || busy} onClick={() => accept(selected)}>
-            加入计划（{selected.length}）
+            {confirmLabel}（{selected.length}）
           </button>
         </div>
       )}

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 export function schema(isPostgres = false) {
   const id = isPostgres ? 'SERIAL' : 'INTEGER';
   const timestamp = isPostgres ? 'BIGINT' : 'INTEGER';
@@ -89,13 +91,15 @@ CREATE TABLE IF NOT EXISTS plans(
   rev INTEGER NOT NULL,
   items ${json} NOT NULL,
   kind TEXT NOT NULL DEFAULT 'scheduled' CHECK(kind IN ('scheduled','adhoc')),
+  instance_id TEXT,
   UNIQUE(owner, day, rev)
 );
 CREATE TABLE IF NOT EXISTS workout_progress(
   plan INTEGER PRIMARY KEY NOT NULL REFERENCES plans(id),
   rev INTEGER NOT NULL CHECK(rev > 0),
   set_logs ${json} NOT NULL,
-  source TEXT NOT NULL CHECK(source IN ('student','coach'))
+  source TEXT NOT NULL CHECK(source IN ('student','coach')),
+  reopen_meta ${json}
 );
 CREATE TABLE IF NOT EXISTS feedback(
   id TEXT PRIMARY KEY NOT NULL,
@@ -103,6 +107,8 @@ CREATE TABLE IF NOT EXISTS feedback(
   rpe INTEGER,
   source TEXT NOT NULL DEFAULT 'student' CHECK(source IN ('student','coach')),
   note TEXT NOT NULL,
+  coach_note TEXT NOT NULL DEFAULT '',
+  submit_id TEXT,
   sets ${json} NOT NULL,
   set_logs ${json},
   pain_flags ${json},
@@ -270,7 +276,7 @@ ON CONFLICT(feedback_id) DO NOTHING;
 `;
 }
 
-export function databaseOps(one, all, run) {
+export function databaseOps(one, all, run, sqlitePlanOps = null) {
   async function insertReturningId(sql, ...params) {
     const row = await one(sql + ' RETURNING id', ...params);
     return row?.id;
@@ -284,13 +290,25 @@ export function databaseOps(one, all, run) {
     );
   }
 
-  function insertPlanIfAbsent(owner, day, rev, items) {
-    return run(
-      `INSERT INTO plans(owner, day, rev, items) VALUES(?,?,?,?)
-       ON CONFLICT(owner, day, rev) DO NOTHING`,
-      owner, day, rev, items
-    );
+  async function insertPlan(owner, day, rev, items, kind = 'scheduled') {
+    const instanceId = randomUUID();
+    const id = sqlitePlanOps
+      ? await sqlitePlanOps.insertPlan(owner, day, rev, items, kind, instanceId)
+      : await insertReturningId(
+        'INSERT INTO plans(owner,day,rev,items,kind,instance_id) VALUES(?,?,?,?,?,?)',
+        owner, day, rev, items, kind, instanceId,
+      );
+    return id;
   }
 
-  return { one, all, run, insertReturningId, upsertDraft, insertPlanIfAbsent };
+  async function insertPlanIfAbsent(owner, day, rev, items) {
+    const existing = await one('SELECT id FROM plans WHERE owner=? AND day=? AND rev=?', owner, day, rev);
+    if (!existing) await insertPlan(owner, day, rev, items);
+  }
+
+  async function recordDeletedPlanHighWater(maxId) {
+    if (sqlitePlanOps) sqlitePlanOps.recordDeletedPlanHighWater(maxId);
+  }
+
+  return { one, all, run, insertReturningId, upsertDraft, insertPlanIfAbsent, insertPlan, recordDeletedPlanHighWater };
 }

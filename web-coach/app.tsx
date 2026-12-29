@@ -9,7 +9,7 @@ import { StudentAnalyticsPanel } from './components/student-analytics-panel';
 import { Library } from './library';
 import { Calendar } from './calendar';
 
-import type { AnalyticsResponse, AuthResponses, GymStaff, MeResponse } from '../shared/types';
+import type { AnalyticsResponse, AuthResponses, GymStaff, MeResponse, Student } from '../shared/types';
 import { api } from './api';
 import { AdminPanel, switchGym } from './components/admin-panel';
 import { GymPanel } from './components/gym-panel';
@@ -19,6 +19,12 @@ import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from '
 import { IconArrowRight, IconCalendar, IconChevronDown, IconRefresh, IconUsers } from './components/icons';
 
 const GOAL_TAG_CHOICES = ['减脂', '增肌', '力量', '体态', '体能', '康复'] as const;
+
+function matchesCoach(student: Student, coachId: number): boolean {
+  if (!coachId) return true;
+  return student.coachUserId === coachId ||
+    (student.substituteCoaches ?? []).some((coach) => coach.id === coachId);
+}
 
 function ThemeSwitch() {
   const root = document.documentElement;
@@ -83,6 +89,7 @@ function App() {
   const [selectedStudentId, setSelectedStudentId] = useState(0);
   const [view, setView] = useState<'plan' | 'analytics'>('plan');
   const shiftDialog = useRef<HTMLDialogElement>(null);
+  const openShift = useRef<(() => void) | null>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const overviewRef = useRef<CoachOverviewHandle>(null);
@@ -116,7 +123,7 @@ function App() {
     setCalendarVersion((v) => v + 1);
 
     const targetId = preferStudentId ?? selectedStudentId;
-    if (filter && !profile.students.some((s) => s.id === targetId && s.coachUserId === filter)) setFilter(0);
+    if (filter && !profile.students.some((s) => s.id === targetId && matchesCoach(s, filter))) setFilter(0);
     if (targetId && profile.students.some((s) => s.id === targetId)) {
       setSelectedStudentId(targetId);
     } else {
@@ -175,7 +182,7 @@ function App() {
 
   const manager = me?.gymRole === 'gym_admin' || me?.isSuperadmin;
   const roster = useMemo(
-    () => me?.students.filter((s) => !filter || s.coachUserId === filter) ?? [],
+    () => me?.students.filter((s) => matchesCoach(s, filter)) ?? [],
     [me, filter],
   );
   const selectedStudent = me?.students.find((s) => s.id === selectedStudentId);
@@ -183,11 +190,12 @@ function App() {
   const focused = workspaceMode === 'focus' && Boolean(selectedStudent);
 
   function visitStudent(id: number, targetDay: string, options: SelectStudentOptions = { focusInspector: true }) {
-    if (!me?.students.some((student) => student.id === id)) {
+    const target = me?.students.find((student) => student.id === id);
+    if (!target) {
       setErrorMsg('学员名单已变更，请刷新后重新选择。');
       return;
     }
-    setFilter(0);
+    setFilter((current) => (matchesCoach(target, current) ? current : 0));
     setRosterQuery('');
     setSelectedStudentId(id);
     setView('plan');
@@ -434,7 +442,7 @@ function App() {
                           const id = Number(event.target.value);
                           setFilter(id);
                           setRosterQuery('');
-                          setSelectedStudentId(me.students.find((s) => !id || s.coachUserId === id)?.id ?? 0);
+                          setSelectedStudentId(me.students.find((s) => matchesCoach(s, id))?.id ?? 0);
                         }}
                       >
                         <option value={0}>全部教练</option>
@@ -471,6 +479,11 @@ function App() {
                       </span>
                     )}
                     {selectedStudent.isSubstitute && <span className="pill warn">协管教练</span>}
+                    {(selectedStudent.substituteCoaches ?? []).length > 0 && (
+                      <span className="pill">
+                        协管：{(selectedStudent.substituteCoaches ?? []).map((coach) => coach.displayName).join('、')}
+                      </span>
+                    )}
                     {selectedStudent.profile?.isMinor && <span className="pill warn">未成年</span>}
                   </div>
                 )}
@@ -628,9 +641,9 @@ function App() {
                           体重 kg（选填，用于自重动作换算）
                           <input
                             type="number"
-                            step="0.5"
+                            step="0.1"
                             min={20}
-                            max={250}
+                            max={300}
                             name="weightKg"
                             defaultValue={selectedStudent.profile?.weightKg ?? ''}
                           />
@@ -867,7 +880,7 @@ function App() {
                             day={day}
                             version={calendarVersion}
                             choose={setDay}
-                            postpone={() => shiftDialog.current?.showModal()}
+                            postpone={() => openShift.current?.()}
                             today={today}
                           />
                         </div>
@@ -879,6 +892,7 @@ function App() {
                     <div className="ops-inspector" hidden={view !== 'plan'}>
                       <DayEditor
                         shiftDialog={shiftDialog}
+                        shiftOpenerRef={openShift}
                         deskOpen={deskOpen}
                         latestE1rms={strength?.id === selectedStudentId ? strength.values : {}}
                         library={libraryOpen}

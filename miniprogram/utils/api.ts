@@ -54,6 +54,7 @@ export interface Exercise {
   notes?: string;
   video?: string;
   poster?: string;
+  preview?: string;
   custom?: boolean;
 }
 

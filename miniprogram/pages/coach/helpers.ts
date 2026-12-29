@@ -239,6 +239,45 @@ export function toDraftViews(items: ExerciseItem[]): DraftItemView[] {
   }));
 }
 
+export function applyDraftField(
+  item: DraftItemView,
+  key: 'loadText' | 'qtyText' | 'rpeText' | 'cue' | 'restText',
+  text: string,
+): DraftItemView {
+  const next = { ...item, [key]: text };
+  if (key === 'cue' || key === 'restText' || !/^\d+(\.\d+)?$/.test(text)) return next;
+  const value = Number(text);
+  const column = key === 'loadText' ? 'load' : key === 'qtyText' ? 'qty' : 'targetRpe';
+  if (column === 'qty' && (!Number.isInteger(value) || value < 1 || value > 3600)) return next;
+  if (column === 'targetRpe' && (!Number.isInteger(value * 2) || value < 1 || value > 10)) return next;
+  if (column === 'load' && (item.loadUnit === '%1RM' ? value < 1 || value > 200 : value > 2000)) return next;
+  next[column] = value;
+  next.setTargets = item.setTargets?.map(target => ({ ...target, [column]: value }));
+  return next;
+}
+
+export function groupLabels(items: ExerciseItem[]): string[] {
+  const groups = new Map<string, string>();
+  return items.map(item => {
+    if (!item.groupId || !item.method) return '';
+    if (!groups.has(item.groupId)) groups.set(item.groupId, String.fromCharCode(65 + groups.size));
+    return (METHOD_LABELS[item.method] || '') + ' ' + groups.get(item.groupId);
+  });
+}
+
+export function editedResult(entry: SetLogEntry): boolean {
+  return Boolean(entry.userEdited && !entry.prefilled && (entry.weight != null || entry.reps != null));
+}
+
+export function applyActual(entry: SetLogEntry, patch: Partial<SetLogEntry>): SetLogEntry {
+  const next = { ...entry, ...patch };
+  const hasValue = next.weight != null || next.reps != null;
+  const supplied = patch.weight != null || patch.reps != null || patch.unit != null;
+  next.userEdited = hasValue && (supplied || Boolean(entry.userEdited));
+  next.prefilled = !next.userEdited && hasValue && Boolean(entry.prefilled);
+  return next;
+}
+
 export function adjustDraftSets(item: DraftItemView, nextSets: number): DraftItemView {
   const sets = Math.max(1, Math.min(30, nextSets));
   let setTargets = item.setTargets;
@@ -285,6 +324,7 @@ export function validateDraftItemsStrict(
       if (!/^\d+(\.\d)?$/.test(rawLoad) && loadUnit === 'kg') {
         return { ok: false, reason: `${label}的 kg 负重最多保留 1 位小数` };
       }
+      if (rawLoad.endsWith('.')) return { ok: false, reason: label + '请补全负重' };
       const parsedLoad = Number(rawLoad);
       if (!Number.isFinite(parsedLoad)) {
         return { ok: false, reason: `${label}的负重数值无效` };
@@ -301,6 +341,7 @@ export function validateDraftItemsStrict(
     let targetRpe: number | null = null;
     const rawRpe = item.rpeText.trim();
     if (rawRpe !== '') {
+      if (rawRpe.endsWith('.')) return { ok: false, reason: label + '请补全目标 RPE' };
       const parsedRpe = Number(rawRpe);
       if (!Number.isFinite(parsedRpe) || parsedRpe < 1 || parsedRpe > 10 || !Number.isInteger(parsedRpe * 2)) {
         return { ok: false, reason: `${label}的目标 RPE 须为 1–10 且支持 0.5 步长` };
@@ -341,12 +382,6 @@ export function validateDraftItemsStrict(
   }
 
   return { ok: true, items: cleanedList };
-}
-
-export function cleanDraftItems(items: DraftItemView[]): ExerciseItem[] {
-  const result = validateDraftItemsStrict(items);
-  if (!result.ok) throw new Error(result.reason);
-  return result.items;
 }
 
 export function rangeDatesFor(

@@ -1,4 +1,4 @@
-import type { ExerciseItem, SessionMetrics, SetLogEntry, SetLogUnit, WeeklyRing } from './types';
+import type { ExerciseItem, ExerciseUnit, LoadUnit, SessionMetrics, SetLogEntry, SetLogUnit, WeeklyRing } from './types';
 
 export const LB_TO_KG = 0.45359237;
 
@@ -90,6 +90,8 @@ export function createInitialSetLogs(
           unit: saved.unit === 'lb' ? 'lb' : 'kg',
           reps: saved.reps ?? null,
           rpe: saved.rpe ?? null,
+          ...(saved.prefilled ? { prefilled: true } : {}),
+          ...(saved.userEdited ? { userEdited: true } : {}),
         };
       }
       // Older feedback stored only check marks. Never count plan targets as actuals.
@@ -217,4 +219,80 @@ export function computeWeeklyRing(
     sessionRatio: weeklyGoal > 0 ? completedSessions / weeklyGoal : 0,
     setRatio: plannedSets > 0 ? completedSets / plannedSets : 0
   };
+}
+
+const cardioMachine = /跑步机|椭圆机|登阶机|动感单车|固定自行车|划船机|风阻单车|登山机/;
+const strengthMachine = /倒蹬机|坐姿臂屈伸机|哈克机|腿举机|腿屈伸机|腿弯举机|史密斯机|下拉机|推胸机|肩推机|蝴蝶机/;
+
+export function inferExerciseUnit(name: string): ExerciseUnit {
+  if (strengthMachine.test(name)) return '次';
+  return cardioMachine.test(name) || /支撑(?!划船)|静态|等长|悬挂|挂杠|拉伸|放松|慢跑|跑步|骑行|行走|跳绳|爬行|熊爬|静蹲|保持/.test(name) ? '秒' : '次';
+}
+
+export function inferLoadUnit(name: string, equipment: string | readonly string[] = []): Exclude<LoadUnit, '%1RM'> {
+  const description = name + ' ' + (typeof equipment === 'string' ? equipment : equipment.join(' '));
+  if (cardioMachine.test(description)) return '自重';
+  if (strengthMachine.test(description)) return 'kg';
+  if (/杠铃|哑铃|壶铃|绳索|龙门架|器械|配重|负重|史密斯|拉力器|地雷杠|杠片|药球|铅球|雪橇|EZ杠/i.test(description)) return 'kg';
+  if (isFullBodyweightExercise(name) || /徒手|自重|俯卧撑|平板支撑|拉伸|放松|卷腹|跳箱|跳深|波比|开合跳|靠墙/.test(description) || inferExerciseUnit(name) === '秒') return '自重';
+  return 'kg';
+}
+
+export function cleanupBrokenGroups<T extends ExerciseItem>(items: T[]): T[] {
+  const result = [...items];
+  const reserved = new Set(items.map(item => item.groupId).filter(Boolean));
+  const used = new Set<string>();
+  for (let start = 0; start < items.length;) {
+    const groupId = items[start].groupId;
+    const method = items[start].method;
+    if (!groupId) {
+      start++;
+      continue;
+    }
+    let end = start + 1;
+    while (end < items.length && items[end].groupId === groupId && items[end].method === method) end++;
+    if (end - start === 1 || (method !== 'superset' && method !== 'compound')) {
+      for (let index = start; index < end; index++) {
+        const item = { ...items[index], method: 'normal' as const };
+        delete item.groupId;
+        result[index] = item;
+      }
+    } else {
+      let nextId = groupId;
+      if (used.has(groupId)) {
+        let suffix = start;
+        do {
+          nextId = groupId.slice(0, 80) + '-split-' + suffix++;
+        } while (reserved.has(nextId));
+        reserved.add(nextId);
+      }
+      used.add(nextId);
+      if (nextId !== groupId) {
+        for (let index = start; index < end; index++) result[index] = { ...items[index], groupId: nextId };
+      }
+    }
+    start = end;
+  }
+  return result;
+}
+
+export function moveExerciseBlock<T extends ExerciseItem>(items: T[], index: number, delta: number): T[] {
+  if (!items[index] || !delta) return items;
+  const groupId = items[index].groupId;
+  let start = index;
+  let end = index + 1;
+  if (groupId) {
+    while (start > 0 && items[start - 1].groupId === groupId) start--;
+    while (end < items.length && items[end].groupId === groupId) end++;
+  }
+  const neighbor = delta < 0 ? start - 1 : end;
+  if (!items[neighbor]) return items;
+  const other = items[neighbor].groupId;
+  let boundary = neighbor;
+  if (delta < 0) {
+    while (other && boundary > 0 && items[boundary - 1].groupId === other) boundary--;
+    return [...items.slice(0, boundary), ...items.slice(start, end), ...items.slice(boundary, start), ...items.slice(end)];
+  }
+  while (other && boundary + 1 < items.length && items[boundary + 1].groupId === other) boundary++;
+  return [...items.slice(0, start), ...items.slice(end, boundary + 1), ...items.slice(start, end), ...items.slice(boundary + 1)];
 }

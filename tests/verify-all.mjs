@@ -21,6 +21,7 @@ const suites = [
   'v27-floor',
   'v27-coach-sync',
   'v29-bookings-stats',
+  'v210-floor-reopen',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

@@ -73,7 +73,7 @@ function stripId(item) {
   return rest;
 }
 
-export async function cycles({ one, all, run }, action, body, person) {
+export async function cycles({ one, all, run, insertPlan }, action, body, person) {
   const student = person.id;
 
   if (action === 'templates') {
@@ -274,7 +274,7 @@ export async function cycles({ one, all, run }, action, body, person) {
         `${date} 已有计划或草稿，本周未发布`,
         409,
       );
-      await run('INSERT INTO plans(owner, day, rev, items) VALUES(?,?,1,?)', student, date, itemsJson);
+      await insertPlan(student, date, 1, itemsJson);
     }
   }
 

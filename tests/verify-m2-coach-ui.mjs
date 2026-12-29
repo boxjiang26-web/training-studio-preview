@@ -500,8 +500,7 @@ async function verifyProgramming(page, coach, student) {
   const first = rows.first();
   const move = first.locator('.rx-name');
   await expect(rows).toHaveCount(4);
-  await expect(move).toHaveText(squat);
-  await button(page, '团队工作台').click();
+  await expect(move).toHaveText(squat);  await button(page, '团队工作台').click();
   const desk = page.getByRole('dialog', { name: '团队工作台' });
   await button(desk, '模板与分发').click();
   await desk.getByLabel('模板名称').fill('基础力量');
@@ -547,6 +546,18 @@ async function verifySharedTraining(page, coach, student) {
   const first = rows.first();
   const search = page.getByPlaceholder('动作、器械或肌群');
   await button(page, '添加动作').click();
+  const lib = page.getByRole('dialog', { name: '动作资料库' });
+  // V2.10 Q2：封面立即渲染（不等待本地演示索引），且全部 img 走 no-referrer。
+  await expect(lib.locator('.move-thumb').first()).toBeVisible();
+  const thumbs = await lib.locator('.move-thumb').evaluateAll((nodes) =>
+    nodes.map((node) => ({ tag: node.tagName, referrer: node.getAttribute('referrerpolicy') })));
+  assert.ok(thumbs.length > 0);
+  assert.ok(thumbs.every((thumb) => thumb.tag !== 'IMG' || thumb.referrer === 'no-referrer'));
+  const cover = lib.locator('img.move-thumb').first();
+  if (await cover.count()) {
+    await cover.evaluate((node) => node.dispatchEvent(new Event('error')));
+    await expect(lib.locator('.move-thumb.is-placeholder').first()).toBeVisible();
+  }
   await search.fill('哑铃卧推');
   await button(page, '收藏哑铃卧推').click();
   await button(page, '选择哑铃卧推').click();
@@ -601,13 +612,11 @@ async function verifySharedTraining(page, coach, student) {
   await expect(first).toContainText('已开始');
   await button(rows.last(), '换动作').click();
   await search.fill('平板支撑');
-  await button(page, '替换为平板支撑').click();
-  await weight.fill('20.5');
   page.once('dialog', (dialog) => dialog.accept());
-  await button(page, '更新发布').click();
-  await button(page, '教练代记').click();
+  await button(page, '替换为平板支撑').click();
   await expect(recorder).toContainText('平板支撑');
   await expect(recorder.getByLabel('哑铃卧推 第1组完成')).toBeChecked();
+  await weight.fill('20.5');
   await expect(weight).toHaveValue('20.5');
   await weight.fill('21');
   await expect(recorder).toContainText('已同步');
@@ -639,6 +648,160 @@ async function verifySharedTraining(page, coach, student) {
   await button(desk, '关闭').click();
 }
 
+async function verifyFloorSession(page, coach, student) {
+  const sidebar = page.locator('.coach-sidebar');
+  const recorder = page.locator('.workout-recorder');
+  const dateInput = page.getByLabel('训练日期', { exact: true });
+  const overlayDay = trainingDate(2);
+  const floorDay = trainingDate(3);
+  const cancelDay = trainingDate(4);
+  const autoAccept = (dialog) => dialog.accept();
+  page.on('dialog', autoAccept);
+  try {
+    // V2.10 Q14：学员体重 20–300 kg、0.1 精度（65.3 kg 必须可保存）。
+    await sidebar.getByText('管理学员档案', { exact: true }).click();
+    const weightInput = sidebar.getByLabel('体重 kg（选填，用于自重动作换算）');
+    await expect(weightInput).toHaveAttribute('step', '0.1');
+    await expect(weightInput).toHaveAttribute('min', '20');
+    await expect(weightInput).toHaveAttribute('max', '300');
+    await weightInput.fill('65.3');
+    await button(sidebar, '保存档案').click();
+    await expect
+      .poll(async () => (await coach(`day?student=${student}&day=${today}`)).studentBodyWeightKg)
+      .toBe(65.3);
+
+    // --- 计划已开始 + 现场加记覆盖层：原位换动作走 /api/replace-exercise，不再 409 ---
+    await coach.publish(student, overlayDay, [
+      { ...item, name: squat, loadUnit: 'kg', load: 70 },
+      { ...item, name: '俯卧撑' },
+    ]);
+    await button(page, '日计划编排').click();
+    await dateInput.fill(overlayDay);
+    await button(page, '教练代记').click();
+    await button(recorder, '+ 临场加记动作').click();
+    await button(recorder, '从动作库多选').click();
+    const floorLib = page.getByRole('dialog', { name: '动作资料库' });
+    await floorLib.getByPlaceholder('动作、器械或肌群').fill('哑铃卧推');
+    await button(floorLib, '选择哑铃卧推').click();
+    await button(floorLib, '加入本次记录（1）').click();
+    await expect(recorder).toContainText('哑铃卧推');
+    await expect(button(page, '更新发布')).toHaveCount(0);
+    await expect(page.locator('.inspector-summary')).toContainText('3 项');
+
+    // kg 最多 1 位小数 + ±0.5 快捷微调
+    await recorder.getByLabel(squat + ' 第1组实际重量').fill('42.35');
+    await expect
+      .poll(async () => (await coach(`day?student=${student}&day=${overlayDay}`)).workout.setLogs[0][0].weight)
+      .toBe(42.4);
+    await recorder.getByRole('button', { name: squat + ' 第1组重量加 0.5' }).click();
+    await expect
+      .poll(async () => (await coach(`day?student=${student}&day=${overlayDay}`)).workout.setLogs[0][0].weight)
+      .toBe(42.9);
+
+    await button(page.locator('.plan-editor-item').nth(1), '换动作').click();
+    const replaceLib = page.getByRole('dialog', { name: '动作资料库' });
+    await replaceLib.getByPlaceholder('动作、器械或肌群').fill('平板支撑');
+    await button(replaceLib, '替换为平板支撑').click();
+    await expect(recorder).toContainText('平板支撑');
+    const overlayState = await coach(`day?student=${student}&day=${overlayDay}`);
+    assert.equal(overlayState.plan.items[1].name, '平板支撑');
+    assert.ok(overlayState.plan.items.some((entry) => entry.adHoc));
+
+    // --- 空日临场速记：沿用上次课开练 + 全部 floor/mutate + 结课防呆 ---
+    await dateInput.fill(floorDay);
+    await expect(recorder).toContainText('现场临场记录');
+    await button(recorder, '+ 无计划直接记录').click();
+    await button(recorder, '沿用上次课开练').click();
+    await expect(recorder.locator('.record-exercise').first()).toBeVisible();
+    const started = await coach(`day?student=${student}&day=${floorDay}`);
+    assert.equal(started.plan.kind, 'adhoc');
+    assert.ok(started.workout.setLogs.some((row) => row.some((entry) => entry.prefilled)));
+
+    const firstExercise = recorder.locator('.record-exercise').first();
+    const setsBefore = await firstExercise.locator('.record-set').count();
+    await button(firstExercise, '+ 加组').click();
+    await expect(firstExercise.locator('.record-set')).toHaveCount(setsBefore + 1);
+    await firstExercise.locator('.record-set').last().getByRole('button', { name: /删除/ }).click();
+    await expect(firstExercise.locator('.record-set')).toHaveCount(setsBefore);
+
+    await button(firstExercise, '属性与备注').click();
+    await page.getByLabel('临场动作备注').fill('离心更稳');
+    await page.getByLabel('临场动作间歇').fill('90');
+    await button(recorder, '保存属性').click();
+    await expect(firstExercise).toContainText('离心更稳');
+
+    await button(firstExercise, '改名/换动作').click();
+    const renameLib = page.getByRole('dialog', { name: '动作资料库' });
+    await renameLib.getByPlaceholder('动作、器械或肌群').fill('平板支撑');
+    await button(renameLib, '替换为平板支撑').click();
+    await expect(recorder.locator('.record-exercise').first()).toContainText('平板支撑');
+
+    await button(recorder.locator('.record-exercise').first(), '下移').click();
+    await button(recorder.locator('.record-exercise').first(), '与下一项绑超级组').click();
+    await expect(recorder.locator('.record-exercise[data-grouped="true"]')).toHaveCount(2);
+
+    await button(recorder, '另存为本馆模板').click();
+    await page.getByLabel('模板名称').fill('临场速记模板');
+    await button(recorder, '保存模板').click();
+    await expect
+      .poll(async () => (await coach('coach/templates/list')).templates.some((t) => t.name === '临场速记模板'))
+      .toBe(true);
+
+    await recorder.locator('.record-exercise').first().getByRole('checkbox').first().check();
+    await recorder.getByLabel('全课 RPE（选填）').selectOption('7');
+    await recorder.getByLabel('教练课后备注（不会覆盖学员日志）').fill('临场速记结课备注');
+    await button(recorder, '确认代为结课').click();
+    await expect(recorder).toContainText('已结课');
+    const finished = await coach(`day?student=${student}&day=${floorDay}`);
+    assert.equal(finished.feedback.rpe, 7);
+    assert.equal(finished.feedback.coachNote, '临场速记结课备注');
+
+    await button(recorder, '另存为本馆模板').click();
+    await page.getByLabel('模板名称').fill('结课模板');
+    await button(recorder, '保存模板').click();
+    await expect
+      .poll(async () => (await coach('coach/templates/list')).templates.some((t) => t.name === '结课模板'))
+      .toBe(true);
+
+    await button(recorder, '重新打开修改').click();
+    await expect(recorder).toContainText('正在修改已结课记录');
+    await expect(button(recorder, '保存修改并重新结课')).toBeVisible();
+    await button(recorder, '放弃修改恢复原记录').click();
+    await expect(recorder).toContainText('已结课');
+    const restored = await coach(`day?student=${student}&day=${floorDay}`);
+    assert.equal(restored.feedback.id, finished.feedback.id);
+    assert.equal(restored.feedback.rpe, 7);
+
+    // --- 临场撤销（无主键复用） ---
+    await dateInput.fill(cancelDay);
+    await expect(recorder).toContainText('现场临场记录');
+    await button(recorder, '+ 无计划直接记录').click();
+    await recorder.getByLabel('临场动作名称').fill('壶铃摆荡');
+    await recorder.getByLabel('临场目标肌群').fill('臀、腘绳');
+    await recorder.getByLabel('临场负重方式').selectOption('kg');
+    await button(recorder, '暂存开练').click();
+    await expect(recorder.locator('.record-exercise').first()).toContainText('壶铃摆荡');
+    await button(recorder, '撤销本次速记').click();
+    await expect(recorder).toContainText('现场临场记录');
+    assert.equal((await coach(`day?student=${student}&day=${cancelDay}`)).plan, null);
+  } finally {
+    page.off('dialog', autoAccept);
+  }
+}
+
+async function verifyManagerFilter(page) {
+  await login(page, 'm2-admin');
+  const sidebar = page.locator('.coach-sidebar');
+  await sidebar.getByLabel('当前学员').selectOption({ label: athlete });
+  await sidebar.getByText('管理学员档案', { exact: true }).click();
+  await sidebar.getByLabel('协管教练 教练B').click();
+  await expect(sidebar).toContainText('协管：教练B');
+  await sidebar.getByLabel('按教练筛选').selectOption({ label: '教练B' });
+  await expect(sidebar.getByRole('heading', { name: /学员名单/ })).toContainText('1 人');
+  await expect(sidebar.locator('.roster-matches')).toContainText(athlete);
+  await logout(page);
+}
+
 export default async function verify(api, base) {
   const browser = await launchBrowser();
   const errors = [];
@@ -664,10 +827,12 @@ export default async function verify(api, base) {
     await verifyTheme(page, '浅色', 'light', 'rgb(245, 244, 240)', 'rgb(255, 255, 255)');
     await verifyProgramming(page, coach, student);
     await verifySharedTraining(page, coach, student);
+    await verifyFloorSession(page, coach, student);
     page.once('dialog', (dialog) => dialog.accept());
     await button(page, '解绑小程序').click();
     await expect(page.getByText('待扫码认领', { exact: true })).toBeVisible();
     await logout(page);
+    await verifyManagerFilter(page);
     assert.deepEqual(errors, []);
   } catch (error) {
     if (errors.length) console.error('浏览器异常', errors);

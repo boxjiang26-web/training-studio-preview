@@ -20,6 +20,11 @@ export interface CustomExercise {
 }
 
 export interface CoachCatalogItem {
+  id?: string;
+  en?: string;
+  poster?: string;
+  video?: string;
+  preview?: string;
   name: string;
   muscles: string[];
   equipment: string[];
@@ -66,6 +71,8 @@ export interface SetLogEntry {
   unit: SetLogUnit;
   reps: number | null;
   rpe?: number | null;
+  prefilled?: boolean;
+  userEdited?: boolean;
 }
 
 export interface ExerciseMetrics {
@@ -200,6 +207,7 @@ export interface DraftSnapshot {
 
 export interface PublishedPlan {
   id: number;
+  instanceId?: string | null;
   kind: 'scheduled' | 'adhoc';
   rev: number;
   items: ExerciseItem[];
@@ -207,6 +215,9 @@ export interface PublishedPlan {
 
 export interface WorkoutProgress {
   plan: number;
+  reopenToken?: string;
+  reopened?: boolean;
+  reopenDraft?: { rpe: number | null; coachNote: string; adhocNote: string };
   rev: number;
   setLogs: SetLogEntry[][];
   source: 'coach' | 'student';
@@ -214,6 +225,7 @@ export interface WorkoutProgress {
 
 export interface SessionFeedback {
   id: string;
+  coachNote?: string;
   plan: number;
   rpe: number | null;
   source?: 'coach' | 'student';
@@ -263,7 +275,7 @@ export interface RecentRecords {
   }>;
 }
 
-export interface MobileCoachStudent extends Pick<Student, 'id' | 'name' | 'weeklyGoal' | 'coachUserId' | 'coachName' | 'bound'> {
+export interface MobileCoachStudent extends Pick<Student, 'id' | 'name' | 'weeklyGoal' | 'coachUserId' | 'coachName' | 'bound' | 'activeBindCode'> {
   isMinor: boolean;
   isSubstitute: boolean;
   profileRev: string;
@@ -599,6 +611,10 @@ type StudentLabel = Pick<Student, 'id' | 'name'>;
 
 export interface AdHocEntry {
   name: string;
+  sets?: number;
+  method?: TrainingMethod;
+  groupId?: string;
+  restSec?: number | null;
   muscles?: string[];
   unit?: ExerciseUnit;
   loadUnit?: Exclude<LoadUnit, '%1RM'>;
@@ -610,6 +626,9 @@ export interface AdHocEntry {
 
 export interface FloorDayRequest {
   student: number;
+  planInstanceId?: string | null;
+  reopenToken?: string;
+  prefill?: boolean;
   day: string;
   plan?: number | null;
   rev?: number;
@@ -620,6 +639,7 @@ export interface AdHocSaveRequest extends FloorDayRequest {
   entries: AdHocEntry[];
   rpe?: number | null;
   note?: string;
+  coachNote?: string;
   confirm?: boolean;
 }
 
@@ -634,10 +654,49 @@ export interface FloorMutationRequest {
   plan: number;
   rev: number;
   workoutRev: number;
-  exerciseIndex: number;
+  exerciseIndex?: number;
   exerciseId?: string;
-  op: 'add_set' | 'remove_set' | 'remove_exercise';
+  op: 'add_set' | 'remove_set' | 'remove_exercise' | 'cancel_adhoc' |
+    'rename_exercise' | 'update_exercise' | 'move_exercise' | 'set_group';
+  planInstanceId?: string | null;
+  reopenToken?: string;
+  confirmCancel?: boolean;
+  name?: string;
+  muscles?: string[];
+  unit?: ExerciseUnit;
+  loadUnit?: Exclude<LoadUnit, '%1RM'>;
+  resetLogs?: boolean;
+  cue?: string;
+  restSec?: number | null;
+  delta?: number;
+  method?: TrainingMethod;
+  exerciseIds?: string[];
   setIndex?: number;
+}
+
+export interface FeedbackReopenRequest {
+  student: number;
+  day: string;
+  plan: number;
+  planInstanceId?: string | null;
+  feedbackId?: string;
+}
+
+export interface FeedbackReopenCancelRequest extends FeedbackReopenRequest {
+  reopenToken: string;
+  workoutRev: number;
+}
+
+export interface FloorCancelResponse {
+  cancelled: true;
+  plan: null;
+  workout: null;
+  feedback: null;
+}
+
+export interface FloorStartFromRequest extends FloorDayRequest {
+  mode: 'last_session' | 'template';
+  templateId?: string;
 }
 
 export interface FloorProgressResponse {

@@ -498,6 +498,27 @@ summary {
   background: var(--bg-canvas);
 }
 
+.move-thumb.is-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: 18px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+}
+
+.free-name-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--tint);
+  border: 1px solid var(--border-subtle);
+}
+
 .move-result .move-preview {
   min-width: 0;
   flex: 1;

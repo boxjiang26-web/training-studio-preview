@@ -17,6 +17,9 @@ async function verifyUpgrade(dir) {
   fs.mkdirSync(folder);
   const old = new DatabaseSync(path.join(folder, 'studio.sqlite'));
   const legacy = schema()
+    .replace(/  instance_id TEXT,\n/, '')
+    .replace(/,\n  reopen_meta TEXT/, '')
+    .replace(/  coach_note TEXT NOT NULL DEFAULT '',\n  submit_id TEXT,\n/, '')
     .replace(/  kind TEXT NOT NULL DEFAULT 'scheduled'.*\n/, '')
     .replace(/  condition TEXT NOT NULL DEFAULT ''[\s\S]*?PRIMARY KEY\(student, metric, unit, condition, day\)/,
       '  PRIMARY KEY(student, metric, unit, day)')

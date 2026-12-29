@@ -30,6 +30,10 @@ export default async function verify(api, base) {
   assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v20 FROM PUBLIC/);
   assert.match(upgrade, /CREATE TABLE bodywork_backup_v20[\s\S]+ALTER TABLE feedback[\s\S]+COMMIT/);
   assert.match(upgrade, /ALTER TABLE plans ADD COLUMN IF NOT EXISTS kind/);
+  assert.match(upgrade, /ALTER TABLE plans ADD COLUMN IF NOT EXISTS instance_id TEXT/);
+  assert.match(upgrade, /ALTER TABLE workout_progress ADD COLUMN IF NOT EXISTS reopen_meta JSONB/);
+  assert.match(upgrade, /ALTER TABLE feedback ADD COLUMN IF NOT EXISTS coach_note TEXT NOT NULL DEFAULT ''/);
+  assert.match(upgrade, /ALTER TABLE feedback ADD COLUMN IF NOT EXISTS submit_id TEXT/);
   assert.match(upgrade, /REVOKE ALL ON SCHEMA bodywork_backup_v23 FROM PUBLIC/);
   assert.match(upgrade, /ADD COLUMN IF NOT EXISTS condition[\s\S]+ADD COLUMN IF NOT EXISTS note/);
   assert.match(upgrade, /DROP CONSTRAINT %I[\s\S]+ADD PRIMARY KEY \(student, metric, unit, condition, day\)/);

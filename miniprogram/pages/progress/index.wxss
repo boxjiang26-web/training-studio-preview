@@ -80,21 +80,23 @@
 }
 
 .stage-title {
-  font-size: 26rpx;
+  font-size: 28rpx;
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .stage-sub {
   margin-top: 4rpx;
-  font-size: 21rpx;
+  font-size: 23rpx;
 }
 
 .stage-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8rpx;
-  flex-shrink: 0;
+  max-width: 55%;
 }
 
 .stage-before {
@@ -123,11 +125,51 @@
 }
 
 /* Student Bookings Card */
+.student-bookings {
+  padding: 28rpx 26rpx;
+}
+
+.booking-trigger {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .booking-drawer {
   padding: 22rpx;
   border-radius: 20rpx;
   background: var(--bg-elevated);
   border: 1rpx solid var(--border-subtle);
+}
+
+.booking-drawer .field {
+  background: var(--bg-card);
+}
+
+.booking-drawer .duration-option {
+  flex: 1 1 100rpx;
+  min-height: 78rpx;
+  padding: 10rpx 14rpx;
+  white-space: nowrap;
+}
+
+.booking-submit,
+.booking-list-state,
+.booking-draft-note {
+  margin-top: 18rpx;
+}
+
+.booking-draft-note {
+  color: var(--accent-orange);
+  font-size: 25rpx;
+}
+
+.booking-availability-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  color: var(--alert-danger);
+  font-size: 25rpx;
 }
 
 .booking-error {
@@ -139,14 +181,15 @@
 }
 
 .sb-row {
-  margin-top: 16rpx;
-  padding-top: 16rpx;
+  margin-top: 22rpx;
+  padding-top: 22rpx;
   border-top: 1rpx solid var(--border-subtle);
 }
 
 .sb-time-wrap {
   gap: 10rpx;
   align-items: baseline;
+  flex-wrap: wrap;
 }
 
 .sb-day {
@@ -169,6 +212,12 @@
 
 .sb-actions {
   gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.sb-actions .chip-btn,
+.sb-actions .link {
+  min-height: 76rpx;
 }
 
 .chip-btn {

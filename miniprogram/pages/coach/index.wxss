@@ -58,14 +58,56 @@
 
 /* Course Bookings Card */
 .booking-card {
-  padding: 24rpx;
+  padding: 28rpx 24rpx;
   margin-bottom: 18rpx;
 }
 
+.booking-trigger {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .booking-row {
-  margin-top: 18rpx;
-  padding-top: 18rpx;
+  margin-top: 22rpx;
+  padding-top: 22rpx;
   border-top: 1rpx solid var(--border-subtle);
+}
+
+.booking-list-state,
+.booking-draft-note {
+  margin-top: 18rpx;
+  font-size: 25rpx;
+}
+
+.booking-draft-note {
+  color: var(--accent-orange);
+}
+
+.booking-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  color: var(--alert-danger);
+}
+
+.booking-form {
+  border-color: var(--border-strong);
+}
+
+.booking-form .field {
+  background: var(--bg-card);
+}
+
+.booking-form .duration-option {
+  flex: 1 1 100rpx;
+  min-height: 78rpx;
+  padding: 10rpx 14rpx;
+  white-space: nowrap;
+}
+
+.booking-submit {
+  margin-top: 22rpx;
 }
 
 .booking-time-wrap {
@@ -93,7 +135,8 @@
   font-size: 28rpx;
   font-weight: 600;
   color: var(--text-primary);
-  flex-shrink: 0;
+  min-width: 0;
+  word-break: break-all;
 }
 
 .booking-coach,
@@ -106,8 +149,17 @@
 }
 
 .booking-actions {
-  gap: 10rpx;
+  gap: 8rpx 16rpx;
   flex-wrap: wrap;
+}
+
+.booking-actions .chip-btn,
+.booking-actions .link {
+  min-height: 76rpx;
+}
+
+.booking-actions .link {
+  padding: 4rpx 6rpx;
 }
 
 .booking-error {
@@ -1284,7 +1336,7 @@ button.person {
 
 .step-btn,
 .quick-btn {
-  flex: 0 0 104rpx;
+  flex: 0 0 94rpx;
   min-height: 96rpx;
   padding: 8rpx 0;
   font-size: 29rpx;
@@ -1298,11 +1350,8 @@ button.person {
   border-color: var(--border-subtle);
 }
 
-.reps-stepper .step-btn {
-  flex-basis: 216rpx;
-}
-
 .step-input {
+  min-width: 154rpx;
   height: 96rpx;
   padding: 4rpx;
   text-align: center;
@@ -1430,7 +1479,135 @@ button.person {
 
 /* Unified Smart Picker */
 .picker-sheet {
-  padding: 22rpx 24rpx;
+  position: fixed;
+  z-index: 90;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-radius: 0;
+  padding: 22rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
+  background: var(--bg-card);
+}
+
+.picker-body {
+  flex: 1;
+  min-height: 0;
+  height: 0;
+}
+
+.picker-add-free {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-search,
+.picker-submit,
+.picker-add-free {
+  flex-shrink: 0;
+}
+
+.move-thumbnail {
+  position: relative;
+  flex: 0 0 96rpx;
+  height: 96rpx;
+  overflow: hidden;
+  border-radius: 16rpx;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  text-align: center;
+  line-height: 96rpx;
+}
+
+.move-thumbnail image {
+  width: 100%;
+  height: 100%;
+}
+
+.play-badge {
+  position: absolute;
+  right: 4rpx;
+  bottom: 4rpx;
+  width: 32rpx;
+  line-height: 32rpx;
+  border-radius: 50%;
+  color: white;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 18rpx;
+}
+
+.session-shade {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.session-sheet {
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border-radius: 36rpx 36rpx 0 0;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+}
+
+.session-note {
+  box-sizing: border-box;
+  width: 100%;
+  height: 180rpx;
+  padding: 18rpx;
+  background: var(--bg-elevated);
+  border-radius: 16rpx;
+}
+
+.rpe-options {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12rpx;
+}
+
+.video-layer {
+  align-items: center;
+  padding: 20rpx;
+}
+
+.video-layer .session-sheet {
+  border-radius: 28rpx;
+  padding: 20rpx;
+}
+
+.preview-player {
+  display: block;
+  width: 100%;
+  height: 48vh;
+  margin-top: 16rpx;
+  background: black;
+}
+
+.template-list {
+  height: 48vh;
+}
+
+.reopen-banner {
+  border-left: 6rpx solid var(--accent-orange);
+}
+
+.dir-card.grouped,
+.focus-card.grouped,
+.ex-chip.grouped {
+  border-left: 6rpx solid var(--accent-strength);
 }
 
 .picker-search {
@@ -1494,8 +1671,7 @@ button.person {
 }
 
 .picker-list {
-  max-height: 32vh;
-  overflow-y: auto;
+  height: 36vh;
   border-top: 1rpx solid var(--border-subtle);
 }
 
@@ -1584,8 +1760,18 @@ button.person {
   .floor-bar {
     position: static;
   }
-  .picker-submit {
-    position: static;
+  .picker-sheet {
+    padding-top: 8rpx;
+    padding-bottom: 12rpx;
+  }
+
+  .picker-list {
+    height: 42vh;
+  }
+
+  .picker-sheet button.picker-submit {
+    min-height: 72rpx;
+    margin-top: 10rpx;
   }
 }
 

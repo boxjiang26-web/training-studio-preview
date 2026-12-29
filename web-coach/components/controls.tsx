@@ -154,14 +154,20 @@ export function CodeButton({
   initialCode?: ActiveBindCode | null;
 }) {
   const [issued, setIssued] = useState<ActiveBindCode | undefined>(initialCode || undefined);
+  const fresh = useRef(false);
   const { busy, run, notice } = useAction();
 
   useEffect(() => {
     if (initialCode) {
+      fresh.current = false;
       setIssued((prev) =>
         prev && prev.expiresAt >= initialCode.expiresAt ? prev : initialCode,
       );
+      return;
     }
+    // The server reports no active code: drop the stale display, but never wipe
+    // a code this page just generated before the next refresh catches up.
+    setIssued((prev) => (prev && fresh.current && prev.expiresAt > Date.now() ? prev : undefined));
   }, [initialCode?.code, initialCode?.expiresAt]);
 
   const active = issued && issued.expiresAt > Date.now() ? issued : undefined;
@@ -178,6 +184,7 @@ export function CodeButton({
               student ? 'coach/student/bind-code' : 'coach/gym-join-code',
               student ? { student } : { coachUserId },
             );
+            fresh.current = true;
             setIssued({ code: next.code, expiresAt: next.expiresAt });
           })
         }

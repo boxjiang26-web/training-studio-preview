@@ -42,7 +42,7 @@ export default async function verify(api, base) {
     weeklyGoal: 3, coachUserId: coach.id, coachName: login.identifier,
     profileRev: webStudent.profileRev, isMinor: false, substituteCoaches: [],
     injuryTags: [], goalTags: [], primaryGoal: '',
-    lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true,
+    lowReadiness: false, readinessScore: null, isSubstitute: false, bound: true, activeBindCode: null,
     recentHighlights: { day: null, exercises: [], assessments: [] },
     recentExerciseNames: [],
     recentAssessmentMetrics: [],
@@ -188,12 +188,33 @@ export default async function verify(api, base) {
     page.issueBindCode();
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.match(page.data.bindCode, /^\d{6}$/);
+    const issued = page.data.bindCode;
+    await page.loadRoster();
+    await page.loadDay(page.data.roster.students.find(s => s.id === unboundId));
+    assert.equal(page.data.bindCode, issued);
+    await page.loadDay({ ...unboundLearner, activeBindCode: { code: issued, expiresAt: Date.now() - 1 } });
+    assert.equal(page.data.bindCode, '');
+    page.field({ currentTarget: { dataset: { key: 'editWeight' } }, detail: { value: '265.3' } });
+    assert.equal(page.data.editWeight, '265.3');
+    const rejectedWeight = page.field({
+      currentTarget: { dataset: { key: 'editWeight' } },
+      detail: { value: '265.31' },
+    });
+    assert.equal(rejectedWeight, '265.3');
+    page.saveStudentSettings();
+    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.error, '');
+    assert.equal(page.data.state.studentBodyWeightKg, 265.3);
     const mainLearner = page.data.roster.students.find(s => s.id === student);
     await page.loadDay(mainLearner);
+    assert.equal(page.data.bindCode, '');
+    page.scope({ detail: { value: '3' } });
     page.input({ currentTarget: { dataset: { exercise: 0, set: 0, field: 'weight' } }, detail: { value: '20.' } });
     assert.equal(page.data.weightTexts[0][0], '20.');
     page.input({ currentTarget: { dataset: { exercise: 0, set: 0, field: 'weight' } }, detail: { value: '' } });
     page.step({ currentTarget: { dataset: { exercise: 0, set: 0, delta: 0.5 } } });
+    assert.equal(page.data.shiftIndex, 1);
+    assert.equal(page.data.shiftMode, 'later');
     await page.save();
     assert.equal((await learner('mp/day?day=' + last)).workout.setLogs[0][0].weight, 0.5);
     page.toggleShift();
@@ -225,10 +246,20 @@ export default async function verify(api, base) {
     for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(page.data.learner.id, unboundId);
     assert.equal(page.data.state.plan, null);
-    page.toggleAdhoc();
-    page.setData({ adhocName: '箱式深蹲', adhocLoadUnit: 'kg', adhocLoad: '65', adhocReps: '6', adhocUnit: '次', adhocNote: '稳' });
-    page.saveAdhoc({ currentTarget: { dataset: { confirm: '1' } } });
-    for (let n = 0; n < 100 && page.data.busy; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    page.openFloorPicker();
+    page.field({ currentTarget: { dataset: { key: 'pickerQuery' } }, detail: { value: '箱式深蹲' } });
+    page.confirmPicker();
+    for (let n = 0; n < 100 && page.data.structuralPending; n++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(page.data.rows[0].length, 3);
+    for (const [field, value] of [['weight', '65'], ['reps', '6']]) {
+      page.input({ currentTarget: { dataset: { exercise: 0, set: 0, field } }, detail: { value } });
+    }
+    page.finish();
+    page.setData({ coachNote: '稳' });
+    await page.submitFinish();
+    assert.equal(page.data.state.feedback.coachNote, '稳');
+    assert.equal(page.data.state.feedback.setLogs[0][0].weight, 65);
+    assert.equal(page.data.state.feedback.setLogs[0][0].reps, 6);
     assert.equal(page.data.state.plan.kind, 'adhoc');
     assert.equal(page.data.state.feedback.source, 'coach');
     page.toggleTest();
@@ -273,8 +304,43 @@ export default async function verify(api, base) {
     assert.equal(preservedDraft.qty, 12);
     assert.equal(preservedDraft.sets, 3);
     assert.equal(preservedDraft.setTargets.length, 3);
+    assert.deepEqual(preservedDraft.setTargets.map(target => target.qty), [12, 12, 12]);
     assert.equal(preservedDraft.setTargets[0].warmup, true);
     assert.equal(preservedDraft.setTargets[1].load, 60);
+
+    const draftEvent = (key, value, delta = 1) => ({
+      currentTarget: { dataset: { index: 0, key, delta } },
+      detail: { value },
+    });
+    page.editDraftField(draftEvent('loadText', '20.'));
+    assert.equal(page.data.draftItems[0].setTargets[1].load, 60);
+    assert.equal(page.editDraftField(draftEvent('loadText', '20.55')), '20.');
+    page.editDraftField(draftEvent('loadText', '20.5'));
+    page.editDraftNum(draftEvent('load', '', 0.5));
+    page.editDraftNum(draftEvent('qty', '', -1));
+    page.editDraftField(draftEvent('rpeText', '7.5'));
+    for (const target of page.data.draftItems[0].setTargets) {
+      assert.equal(target.qty, 11);
+      assert.equal(target.load, 21);
+      assert.equal(target.targetRpe, 7.5);
+    }
+    page.cycleDraftLoadUnit(draftEvent());
+    assert.ok(page.data.draftItems[0].setTargets.every(target => target.load === null));
+    assert.equal(page.data.draftItems[0].setTargets[0].warmup, true);
+    assert.equal(page.data.draftItems[0].tempo, '3010');
+    const { toDraftViews } = await import('../miniprogram/pages/coach/helpers.ts');
+    const extra = toDraftViews([{ name: '平板支撑', sets: 1, qty: 60, unit: '秒', loadUnit: '自重' }]);
+    page.setData({ draftItems: [...page.data.draftItems, ...extra] });
+    page.moveDraftItem(draftEvent());
+    assert.deepEqual(page.data.draftItems.map(row => row.name), ['平板支撑', '杠铃高杠深蹲', '俯卧撑']);
+    page.removeDraftItem({ currentTarget: { dataset: { index: 2 } } });
+    assert.equal(page.data.draftItems[1].groupId, undefined);
+    assert.ok(!page.data.draftItems[1].structureBadges.some(b => b.includes('超级组')));
+    assert.ok(page.data.draftItems[1].structureBadges.some(b => b.includes('逐组目标')));
+    assert.equal(await page.flushDraftAutoSave(), true);
+    const cleaned = (await coach(`day?student=${unboundId}&day=${complexDay}`)).draft.items[1];
+    assert.equal(cleaned.groupId, undefined);
+    assert.equal(cleaned.setTargets[0].warmup, true);
 
     // V2.6 P0-2: Ephemeral batch distribute sends members directly without creating junk teams.
     await coach('coach/templates/create', { name: '无痕分发模板', student: unboundId, day: complexDay });

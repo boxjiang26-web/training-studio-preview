@@ -361,6 +361,72 @@ async function lifecycle(api, base, adapter, app, pageMap) {
   await progress.load('month');
   assert.ok(progress.data.stageSummary && progress.data.stageSummary.sessionsCompleted >= 1);
   assert.equal(JSON.stringify(progress.data.synthesis).includes('阶段小结'), false);
+
+  // Booking availability has its own loading state and ignores obsolete date responses.
+  await progress.refreshBookings(day);
+  const originalBookingRequest = wx.request;
+  let heldBookingRequest;
+  wx.request = options => {
+    if (!options.url.includes('/api/mp/bookings?')) return originalBookingRequest(options);
+    if (!heldBookingRequest) heldBookingRequest = options;
+    else options.success({ statusCode: 400, data: { error: '模拟加载失败' } });
+  };
+  const olderBookingLoad = progress.refreshBookings('2026-12-19');
+  await progress.refreshBookings('2026-12-20');
+  assert.equal(progress.data.bookingLoadState, 'error');
+  heldBookingRequest.success({
+    statusCode: 200,
+    data: {
+      gymId: owner.gymId, studentId: owner.studentId, coach: { name: '教练' },
+      bookings: [], busySlots: [{ startTime: '10:00', endTime: '11:00' }],
+    },
+  });
+  await olderBookingLoad;
+  assert.equal(progress.data.bookingLoadState, 'error');
+  assert.equal(progress.data.busySlotsText, '');
+  wx.request = originalBookingRequest;
+  await progress.refreshBookings(day);
+  assert.equal(progress.data.bookingLoadState, 'ready');
+
+  // Collapsing the form retains the draft, while a different account cannot submit it.
+  progress.toggleBookingForm();
+  progress.pickBookingTime({ detail: { value: '13:30' } });
+  progress.editBookingNote({ detail: { value: '训练安排' } });
+  progress.toggleBookingForm();
+  assert.equal(progress.data.bookingFormOpen, false);
+  progress.toggleBookingForm();
+  assert.equal(progress.data.bookingStartTime, '13:30');
+  assert.equal(progress.data.bookingNote, '训练安排');
+  const studentBookingRequestIds = [];
+  wx.request = options => {
+    if (!options.url.endsWith('/api/mp/bookings/create')) return originalBookingRequest(options);
+    studentBookingRequestIds.push(options.data.clientRequestId);
+    options.success({ statusCode: 409, data: { error: '时间冲突，请重新选择' } });
+  };
+  progress.submitBooking();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(progress.data.bookingError, /时间冲突/);
+  assert.equal(progress.data.bookingNote, '训练安排');
+  progress.toggleBookingForm();
+  progress.toggleBookingForm();
+  progress.submitBooking();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(studentBookingRequestIds.length, 2);
+  assert.equal(studentBookingRequestIds[0], studentBookingRequestIds[1]);
+  wx.request = originalBookingRequest;
+  const previousSession = storage.getSession();
+  storage.saveSession({
+    ...previousSession,
+    activeMembership: { ...previousSession.activeMembership, gymId: other.gymId, studentId: other.studentId },
+  });
+  progress.submitBooking();
+  assert.match(progress.data.bookingError, /场馆或账号已切换/);
+  storage.saveSession(previousSession);
+  wx.showModal = options => options.success({ confirm: true });
+  progress.discardBookingDraft();
+  assert.equal(progress.data.bookingDraftActive, false);
+  delete wx.showModal;
+
   const exercises = await mp.getExercises();
   assert.ok(exercises.catalog.some(row => row.video));
   assert.deepEqual(exercises.customExercises, [exercise]);

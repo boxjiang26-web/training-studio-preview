@@ -1,3 +1,5 @@
+import { planToTemplateItems } from './floor.mjs';
+import { resolveDayState, checkPlanInstance, checkReopen } from './workout.mjs';
 import { randomUUID } from 'node:crypto';
 import { cycles } from './cycles.mjs';
 import { assessments } from './assessments.mjs';
@@ -414,9 +416,24 @@ export async function coachTools(db, route, body, url, post, session) {
     if (creating || body.student !== undefined || body.day !== undefined) {
       const student = await requireStudent(db, session, body.student);
       checkDay(body.day);
-      const draft = await one('SELECT items FROM drafts WHERE owner=? AND day=?', student.id, body.day);
-      requireValue(draft, '请先保存草稿');
-      items = decode(draft.items);
+      const source = body.source ?? 'draft';
+      requireValue(['draft', 'plan'].includes(source), '模板来源无效');
+      requireValue(body.includeLoad === undefined || typeof body.includeLoad === 'boolean', '重量保留标记无效');
+      if (source === 'plan') {
+        const state = await resolveDayState(db, student.id, body.day);
+        const { latestPlan: plan, feedback, workout, reopenMeta } = state;
+        requireValue(plan && body.plan === plan.id &&
+          (body.feedbackId === undefined || body.feedbackId === feedback?.id), '训练计划已更新，请刷新', 409);
+        checkPlanInstance(plan, body);
+        checkReopen(state, body);
+        items = planToTemplateItems(reopenMeta?.items ?? decode(plan.items),
+          reopenMeta ? workout.setLogs : decode(feedback?.set_logs) ?? workout?.setLogs, body.includeLoad);
+        requireValue(items.length > 0, '没有可保存的动作');
+      } else {
+        const draft = await one('SELECT items FROM drafts WHERE owner=? AND day=?', student.id, body.day);
+        requireValue(draft, '请先保存草稿');
+        items = decode(draft.items);
+      }
     }
     if (creating)
       await run(
@@ -488,7 +505,7 @@ export async function coachTools(db, route, body, url, post, session) {
           skipped.push(id);
           continue;
         }
-        await run('INSERT INTO plans(owner,day,rev,items) VALUES(?,?,1,?)', id, body.day, items);
+        await db.insertPlan(id, body.day, 1, items);
         published.push(id);
       }
       return { published, skipped };

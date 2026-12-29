@@ -16,7 +16,13 @@ function initializeSchema(db, dataDir) {
   );
   const rebuildFeedback = missing('feedback', 'source');
   const addKind = missing('plans', 'kind');
-  if (rebuildFeedback || rebuildTests || addKind) {
+  const additions = [
+    ['plans', 'instance_id', 'TEXT'],
+    ['workout_progress', 'reopen_meta', 'TEXT'],
+    ['feedback', 'coach_note', "TEXT NOT NULL DEFAULT ''"],
+    ['feedback', 'submit_id', 'TEXT'],
+  ].filter(([table, field]) => missing(table, field) && !(table === 'feedback' && rebuildFeedback));
+  if (rebuildFeedback || rebuildTests || addKind || additions.length) {
     // VACUUM INTO includes committed WAL data and never overwrites a backup.
     const backups = path.join(dataDir, 'backups');
     fs.mkdirSync(backups, { recursive: true });
@@ -38,6 +44,9 @@ function initializeSchema(db, dataDir) {
       db.exec('DROP INDEX IF EXISTS assessments_student_day');
     }
     db.exec(schema(false));
+    for (const [table, field, type] of additions) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} ${type}`);
+    }
     if (rebuildTests) {
       const fields = assessments.map(column => column.name)
         .filter(name => ['student', 'day', 'metric', 'unit', 'score', 'condition', 'note'].includes(name))
@@ -51,7 +60,7 @@ function initializeSchema(db, dataDir) {
       db.exec('DROP TABLE feedback_v20');
     }
     db.exec(backfillFeedbackAttributionsSql());
-    if ((rebuildTests || rebuildFeedback || addKind) && db.prepare('PRAGMA foreign_key_check').get()) {
+    if ((rebuildTests || rebuildFeedback || addKind || additions.length) && db.prepare('PRAGMA foreign_key_check').get()) {
       throw new Error('升级后数据关联检查失败');
     }
     db.exec('COMMIT');
@@ -83,10 +92,25 @@ export function createSqliteAdapter(dataDir) {
     throw error;
   }
 
+  const planOps = {
+    insertPlan(owner, day, rev, items, kind, instanceId) {
+      const { user_version: highWater } = db.prepare('PRAGMA user_version').get();
+      const { maxId } = db.prepare('SELECT COALESCE(MAX(id),0) AS maxId FROM plans').get();
+      const id = Math.max(highWater, maxId) + 1;
+      db.prepare('INSERT INTO plans(id,owner,day,rev,items,kind,instance_id) VALUES(?,?,?,?,?,?,?)')
+        .run(id, owner, day, rev, items, kind, instanceId);
+      return id;
+    },
+    recordDeletedPlanHighWater(maxId) {
+      const { user_version: highWater } = db.prepare('PRAGMA user_version').get();
+      db.exec(`PRAGMA user_version = ${Math.max(highWater, maxId)}`);
+    },
+  };
   const ops = databaseOps(
     (sql, ...args) => db.prepare(sql).get(...args),
     (sql, ...args) => db.prepare(sql).all(...args),
-    (sql, ...args) => db.prepare(sql).run(...args)
+    (sql, ...args) => db.prepare(sql).run(...args),
+    planOps,
   );
 
   // Queue standalone queries too, so they cannot join another request's transaction.

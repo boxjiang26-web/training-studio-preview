@@ -319,10 +319,12 @@ export default async function verify(api, base) {
   const sentinelAssess = 'SECRET_ASSESS_NOTE_V29';
   const sentinelCycle = 'SECRET_CYCLE_NOTE_V29';
   await coach2('coach/assessments/create', {
-    student: sA, day: today, metric: '立定跳远', unit: 'cm', condition: '标准', score: 215, note: sentinelAssess,
+    student: sA, day: futureDay4, metric: '立定跳远', unit: 'cm', condition: '标准', score: 215, note: sentinelAssess,
   });
+  const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
+  const monday = addDays(today, -((weekday + 6) % 7));
   const { id: cycId } = await coach2('coach/cycle/create', {
-    student: sA, start: today, goal: '周期测试', weeks: 2,
+    student: sA, start: monday, goal: '周期测试', weeks: 2,
   });
   await coach2('coach/cycle/confirm-review', { student: sA, cycle: cycId, note: sentinelCycle, reviewRev: 0 });
   const preview = await coach2('coach/cycle/preview-report', { student: sA, cycle: cycId });

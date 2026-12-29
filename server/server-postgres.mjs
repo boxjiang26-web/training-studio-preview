@@ -10,7 +10,7 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
-const dataDir = process.env.DATA_DIR || root;
+const dataDir = process.env.DATA_DIR || path.join(root, 'data');
 const db = await createPostgresAdapter(process.env.DATABASE_URL);
 
 await ensureBootstrapSuperadmin(db);

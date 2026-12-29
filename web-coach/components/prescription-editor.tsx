@@ -12,7 +12,7 @@ import {
   calculateSuggestedLoadFrom1RM,
   resolveDefaultBodyweightLoad,
 } from '../../shared/strength-calc';
-import { defaultLoadUnit, Library, lookup, type LibraryExercise } from '../library';
+import { Library, lookup, libraryExerciseUnit, libraryLoadUnit, type LibraryExercise } from '../library';
 import { identify, keyOf } from './draft-session';
 
 const methods: Record<TrainingMethod, string> = {
@@ -89,15 +89,21 @@ interface TargetFieldsProps {
   update: (patch: Partial<SetTarget>) => void;
 }
 
-function parseLoadInput(raw: string): number | null {
+function parseLoadInput(raw: string, unit: LoadUnit): number | null {
   if (raw === '') return null;
   const num = Number(raw);
   if (!Number.isFinite(num)) return null;
-  return Math.round(num * 100) / 100;
+  const factor = unit === 'kg' ? 10 : 100;
+  return Math.round(num * factor) / factor;
+}
+
+function loadStep(unit: LoadUnit): number {
+  return unit === 'kg' ? 0.1 : 0.01;
 }
 
 function TargetFields({ target, unit, prefix = '', update }: TargetFieldsProps) {
   const [qtyDraft, setQtyDraft] = useState<string | null>(null);
+  const [loadDraft, setLoadDraft] = useState<string | null>(null);
   return (
     <>
       <label>
@@ -127,10 +133,16 @@ function TargetFields({ target, unit, prefix = '', update }: TargetFieldsProps) 
             type="number"
             min={unit === '%1RM' ? 1 : 0}
             max={unit === '%1RM' ? 200 : 2000}
-            step={unit === 'kg' ? 0.5 : 0.01}
+            step={loadStep(unit)}
             placeholder={unit}
-            value={target.load ?? ''}
-            onChange={(event) => update({ load: parseLoadInput(event.target.value) })}
+            value={loadDraft ?? (target.load ?? '')}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setLoadDraft(raw);
+              const parsed = parseLoadInput(raw, unit);
+              if (raw === '' || parsed !== null) update({ load: parsed });
+            }}
+            onBlur={() => setLoadDraft(null)}
           />
         </label>
       )}
@@ -356,6 +368,8 @@ interface PrescriptionProps {
   closeLibrary?: () => void;
   readOnly?: boolean;
   startedItems?: boolean[];
+  structureLocked?: boolean;
+  onReplace?: (index: number, row: LibraryExercise) => void;
 }
 
 export function PrescriptionEditor({
@@ -373,10 +387,12 @@ export function PrescriptionEditor({
   closeLibrary,
   readOnly,
   startedItems,
+  structureLocked,
+  onReplace,
 }: PrescriptionProps) {
   const [picker, setPicker] = useState<'add' | number | null>(null);
   const [preview, setPreview] = useState('');
-  const locked = readOnly || Boolean(startedItems);
+  const locked = readOnly || Boolean(startedItems) || Boolean(structureLocked);
   const replacing = typeof picker === 'number';
 
   function update(index: number, patch: Partial<ExerciseItem>) {
@@ -419,22 +435,27 @@ export function PrescriptionEditor({
       const row = rows[0];
       const item = items[picker];
       if (item.name === row.name) return;
+      if (onReplace) {
+        onReplace(picker, row);
+        return;
+      }
       const autoBw = resolveDefaultBodyweightLoad(row.name, bodyWeightKg);
       update(picker, {
         name: row.name,
-        loadUnit: autoBw != null ? 'kg' : defaultLoadUnit(row),
+        loadUnit: autoBw != null ? 'kg' : libraryLoadUnit(row),
         load: autoBw,
         setTargets: item.setTargets?.map((target): SetTarget => ({ ...target, load: autoBw })),
       });
     } else if (!locked) {
       onChange([...items, ...rows.map((row) => {
         const autoBw = resolveDefaultBodyweightLoad(row.name, bodyWeightKg);
+        const unit = libraryExerciseUnit(row);
         return identify({
           name: row.name,
           sets: 3,
-          qty: 10,
-          unit: '次',
-          loadUnit: autoBw != null ? 'kg' : defaultLoadUnit(row),
+          qty: unit === '秒' ? 30 : 10,
+          unit,
+          loadUnit: autoBw != null ? 'kg' : libraryLoadUnit(row),
           ...(autoBw != null ? { load: autoBw } : {}),
         });
       })]);
