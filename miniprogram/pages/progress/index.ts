@@ -1,3 +1,7 @@
+import {
+  applyPageChrome, getAppearancePref, watchPageAppearance, themeClassFor,
+} from '../../utils/theme';
+import type { AppearancePref } from '../../utils/theme';
 import type { RecordGroup } from '../../utils/record-groups';
 import { groupRecords } from '../../utils/record-groups';
 import { getAnalytics } from '../../utils/api';
@@ -9,9 +13,9 @@ import {
   updateStudentBooking,
 } from '../../utils/student-bookings';
 import { PR_NAMES } from '../../utils/canvas-charts';
-import { BOOKING_DURATIONS, errorText, formatLocalDate, notify } from '../../utils/format';
+import { BOOKING_DURATIONS, errorText, formatLocalDate, notify, shiftDay } from '../../utils/format';
 import { requireMembership } from '../../utils/navigation';
-import { getSession } from '../../utils/storage';
+import { getSession, onSessionChange } from '../../utils/storage';
 import type {
   AnalyticsResponse,
   BookingDuration,
@@ -28,6 +32,89 @@ type MuscleMetric = 'sets' | 'volume' | 'duration';
 
 const RANGE_ORDER: Range[] = ['week', 'month', 'quarter', 'year'];
 const ranges: Record<Range, string> = { week: '周', month: '月', quarter: '季', year: '年' };
+
+const rollingPeriods: Record<Range, string> = {
+  week: '近 7 天', month: '近 30 天', quarter: '近 90 天', year: '近 365 天',
+};
+
+function businessDay(): string {
+  // Match the Shanghai booking and synthesis clock even when the device is abroad.
+  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+}
+
+function calendarFor(report: StudentSynthesisResponse) {
+  const { startDay, endDay, range, trainedDays } = report;
+  const active = new Set(trainedDays);
+  const cells: Array<{ day: string; date: number; weekday: string; trained: boolean }> = [];
+  for (let i = range === 'week' ? 6 : 27; i >= 0; i--) {
+    const day = shiftDay(endDay, -i);
+    if (day < startDay) continue;
+    const utc = new Date(day + 'T00:00:00Z');
+    cells.push({
+      day,
+      date: utc.getUTCDate(),
+      weekday: '日一二三四五六'[utc.getUTCDay()],
+      trained: active.has(day),
+    });
+  }
+  return cells;
+}
+
+// Project nested fields so future report extensions cannot widen the student poster.
+function studentReport(raw: StudentSynthesisResponse): StudentSynthesisResponse {
+  const { range, startDay, endDay, trainedDays, student, overview } = raw;
+  const { id, name, weeklyGoal } = student;
+  const {
+    sessionsPlanned, sessionsCompleted, adherencePct, completedSets, plannedSets,
+    setCompletionPct, totalVolumeKg, avgRpe, streakWeeks, activeDays,
+  } = overview;
+  return {
+    range, startDay, endDay, trainedDays,
+    student: { id, name, weeklyGoal },
+    overview: {
+      sessionsPlanned, sessionsCompleted, adherencePct, completedSets, plannedSets,
+      setCompletionPct, totalVolumeKg, avgRpe, streakWeeks, activeDays,
+    },
+    liftHighlights: raw.liftHighlights.map(({
+      name, kind, unit, priorValue, priorDay, currentValue, currentDay, delta, reps,
+    }) => ({ name, kind, unit, priorValue, priorDay, currentValue, currentDay, delta, reps })),
+    assessments: raw.assessments.map(({
+      metric, unit, condition, count, firstDay, firstScore, latestDay, latestScore, delta, deltaPct,
+    }) => ({ metric, unit, condition, count, firstDay, firstScore, latestDay, latestScore, delta, deltaPct })),
+  };
+}
+
+function ringText(report: StudentSynthesisResponse, showLoad: boolean) {
+  const { adherencePct, totalVolumeKg } = report.overview;
+  const tonnes = totalVolumeKg >= 1000;
+  return {
+    showLoad,
+    ringCenterLabel: showLoad ? (tonnes ? '累计负荷 t' : '累计负荷 kg') : '出勤率',
+    ringCenterValue: showLoad
+      ? fmtNum(tonnes ? totalVolumeKg / 1000 : totalVolumeKg, tonnes ? 2 : 1)
+      : Math.round(adherencePct) + '%',
+  };
+}
+
+const regions = ['臀腿', '背', '胸肩', '核心'] as const;
+type Region = typeof regions[number];
+
+function muscleDetail(list: MuscleComparison[], region: Region) {
+  const selected = list.filter(row => region === '胸肩'
+    ? row.group === '胸' || row.group === '肩'
+    : row.group === region);
+  const facts = (row: Pick<MuscleComparison, 'sets' | 'volumeKg' | 'durationSec'>): string =>
+    row.sets + ' 组 · ' + fmtNum(row.volumeKg) + ' kg · ' + row.durationSec + ' 秒';
+  const totals = selected.reduce((sum, row) => ({
+    sets: sum.sets + row.sets,
+    volumeKg: sum.volumeKg + row.volumeKg,
+    durationSec: sum.durationSec + row.durationSec,
+  }), { sets: 0, volumeKg: 0, durationSec: 0 });
+  const exercises = selected.flatMap(row => row.exercises
+    .filter(ex => ex.sets || ex.volumeKg || ex.durationSec)
+    .map(ex => ({ name: ex.name, facts: facts(ex) })));
+  return { region, facts: facts(totals), exercises };
+}
 
 interface MuscleRowView {
   group: string;
@@ -50,7 +137,7 @@ interface StageSummaryView {
   periodLabel: string;
   sessionsCompleted: number;
   adherencePct: number;
-  adherenceWidth: number;
+  setCompletionPct: number | null;
   planMeta: string;
   subFacts: string;
   lifts: StageCompareRow[];
@@ -69,9 +156,10 @@ function fmtNum(value: number | null | undefined, digits = 1): string {
   return String(Object.is(rounded, -0) ? 0 : rounded);
 }
 
-function bookingOwnerKey(): string {
+function currentOwnerKey(): string {
   const session = getSession();
-  return [session?.user.id, session?.activeMembership?.gymId, session?.activeMembership?.studentId].join(':');
+  const membership = session?.activeMembership;
+  return session && membership ? [session.user.id, membership.gymId, membership.studentId].join(':') : '';
 }
 
 function fmtSigned(value: number | null | undefined, unit = '', digits = 1): string {
@@ -148,9 +236,8 @@ function buildAssessmentRow(row: StudentSynthesisAssessment): StageCompareRow {
 function buildStageSummary(syn: StudentSynthesisResponse): StageSummaryView {
   const ov = syn.overview;
   const adherencePct = Math.round(ov.adherencePct);
-  const adherenceWidth = Math.max(ov.sessionsCompleted > 0 ? 4 : 0, Math.min(100, adherencePct));
   const planMeta = [
-    ov.sessionsPlanned > 0 ? `/ 计划 ${ov.sessionsPlanned} 练` : '',
+    ov.sessionsPlanned > 0 ? `计划 ${ov.sessionsPlanned} 练` : '',
     ov.streakWeeks > 0 ? `连续 ${ov.streakWeeks} 周达标` : '',
   ].filter(Boolean).join(' · ');
   const subFacts = [
@@ -161,10 +248,10 @@ function buildStageSummary(syn: StudentSynthesisResponse): StageSummaryView {
   const lifts = (syn.liftHighlights ?? []).slice(0, 4).map(buildLiftRow);
   const assessments = (syn.assessments ?? []).slice(0, 4).map(buildAssessmentRow);
   return {
-    periodLabel: `${syn.startDay.slice(5)} – ${syn.endDay.slice(5)}`,
+    periodLabel: `${syn.startDay} 至 ${syn.endDay}`,
     sessionsCompleted: ov.sessionsCompleted,
     adherencePct,
-    adherenceWidth,
+    setCompletionPct: ov.setCompletionPct,
     planMeta,
     subFacts,
     lifts,
@@ -225,11 +312,10 @@ function formatMetricDelta(
 }
 
 function buildMuscleRows(list: MuscleComparison[], metric: MuscleMetric): MuscleRowView[] {
-  const active = list.filter(row => row.sets > 0 || row.prevSets > 0 || row.volumeKg > 0 || row.durationSec > 0);
   const val = (r: { sets: number; volumeKg: number; durationSec: number }) =>
     metric === 'sets' ? r.sets : metric === 'volume' ? r.volumeKg : r.durationSec;
-  const maxVal = Math.max(1, ...active.map(val));
-  return active.map(row => ({
+  const maxVal = Math.max(1, ...list.map(val));
+  return list.map(row => ({
     group: row.group,
     valueText: formatMetricVal(row, metric),
     deltaText: formatMetricDelta(row, metric),
@@ -261,13 +347,8 @@ function summarize(data: AnalyticsResponse) {
   };
 }
 
-Page({
-  data: {
-    range: 'week' as Range,
-    rangeIndex: 0,
-    ranges,
-    options: RANGE_ORDER.map(key => ({ key, label: ranges[key] })),
-    names: PR_NAMES,
+function emptyResults() {
+  return {
     summary: null as ReturnType<typeof summarize> | null,
     refreshing: false,
     error: '',
@@ -283,6 +364,31 @@ Page({
     // V2.9 Stage Summary on Student Homepage (zero coach notes!)
     synthesis: null as StudentSynthesisResponse | null,
     stageSummary: null as StageSummaryView | null,
+    muscle: muscleDetail([], '臀腿'),
+    stageError: '',
+    trainedDays: [] as string[],
+    calendar: [] as ReturnType<typeof calendarFor>,
+    showLoad: false,
+    ringCenterLabel: '',
+    ringCenterValue: '',
+    posterReport: null as (StudentSynthesisResponse & { gymBrand: { name: string } }) | null,
+    posterOpen: false,
+  };
+}
+
+Page({
+  data: {
+    themeClass: themeClassFor(getAppearancePref()),
+    range: 'week' as Range,
+    rangeIndex: 0,
+    ranges,
+    options: RANGE_ORDER.map(key => ({ key, label: ranges[key] })),
+    names: PR_NAMES,
+    rollingPeriods,
+    regions,
+    ownerKey: '',
+    endDay: '',
+    ...emptyResults(),
     // V2.9 Student Course Bookings
     bookingsGymId: 0,
     bookingsStudentId: 0,
@@ -310,30 +416,89 @@ Page({
   pendingBookingClientReqId: '',
   records: [] as RecordGroup[],
 
+  stopAppearance: null as (() => void) | null,
+  stopSession: null as (() => void) | null,
+
+  onLoad() {
+    // The tab stays mounted while the account or membership changes on another page.
+    this.stopSession = onSessionChange(() => {
+      if (this.data.ownerKey === currentOwnerKey()) return;
+      this.syncOwner();
+      if (this.stopAppearance && this.data.ownerKey) void this.load(this.data.range);
+    });
+  },
+
   onShow() {
-    if (this.data.bookingDraftActive && this.bookingDraftOwner !== bookingOwnerKey()) {
-      this.bookingDraftOwner = '';
-      this.setData({
-        bookingFormOpen: false,
-        bookingDraftActive: false,
-        bookingDraftDirty: false,
-        bookingEditId: '',
-        bookingEditRev: 0,
-        bookingEditLabel: '',
-        bookingNote: '',
-        bookingError: '',
-      });
-      notify('场馆已切换，之前的预约草稿已关闭');
-    }
-    if (!this.data.bookingDay) {
-      this.setData({ bookingDay: formatLocalDate() });
-    }
+    this.stopAppearance?.();
+    const refreshAppearance = (pref: AppearancePref): void => {
+      this.setData({ themeClass: themeClassFor(pref) });
+      applyPageChrome(pref, { isTabPage: true });
+    };
+    this.stopAppearance = watchPageAppearance(this, refreshAppearance);
+    if (!this.stopAppearance && typeof getCurrentPages === 'function') return;
+    this.syncOwner();
     if (requireMembership()) void this.load(this.data.range);
   },
 
   onHide() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
     this.requestId++;
     this.bookingsReqId++;
+  },
+
+  onUnload() {
+    this.onHide();
+    this.stopSession?.();
+    this.stopSession = null;
+  },
+
+  syncOwner() {
+    const ownerKey = currentOwnerKey();
+    if (ownerKey === this.data.ownerKey) return;
+    this.requestId++;
+    this.bookingsReqId++;
+    this.records = [];
+    this.bookingDraftOwner = '';
+    this.pendingBookingClientReqId = '';
+    if (this.data.bookingDraftActive) notify('场馆或账号已切换，之前的预约草稿已关闭');
+    this.setData({
+      ...emptyResults(),
+      ownerKey,
+      endDay: '',
+      bookingsGymId: 0,
+      bookingsStudentId: 0,
+      bookingCoachName: '',
+      studentBookings: [],
+      busySlotsText: '',
+      bookingLoadState: 'loading',
+      bookingFormOpen: false,
+      bookingDraftActive: false,
+      bookingDraftDirty: false,
+      bookingBusy: false,
+      bookingEditId: '',
+      bookingEditRev: 0,
+      bookingEditLabel: '',
+      bookingDay: businessDay(),
+      bookingStartTime: '10:00',
+      bookingDuration: 60,
+      bookingNote: '',
+      bookingError: '',
+    });
+  },
+
+  toggleRingMetric() {
+    if (this.data.synthesis) this.setData(ringText(this.data.synthesis, !this.data.showLoad));
+  },
+
+  togglePoster() {
+    this.syncOwner();
+    if (this.data.posterReport) this.setData({ posterOpen: !this.data.posterOpen });
+  },
+
+  selectRegion(event: WechatMiniprogram.Tap<{ region: Region }>) {
+    const { summary } = this.data;
+    if (summary) this.setData({ muscle: muscleDetail(summary.muscleComparison, event.currentTarget.dataset.region) });
   },
 
   select(event: WechatMiniprogram.Tap<{ range: Range }>) {
@@ -404,7 +569,7 @@ Page({
       return;
     }
     this.pendingBookingClientReqId = makeStudentReqId();
-    this.bookingDraftOwner = bookingOwnerKey();
+    this.bookingDraftOwner = currentOwnerKey();
     const day = this.data.bookingDay || formatLocalDate();
     this.setData({
       bookingFormOpen: true,
@@ -433,13 +598,13 @@ Page({
       return;
     }
     if (this.data.bookingDraftActive && this.data.bookingDraftDirty) {
-      const owner = bookingOwnerKey();
+      const owner = currentOwnerKey();
       wx.showModal({
         title: '放弃当前预约修改？',
         content: '切换后，当前尚未提交的修改不会保留。',
         confirmText: '放弃',
         success: result => {
-          if (result.confirm && !this.data.bookingBusy && owner === bookingOwnerKey() &&
+          if (result.confirm && !this.data.bookingBusy && owner === currentOwnerKey() &&
               this.data.studentBookings.some(booking => booking.id === target.id && booking.rev === target.rev)) {
             this.startEditBooking(target);
           }
@@ -451,7 +616,7 @@ Page({
   },
 
   startEditBooking(target: StudentBookingView) {
-    this.bookingDraftOwner = bookingOwnerKey();
+    this.bookingDraftOwner = currentOwnerKey();
     this.setData({
       bookingFormOpen: true,
       bookingDraftActive: true,
@@ -519,7 +684,7 @@ Page({
 
   submitBooking() {
     if (this.data.bookingBusy) return;
-    if (this.bookingDraftOwner !== bookingOwnerKey()) {
+    if (this.bookingDraftOwner !== currentOwnerKey()) {
       this.setData({ bookingError: '场馆或账号已切换，请重新选择预约。' });
       return;
     }
@@ -630,22 +795,53 @@ Page({
   },
 
   async load(range: Range) {
+    this.syncOwner();
+    const { ownerKey } = this.data;
+    if (!ownerKey) return;
+    const endDay = businessDay();
     const id = ++this.requestId;
-    const bookingDay = this.data.bookingDay || formatLocalDate();
-    void this.refreshBookings(bookingDay);
+    const changed = range !== this.data.range || endDay !== this.data.endDay;
+    if (changed) this.records = [];
     this.setData({
+      ...(changed ? emptyResults() : {}),
       range,
-      rangeIndex: Math.max(0, RANGE_ORDER.indexOf(range)),
+      endDay,
+      rangeIndex: RANGE_ORDER.indexOf(range),
       error: '',
-      refreshing: Boolean(this.data.summary),
+      stageError: '',
+      refreshing: true,
     });
-    try {
-      const today = formatLocalDate();
-      const [data, synthesis] = await Promise.all([
-        getAnalytics(range, today),
-        getStudentSynthesis(range, today).catch(() => this.data.synthesis),
-      ]);
-      if (id !== this.requestId) return;
+    void this.refreshBookings(this.data.bookingDay);
+    const current = (): boolean => {
+      if (id !== this.requestId || this.data.range !== range || this.data.endDay !== endDay) return false;
+      if (ownerKey !== currentOwnerKey() || endDay !== businessDay()) {
+        void this.load(range);
+        return false;
+      }
+      return true;
+    };
+    const stage = getStudentSynthesis(range, endDay).then(raw => {
+      if (!current()) return;
+      const membership = getSession()?.activeMembership;
+      if (!membership || raw.student.id !== membership.studentId || range !== raw.range || endDay !== raw.endDay) {
+        throw new Error('阶段小结归属或日期不匹配');
+      }
+      const synthesis = studentReport(raw);
+      this.setData({
+        synthesis,
+        trainedDays: synthesis.trainedDays,
+        calendar: calendarFor(synthesis),
+        stageSummary: buildStageSummary(synthesis),
+        posterReport: { ...synthesis, gymBrand: { name: membership.gym.name } },
+        ...ringText(synthesis, this.data.showLoad),
+      });
+    }).catch(() => {
+      // Only an exact owner/range/endDay match survives syncOwner and emptyResults above.
+      if (current()) this.setData({ stageError: this.data.synthesis ? '更新失败，显示上次小结' : '阶段小结暂时无法加载' });
+    });
+    const analytics = getAnalytics(range, endDay).then(data => {
+      if (!current()) return;
+      if (data.range !== range) throw new Error('训练统计区间不匹配');
       const summary = summarize(data);
       const prevExercise = this.data.summary?.exercises[this.data.exerciseIndex];
       const nextIdx = prevExercise ? Math.max(0, summary.exercises.indexOf(prevExercise)) : 0;
@@ -659,9 +855,7 @@ Page({
       const recordPage = Math.min(this.data.recordPage, maxPage);
       this.setData({
         summary,
-        synthesis,
-        stageSummary: synthesis ? buildStageSummary(synthesis) : null,
-        refreshing: false,
+        muscle: muscleDetail(summary.muscleComparison, this.data.muscle.region),
         strength,
         exerciseIndex: nextIdx,
         muscleMetric: metric,
@@ -671,8 +865,10 @@ Page({
         recordTotal: this.records.length,
         visibleRecords: this.records.slice(recordPage * 3, recordPage * 3 + 3),
       });
-    } catch (error) {
-      if (id === this.requestId) this.setData({ refreshing: false, error: errorText(error) });
-    }
+    }).catch(error => {
+      if (current()) this.setData({ error: errorText(error) });
+    });
+    await Promise.all([stage, analytics]);
+    if (current()) this.setData({ refreshing: false });
   },
 });

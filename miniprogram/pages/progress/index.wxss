@@ -6,13 +6,67 @@
 .thumb-3 { width: calc((100% - 12rpx) / 3); }
 .thumb-4 { width: calc((100% - 12rpx) / 4); }
 
-.refreshing-note {
-  margin-bottom: 14rpx;
-}
-
-/* Stage Summary on Student Homepage */
 .stage-card {
   padding: 28rpx 26rpx;
+  overflow: hidden;
+}
+
+.stage-hero {
+  position: relative;
+  margin: -28rpx -26rpx 0;
+  padding: 30rpx 28rpx 24rpx;
+  background: var(--bg-card);
+}
+
+.hero-image,
+.hero-wash,
+.sculpture-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.hero-image {
+  opacity: 0.055;
+}
+
+.hero-wash {
+  background: radial-gradient(ellipse at 84% 52%, var(--accent-tint), transparent 60%);
+}
+
+.theme-dark .hero-image {
+  opacity: 0.62;
+}
+
+.theme-dark .hero-wash {
+  background: radial-gradient(ellipse at 80% 48%, var(--accent-tint), transparent 55%),
+    linear-gradient(110deg, #161A20, rgba(13, 15, 18, 0.38) 70%, rgba(13, 15, 18, 0.65));
+}
+
+.hero-title,
+.hero-content,
+.stage-facts {
+  position: relative;
+}
+
+.hero-title {
+  flex-wrap: wrap;
+  gap: 4rpx;
+}
+
+.hero-content {
+  margin-top: 20rpx;
+}
+
+.theme-dark .stage-hero .muted {
+  color: #C9CDD6;
+}
+
+.ring-hint,
+.hero-title .muted {
+  font-size: 22rpx;
 }
 
 .stage-empty {
@@ -24,35 +78,56 @@
   line-height: 1.55;
 }
 
-.baseline {
-  align-items: baseline;
+.stage-big {
+  font-size: 84rpx;
+  font-weight: 700;
+  letter-spacing: -3rpx;
+  line-height: 1.2;
 }
 
-.stage-big {
-  font-size: 46rpx;
-  font-weight: 700;
-  letter-spacing: -1rpx;
-  color: var(--text-primary);
+.hero-unit {
+  font-size: 32rpx;
 }
 
 .stage-pct {
-  font-size: 28rpx;
   font-weight: 700;
-  color: var(--data-emerald);
+  color: var(--accent-text);
 }
 
-.stage-bar-track {
-  margin-top: 12rpx;
-  height: 14rpx;
-  border-radius: 999rpx;
-  background: var(--bg-elevated);
-  overflow: hidden;
+.set-rate {
+  font-size: 25rpx;
 }
 
-.stage-bar-fill {
-  height: 100%;
-  border-radius: 999rpx;
-  background: var(--data-emerald);
+.calendar {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 18rpx 0;
+}
+
+.calendar-cell {
+  width: 14.2857%;
+  text-align: center;
+}
+
+.date-dot {
+  width: 62rpx;
+  line-height: 62rpx;
+  margin: 8rpx auto 0;
+  border-radius: 50%;
+  font-size: 26rpx;
+  color: var(--text-secondary);
+}
+
+.trained {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.poster-toggle,
+.region.current {
+  color: var(--accent-ink);
+  background: linear-gradient(110deg, var(--accent-cta-from), var(--accent-cta-to));
 }
 
 .stage-facts {
@@ -97,6 +172,7 @@
   flex-wrap: wrap;
   gap: 8rpx;
   max-width: 55%;
+  font-variant-numeric: tabular-nums;
 }
 
 .stage-before {
@@ -181,9 +257,20 @@
 }
 
 .sb-row {
-  margin-top: 22rpx;
-  padding-top: 22rpx;
-  border-top: 1rpx solid var(--border-subtle);
+  margin-top: 18rpx;
+  padding: 18rpx 18rpx 16rpx 20rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+  border: 1rpx solid var(--border-subtle);
+  border-left: 6rpx solid var(--data-cyan);
+}
+
+.sb-row.is-booked {
+  border-left-color: var(--data-cyan);
+}
+
+.sb-row.is-completed {
+  border-left-color: var(--data-emerald);
 }
 
 .sb-time-wrap {
@@ -298,6 +385,86 @@
   font-size: 34rpx;
   font-weight: 700;
   color: var(--data-amber);
+}
+
+.sculpture {
+  position: relative;
+  padding-top: 75%;
+  background: #161A20;
+  border-radius: 22rpx;
+  overflow: hidden;
+}
+
+.zone {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.zone.lit {
+  background-color: var(--accent-tint);
+  background-image: radial-gradient(ellipse, var(--accent) 0%, var(--accent-tint) 65%, transparent 75%);
+  opacity: 0.75;
+}
+
+.chest {
+  left: 21%;
+  top: 22%;
+  width: 20%;
+  height: 11%;
+}
+
+.abs {
+  left: 25.5%;
+  top: 33%;
+  width: 11%;
+  height: 14%;
+}
+
+.back {
+  left: 60%;
+  top: 21%;
+  width: 18%;
+  height: 23%;
+}
+
+.glutes {
+  left: 62.5%;
+  top: 44%;
+  width: 13%;
+  height: 12%;
+}
+
+.quad-left,
+.quad-right,
+.ham-left,
+.ham-right {
+  width: 5.6%;
+  height: 18%;
+  top: 49%;
+}
+
+.quad-left { left: 24%; }
+.quad-right { left: 32%; }
+.ham-left { left: 62.5%; top: 55%; }
+.ham-right { left: 70.5%; top: 55%; }
+
+.region {
+  min-height: 70rpx;
+  border-radius: 40rpx;
+  font-size: 26rpx;
+}
+
+.region-detail {
+  padding: 20rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.region-detail .muted {
+  font-weight: 400;
+  font-size: 23rpx;
 }
 
 .muscle-item {

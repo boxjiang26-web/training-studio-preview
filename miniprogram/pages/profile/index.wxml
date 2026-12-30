@@ -1,4 +1,4 @@
-<view class="screen">
+<view class="screen {{themeClass}}">
   <view wx:if="{{error}}" class="card">
     {{error}}
     <button class="full space" bindtap="refresh">重新加载</button>
@@ -83,6 +83,23 @@
       </button>
     </view>
   </block>
+
+  <view class="card">
+    <view class="heading">外观与主题色</view>
+    <view class="seg-rail space">
+      <view class="seg-thumb" style="width: calc((100% - 12rpx) / 3); transform: translateX({{appearance.mode === 'system' ? 0 : appearance.mode === 'light' ? 100 : 200}}%);"></view>
+      <button wx:for="{{modes}}" wx:key="key" class="seg-btn {{appearance.mode === item.key ? 'active' : ''}}"
+        data-mode="{{item.key}}" bindtap="chooseMode">{{item.label}}</button>
+    </view>
+    <view class="row space-sm">
+      <button wx:for="{{accents}}" wx:key="key" class="tone-option grow {{appearance.accent === item.key ? 'chosen' : ''}}"
+        aria-label="{{item.label}}{{appearance.accent === item.key ? '，已选中' : ''}}" data-accent="{{item.key}}" bindtap="chooseAccent">
+        <view class="tone-dot {{darkMode ? 'theme-dark' : 'theme-light'}} accent-{{item.key}}">{{appearance.accent === item.key ? '✓' : ''}}</view>
+        <text>{{item.label}}</text>
+      </button>
+    </view>
+    <view class="muted space-sm">警示信息始终使用独立的红色。</view>
+  </view>
 
   <button class="full red" disabled="{{busy}}" bindtap="signOut">退出登录</button>
   <button class="link full space coach-entry" bindtap="openCoach">

@@ -16,7 +16,7 @@ const components = ['activity-ring', 'trend-chart', 'share-poster', 'synthesis-p
 const pages = JSON.parse(read('app.json')).pages;
 const series = values => values.map((value, i) => ({ day: '2026-12-' + (10 + i), value }));
 
-function recordingContext() {
+export function recordingContext() {
   const calls = [];
   const labels = [];
   const colors = [];
@@ -53,7 +53,7 @@ function recordingContext() {
   return { ctx, calls, labels, colors };
 }
 
-const workout = {
+export const workout = {
   gymBrand: { name: '青峰训练馆', slogan: '一起变强', logoUrl: '' },
   studentName: '小青',
   day: '2026-12-15',
@@ -273,9 +273,12 @@ async function testComponents() {
   const actions = [];
   const { ctx, colors, labels, calls } = recordingContext();
   const node = { getContext: () => ctx };
+  const storage = new Map();
   globalThis.Component = options => definitions.push(options);
   globalThis.wx = {
     getAppBaseInfo: () => ({ theme: 'dark' }),
+    getStorageSync: key => storage.get(key),
+    setStorageSync: (key, value) => storage.set(key, value),
     getWindowInfo: () => ({ pixelRatio: 3 }),
     onThemeChange: handler => listeners.add(handler),
     offThemeChange: handler => listeners.delete(handler),
@@ -326,7 +329,8 @@ async function testComponents() {
   }
   try {
     for (const name of components) await import('../miniprogram/components/' + name + '/index.ts');
-    const [rings, trends, poster] = definitions;
+    const { setAppearancePref } = await import('../miniprogram/utils/theme.ts');
+    const [rings, trends, poster, synthesis] = definitions;
     const ring = mount(rings, { sessionPct: 90, setPct: 60 });
     const chart = mount(trends, { points: series([1, 4, 3]), accent: 'volume', kind: 'bar', unit: 'kg' });
     assert.deepEqual([node.width, node.height], [960, 450]);
@@ -335,17 +339,54 @@ async function testComponents() {
     assert.equal(chart.data.activeDay, '2026-12-10');
     chart.scrub({ touches: [{ x: 140 }] });
     assert.equal(chart.data.activeReadout, '4 kg');
-    assert.equal(listeners.size, 2);
+    assert.equal(listeners.size, 1, 'two visible canvases share one native subscription');
     colors.length = 0;
     for (const listener of listeners) listener({ theme: 'light' });
     assert.ok(colors.includes('#059669') && colors.includes('#4F46E5'));
     assert.equal(chart.data.activeReadout, '4 kg');
+    rings.pageLifetimes.hide.call(ring);
+    trends.pageLifetimes.hide.call(chart);
+    const hiddenCalls = calls.length;
+    setAppearancePref({ mode: 'dark', accent: 'coral' });
+    assert.equal(calls.length, hiddenCalls);
+    colors.length = 0;
+    rings.pageLifetimes.show.call(ring);
+    assert.ok(colors.includes('#FF4D8D'));
+    colors.length = 0;
+    trends.pageLifetimes.show.call(chart);
+    assert.ok(colors.includes('#FF4D8D'));
+    assert.equal(chart.data.activeReadout, '4 kg');
+    rings.pageLifetimes.resize.call(ring);
+    ring.retryCanvas();
+    trends.pageLifetimes.resize.call(chart);
+    assert.equal(listeners.size, 1);
+    const previousDraws = calls.length;
+    for (const listener of listeners) listener({ theme: 'light' });
+    assert.equal(calls.length, previousDraws, 'manual mode ignores system changes');
+    const clearCount = () => calls.filter(call => call.method === 'clearRect').length;
+    const before = clearCount();
+    setAppearancePref({ mode: 'system', accent: 'emerald' });
+    assert.equal(clearCount() - before, 2, 'only the two current bindings redraw');
     chart.endScrub();
     assert.equal(chart.data.activeReadout, '3 kg');
     chart.data.points = [];
     Object.values(trends.observers)[0].call(chart);
     assert.equal(chart.data.activeDay, '');
+    const taps = [];
+    ring.triggerEvent = name => taps.push(name);
+    ring.onCenterTap();
+    ring.data.dualTicks = true;
+    ring.onCenterTap();
+    assert.deepEqual(taps, ['centertap']);
+    let finishRetry;
+    ring.setData = (patch, done) => {
+      Object.assign(ring.data, patch);
+      finishRetry = done;
+    };
+    ring.retryCanvas();
     rings.lifetimes.detached.call(ring);
+    finishRetry();
+    assert.equal(listeners.size, 1);
     trends.lifetimes.detached.call(chart);
     assert.equal(listeners.size, 0);
 
@@ -412,7 +453,74 @@ async function testComponents() {
     delete wx.showShareImageMenu;
     card.exportPoster(event({ action: 'share' }));
     assert.deepEqual(actions, ['save', 'open', 'save', 'toast', 'share temp.png', 'temp.png']);
+    assert.equal(listeners.size, 1);
+    colors.length = 0;
+    setAppearancePref({ mode: 'dark', accent: 'indigo' });
+    assert.equal(card.data.theme, 'light');
+    assert.ok(colors.includes('#4F46E5'));
     poster.lifetimes.detached.call(card);
+    assert.equal(listeners.size, 0);
+
+    const session = {
+      user: { id: 9 },
+      activeMembership: { gymId: 2, studentId: 4, gym: workout.gymBrand },
+    };
+    storage.set('studio.session:http://127.0.0.1:4186', session);
+    const report = {
+      student: { id: 4, name: '小青' }, gymBrand: workout.gymBrand,
+      startDay: '2026-12-01', endDay: '2026-12-07', range: 'week',
+      overview: { sessionsCompleted: 1, completedSets: 3, adherencePct: 50 },
+      assessments: [], liftHighlights: [],
+    };
+    const pending = [];
+    wx.canvasToTempFilePath = options => pending.push(options);
+    const shareEvent = event({ action: 'share' });
+    const finish = () => pending.shift().success({ tempFilePath: 'report.png' });
+    const actionsBefore = actions.length;
+    const coachPoster = mount(synthesis, { report: { ...report, range: undefined }, coachNote: '教练版' });
+    coachPoster.selectTheme(event({ theme: 'light' }));
+    coachPoster.exportReport(shareEvent);
+    colors.length = 0;
+    setAppearancePref({ accent: 'amber' });
+    assert.equal(coachPoster.data.theme, 'light');
+    assert.ok(colors.includes('#B45309'));
+    assert.ok(labels.includes('教练版'));
+    finish();
+    assert.equal(actions.length, actionsBefore);
+    synthesis.lifetimes.detached.call(coachPoster);
+    const studentPoster = mount(synthesis, { report, ownerKey: '9:2:4', coachNote: '禁止注入' });
+    assert.equal(studentPoster.data.ready, true);
+    assert.ok(!labels.includes('禁止注入'));
+    studentPoster.exportReport(shareEvent);
+    session.activeMembership.gymId = 3;
+    finish();
+    studentPoster.render();
+    assert.equal(studentPoster.data.ready, false);
+    session.activeMembership.gymId = 2;
+    studentPoster.render();
+    studentPoster.exportReport(shareEvent);
+    studentPoster.data.report = { ...report, range: 'month' };
+    Object.values(synthesis.observers)[0].call(studentPoster);
+    studentPoster.exportReport(shareEvent);
+    finish();
+    assert.equal(studentPoster.data.exporting, true);
+    assert.equal(actions.length, actionsBefore);
+    finish();
+    assert.equal(actions.at(-1), 'report.png');
+    let resolvePermission;
+    wx.saveImageToPhotosAlbum = ({ fail }) => fail({ errMsg: 'auth deny' });
+    wx.getSetting = ({ success }) => {
+      resolvePermission = success;
+    };
+    wx.showModal = () => assert.fail('permission prompt outlived the report');
+    studentPoster.exportReport(event({ action: 'save' }));
+    finish();
+    studentPoster.exportReport(shareEvent);
+    synthesis.lifetimes.detached.call(studentPoster);
+    resolvePermission({ authSetting: { 'scope.writePhotosAlbum': false } });
+    finish();
+    assert.equal(actions.length, actionsBefore + 1);
+    assert.equal(listeners.size, 0);
   } finally {
     hooks.deregister();
     delete globalThis.wx;

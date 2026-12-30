@@ -23,6 +23,15 @@ declare namespace WechatMiniprogram {
     touches: Array<{ x: number; y: number; identifier: number }>;
     changedTouches: Array<{ x: number; y: number; identifier: number }>;
   }
+  interface ViewTouchPoint {
+    identifier: number;
+    clientX: number;
+    clientY: number;
+  }
+  interface ViewTouch {
+    touches: ViewTouchPoint[];
+    changedTouches: ViewTouchPoint[];
+  }
   type Theme = 'light' | 'dark';
   type ThemeListener = (event: { theme: Theme }) => void;
   interface CanvasGradient {
@@ -111,6 +120,7 @@ declare namespace WechatMiniprogram {
     createIntersectionObserver?(): IntersectionObserver;
     data: D & P;
     properties: P;
+    triggerEvent(name: string, detail?: object): void;
     setData(patch: Partial<D>, callback?: () => void): void;
     createSelectorQuery(): SelectorQuery;
   }
@@ -125,6 +135,25 @@ declare namespace WechatMiniprogram {
   }
   interface Wx {
     createSelectorQuery(): SelectorQuery;
+    setNavigationBarColor?(options: Callbacks & {
+      frontColor: '#000000' | '#ffffff';
+      backgroundColor: string;
+    }): void;
+    setBackgroundColor?(options: Callbacks & {
+      backgroundColor: string;
+      backgroundColorTop?: string;
+      backgroundColorBottom?: string;
+    }): void;
+    setTabBarStyle?(options: Callbacks & {
+      color: string;
+      selectedColor: string;
+      backgroundColor: string;
+      borderStyle: 'black' | 'white';
+    }): void;
+    setTabBarItem?(options: Callbacks & {
+      index: number;
+      selectedIconPath: string;
+    }): void;
     getAppBaseInfo?(): { theme?: Theme };
     getWindowInfo?(): { pixelRatio: number; windowWidth: number; windowHeight: number };
     onThemeChange?(listener: ThemeListener): void;
@@ -179,6 +208,7 @@ declare function Component<P extends object, D extends object, M extends object>
     pageLifetimes?: {
       resize?(): void;
       hide?(): void;
+      show?(): void;
     };
   } & ThisType<WechatMiniprogram.ComponentInstance<P, D> & M>
 ): void;

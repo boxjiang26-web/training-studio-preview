@@ -57,3 +57,28 @@
   font-size: 24rpx;
   color: var(--text-primary);
 }
+
+.tone-option {
+  flex-direction: column;
+  padding: 12rpx 0;
+  min-width: 0;
+  font-size: 21rpx;
+  font-weight: 500;
+  background: transparent;
+}
+
+.tone-option.chosen {
+  color: var(--accent-text);
+  background: var(--accent-tint);
+}
+
+.tone-dot {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 28rpx;
+  font-weight: 700;
+}

@@ -1,78 +1,87 @@
-<view class="screen">
+<view class="screen {{themeClass}}">
   <view class="seg-rail range-rail">
     <view class="seg-thumb thumb-4" style="transform: translateX({{rangeIndex * 100}}%);"></view>
     <button class="seg-btn {{range === item.key ? 'active' : ''}}" wx:for="{{options}}" wx:key="key"
       data-range="{{item.key}}" bindtap="select">{{item.label}}</button>
   </view>
 
-  <view wx:if="{{error}}" class="card">
-    {{error}}
-    <button class="full space" bindtap="onShow">重试</button>
+  <view wx:if="{{stageError}}" class="card spread">
+    <text>{{stageError}}</text>
+    <button class="link" data-range="{{range}}" bindtap="select">重试</button>
   </view>
-  <view wx:elif="{{!summary}}" class="card muted">正在汇总训练记录…</view>
-  <block wx:else>
-    <view wx:if="{{refreshing}}" class="muted center refreshing-note">正在更新本{{ranges[range]}}数据…</view>
-
-    <!-- 0. Stage Summary Card (Top of Student Homepage, Same Engine as Coach Report, Zero Coach Notes) -->
-    <view wx:if="{{stageSummary}}" class="card stage-card">
-      <view class="spread">
-        <view>
-          <view class="heading">阶段小结</view>
-          <view class="muted">{{stageSummary.periodLabel}}</view>
-        </view>
-        <text wx:if="{{!stageSummary.empty}}" class="pill green">出勤 {{stageSummary.adherencePct}}%</text>
+  <view wx:elif="{{refreshing && !stageSummary}}" class="card muted">正在汇总{{rollingPeriods[range]}}训练…</view>
+  <view wx:if="{{stageSummary}}" class="card stage-card">
+    <view class="stage-hero">
+      <image class="hero-image" src="/assets/hero-atmosphere.jpg" mode="aspectFill" />
+      <view class="hero-wash"></view>
+      <view class="spread hero-title">
+        <text class="heading">阶段小结 · {{rollingPeriods[range]}}</text>
+        <text class="muted">{{refreshing ? '更新中…' : stageSummary.periodLabel}}</text>
       </view>
-
-      <view wx:if="{{stageSummary.empty}}" class="stage-empty space">
-        本周期暂无已完成训练记录，完成一次训练后这里会自动生成你的阶段小结。
-      </view>
-      <block wx:else>
-        <view class="stage-hero space">
-          <view class="spread">
-            <view class="row baseline">
-              <text class="stage-big">{{stageSummary.sessionsCompleted}} 练</text>
-              <text wx:if="{{stageSummary.planMeta}}" class="muted">{{stageSummary.planMeta}}</text>
-            </view>
-            <text class="stage-pct">{{stageSummary.adherencePct}}%</text>
-          </view>
-          <view class="stage-bar-track">
-            <view class="stage-bar-fill" style="width: {{stageSummary.adherenceWidth}}%;"></view>
-          </view>
-          <view class="muted stage-facts">{{stageSummary.subFacts}}</view>
+      <view class="row hero-content">
+        <view class="grow">
+          <view class="stage-big">{{stageSummary.sessionsCompleted}}<text class="hero-unit"> 练</text></view>
+          <view wx:if="{{stageSummary.planMeta}}" class="muted">{{stageSummary.planMeta}}</view>
+          <view class="stage-pct space-sm">出勤率 {{stageSummary.adherencePct}}%</view>
+          <view class="set-rate">{{stageSummary.setCompletionPct === null ? '暂无计划组' : '计划组完成率 ' + stageSummary.setCompletionPct + '%'}}</view>
         </view>
-
-        <block wx:if="{{stageSummary.lifts.length}}">
-          <view class="stage-label">主要动作进步</view>
-          <view wx:for="{{stageSummary.lifts}}" wx:key="index" class="stage-row">
-            <view class="grow">
-              <view class="stage-title">{{item.title}}</view>
-              <view class="muted stage-sub">{{item.subText}}</view>
-            </view>
-            <view class="stage-right">
-              <text wx:if="{{item.beforeText}}" class="stage-before">{{item.beforeText}} →</text>
-              <text class="stage-after">{{item.afterText}}</text>
-              <text class="stage-delta {{item.positive ? 'good' : ''}}">{{item.deltaText}}</text>
-            </view>
-          </view>
-        </block>
-
-        <block wx:if="{{stageSummary.assessments.length}}">
-          <view class="stage-label">专项实测对照</view>
-          <view wx:for="{{stageSummary.assessments}}" wx:key="index" class="stage-row">
-            <view class="grow">
-              <view class="stage-title">{{item.title}}</view>
-              <view class="muted stage-sub">{{item.subText}}</view>
-            </view>
-            <view class="stage-right">
-              <text wx:if="{{item.beforeText}}" class="stage-before">{{item.beforeText}} →</text>
-              <text class="stage-after">{{item.afterText}}</text>
-              <text class="stage-delta {{item.positive ? 'good' : ''}}">{{item.deltaText}}</text>
-            </view>
-          </view>
-        </block>
-      </block>
+        <view class="center">
+          <activity-ring dual-ticks="{{true}}" session-pct="{{stageSummary.adherencePct}}"
+            set-pct="{{stageSummary.setCompletionPct}}" center-value="{{ringCenterValue}}"
+            center-label="{{ringCenterLabel}}" bind:centertap="toggleRingMetric" />
+          <view class="muted ring-hint">点按看{{showLoad ? '出勤率' : '累计负荷'}}</view>
+        </view>
+      </view>
+      <view class="muted stage-facts">{{stageSummary.subFacts}}</view>
     </view>
 
+    <view class="spread space">
+      <text class="heading">训练打卡</text>
+      <text class="pill green">{{rollingPeriods[range]}} · 已练 {{trainedDays.length}} 天</text>
+    </view>
+    <view class="muted space-sm">{{calendar[0].day}} 至 {{synthesis.endDay}} · 实心圆为训练日</view>
+    <view class="calendar">
+      <view wx:for="{{calendar}}" wx:key="day" class="calendar-cell" aria-label="{{item.day}}{{item.trained ? ' 已练' : ''}}">
+        <view wx:if="{{index < 7}}" class="muted">{{item.weekday}}</view>
+        <view class="date-dot {{item.trained ? 'trained' : ''}}">{{item.date}}</view>
+      </view>
+    </view>
+    <view wx:if="{{stageSummary.empty}}" class="stage-empty space">本期暂无已完成训练，完成第一练后会在这里点亮日期。</view>
+    <block wx:if="{{stageSummary.lifts.length}}">
+      <view class="stage-label">主要动作进步</view>
+      <view wx:for="{{stageSummary.lifts}}" wx:key="index" class="stage-row">
+        <view class="grow">
+          <view class="stage-title">{{item.title}}</view>
+          <view class="muted stage-sub">{{item.subText}}</view>
+        </view>
+        <view class="stage-right">
+          <text wx:if="{{item.beforeText}}" class="stage-before">{{item.beforeText}} →</text>
+          <text class="stage-after">{{item.afterText}}</text>
+          <text class="stage-delta {{item.positive ? 'good' : ''}}">{{item.deltaText}}</text>
+        </view>
+      </view>
+    </block>
+
+    <block wx:if="{{stageSummary.assessments.length}}">
+      <view class="stage-label">专项实测对照</view>
+      <view wx:for="{{stageSummary.assessments}}" wx:key="index" class="stage-row">
+        <view class="grow">
+          <view class="stage-title">{{item.title}}</view>
+          <view class="muted stage-sub">{{item.subText}}</view>
+        </view>
+        <view class="stage-right">
+          <text wx:if="{{item.beforeText}}" class="stage-before">{{item.beforeText}} →</text>
+          <text class="stage-after">{{item.afterText}}</text>
+          <text class="stage-delta {{item.positive ? 'good' : ''}}">{{item.deltaText}}</text>
+        </view>
+      </view>
+    </block>
+
+    <button class="poster-toggle full space" bindtap="togglePoster">{{posterOpen ? '收起长图预览' : '保存阶段小结长图'}}</button>
+    <synthesis-poster wx:if="{{posterOpen && posterReport}}" report="{{posterReport}}" owner-key="{{ownerKey}}" />
+  </view>
+
+  <block wx:if="{{ownerKey}}">
     <!-- 0.5. Student Course Bookings Card -->
     <view class="card student-bookings">
       <view class="spread">
@@ -134,7 +143,7 @@
         暂无课程预约，点击「+ 约课」选择时间。
       </view>
       <block wx:if="{{bookingLoadState === 'ready' && !bookingFormOpen}}">
-      <view wx:for="{{studentBookings}}" wx:key="id" class="sb-row">
+      <view wx:for="{{studentBookings}}" wx:key="id" class="sb-row {{item.status === 'completed' ? 'is-completed' : 'is-booked'}}">
         <view class="spread">
           <view class="row sb-time-wrap">
             <text class="sb-day">{{item.day}}</text>
@@ -151,6 +160,12 @@
       </block>
     </view>
 
+    <view wx:if="{{error}}" class="card spread">
+      <text class="grow">训练统计加载失败 · {{error}}</text>
+      <button class="link" data-range="{{range}}" bindtap="select">重试</button>
+    </view>
+  </block>
+  <block wx:if="{{summary}}">
     <!-- 1. Weekly Consistency Anchor -->
     <view class="card">
       <view class="spread">
@@ -199,7 +214,7 @@
     <!-- 3. Strength & Personal Records -->
     <view class="card">
       <view class="spread">
-        <text class="heading">力量趋势与个人纪录</text>
+        <text class="heading">本{{ranges[range]}}力量趋势与个人纪录</text>
         <text class="muted">{{recordTotal}} 个动作</text>
       </view>
       <picker wx:if="{{summary.exercises.length}}" range="{{summary.exercises}}" value="{{exerciseIndex}}" bindchange="selectExercise">
@@ -239,6 +254,32 @@
         <text class="heading">训练部位分布</text>
         <text class="muted">本{{ranges[range]}} vs 上{{ranges[range]}}</text>
       </view>
+      <view class="sculpture space">
+        <image class="sculpture-image" src="/assets/muscle-sculpture-dual.jpg" mode="scaleToFill" />
+        <view class="zone chest {{muscle.region === '胸肩' ? 'lit' : ''}}" data-region="胸肩" aria-label="胸肩" bindtap="selectRegion"></view>
+        <view class="zone abs {{muscle.region === '核心' ? 'lit' : ''}}" data-region="核心" aria-label="核心" bindtap="selectRegion"></view>
+        <view class="zone back {{muscle.region === '背' ? 'lit' : ''}}" data-region="背" aria-label="背" bindtap="selectRegion"></view>
+        <view class="zone glutes {{muscle.region === '臀腿' ? 'lit' : ''}}" data-region="臀腿" aria-label="臀腿" bindtap="selectRegion"></view>
+        <view class="zone quad-left {{muscle.region === '臀腿' ? 'lit' : ''}}" data-region="臀腿" aria-label="臀腿" bindtap="selectRegion"></view>
+        <view class="zone quad-right {{muscle.region === '臀腿' ? 'lit' : ''}}" data-region="臀腿" aria-label="臀腿" bindtap="selectRegion"></view>
+        <view class="zone ham-left {{muscle.region === '臀腿' ? 'lit' : ''}}" data-region="臀腿" aria-label="臀腿" bindtap="selectRegion"></view>
+        <view class="zone ham-right {{muscle.region === '臀腿' ? 'lit' : ''}}" data-region="臀腿" aria-label="臀腿" bindtap="selectRegion"></view>
+      </view>
+      <view class="row space-sm">
+        <button wx:for="{{regions}}" wx:key="*this" data-region="{{item}}" bindtap="selectRegion"
+          class="region grow {{muscle.region === item ? 'current' : ''}}">{{item}}</button>
+      </view>
+      <view class="region-detail space-sm">
+        <view class="spread">
+          <text class="green">{{muscle.region}}</text>
+          <text>{{muscle.facts}}</text>
+        </view>
+        <view wx:for="{{muscle.exercises}}" wx:key="index" class="spread muted space-sm">
+          <text class="grow">{{item.name}}</text>
+          <text>{{item.facts}}</text>
+        </view>
+        <view wx:if="{{!muscle.exercises.length}}" class="muted space-sm">本期该部位暂无训练记录</view>
+      </view>
       <view class="seg-rail space">
         <view class="seg-thumb {{summary.hasTimedWork ? 'thumb-3' : 'thumb-2'}}" style="transform: translateX({{muscleMetricIndex * 100}}%);"></view>
         <button class="seg-btn {{muscleMetric === 'sets' ? 'active' : ''}}" data-metric="sets" bindtap="selectMuscleMetric">有效组数</button>
@@ -265,7 +306,7 @@
 
     <!-- 5. Volume & RPE Load -->
     <view class="card">
-      <view class="heading">训练负荷与体感</view>
+      <view class="heading">本{{ranges[range]}}训练负荷与体感</view>
       <view class="muted space-sm">单次训练容量 · 累计 {{summary.volume}} kg</view>
       <trend-chart points="{{summary.volumeSeries}}" kind="bar" accent="volume" unit="kg" />
       <view class="muted line">课后吃力感（RPE）· 平均 {{summary.averageRpe}} / 10</view>

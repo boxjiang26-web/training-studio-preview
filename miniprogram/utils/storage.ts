@@ -20,12 +20,21 @@ export function getSession(): Session | null {
   return wx.getStorageSync<Session>(sessionKey()) || null;
 }
 
+const sessionListeners = new Set<() => void>();
+
+export function onSessionChange(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
 export function saveSession(session: Session): void {
   wx.setStorageSync(sessionKey(), session);
+  for (const listener of sessionListeners) listener();
 }
 
 export function clearSession(): void {
   wx.removeStorageSync(sessionKey());
+  for (const listener of sessionListeners) listener();
 }
 
 function draftKey(owner: Owner, day: string): string {

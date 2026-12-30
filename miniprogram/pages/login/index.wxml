@@ -1,4 +1,4 @@
-<view class="screen portal-screen">
+<view class="screen {{themeClass}} portal-screen">
   <view class="portal-hero">
     <view class="mark row">
       <view class="stroke"></view>

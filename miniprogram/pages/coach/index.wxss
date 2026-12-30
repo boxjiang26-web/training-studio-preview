@@ -1,10 +1,41 @@
 .head {
-  padding: 10rpx 4rpx 22rpx;
-  align-items: flex-start;
+  padding: 6rpx 4rpx 22rpx;
 }
 
-.head-sub {
-  margin-top: 4rpx;
+.head-top {
+  gap: 16rpx;
+  align-items: center;
+}
+
+.gym-picker {
+  min-width: 0;
+}
+
+.coach-gym-row {
+  gap: 8rpx;
+  min-width: 0;
+}
+
+.head-title {
+  font-size: 40rpx;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-meta {
+  margin-top: 10rpx;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.head-user {
+  font-size: 24rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 360rpx;
 }
 
 .role-badge {
@@ -56,10 +87,116 @@
   white-space: nowrap;
 }
 
+.lesson-card {
+  background: linear-gradient(125deg, var(--accent-tint), transparent 70%), var(--bg-card);
+  padding: 24rpx;
+  margin-bottom: 18rpx;
+}
+
+.lesson-total {
+  font-size: 66rpx;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.lesson-total text {
+  font-size: 27rpx;
+  font-weight: 500;
+}
+
+.mini-ring {
+  width: 124rpx;
+  height: 124rpx;
+  margin: 0 auto 4rpx;
+}
+
+.mini-ring-scale {
+  width: 248rpx;
+  transform-origin: left top;
+  transform: scale(0.5);
+}
+
+.lesson-shortcut,
+.lesson-picker {
+  font-size: 26rpx;
+  min-height: 74rpx;
+  white-space: nowrap;
+}
+
+.lesson-shortcut {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.lesson-picker,
+.light-toggle,
+.focus-arrow {
+  color: var(--accent-text);
+  background: var(--accent-tint);
+}
+
+.light-toggle,
+.focus-arrow {
+  flex: 0 0 76rpx;
+  min-width: 0;
+  min-height: 76rpx;
+  padding: 0;
+  font-size: 40rpx;
+  border-radius: 50%;
+}
+
+.operation-log {
+  padding: 20rpx;
+  font-size: 26rpx;
+}
+
+.operation-log button {
+  justify-content: space-between;
+  background: transparent;
+  padding: 0;
+  min-height: 64rpx;
+}
+
 /* Course Bookings Card */
 .booking-card {
-  padding: 28rpx 24rpx;
+  padding: 26rpx 24rpx;
   margin-bottom: 18rpx;
+}
+
+.booking-head {
+  gap: 12rpx;
+  align-items: center;
+}
+
+.booking-title-row {
+  gap: 10rpx;
+  align-items: center;
+}
+
+.booking-scope {
+  margin-top: 4rpx;
+  font-size: 23rpx;
+}
+
+.booking-toolbar {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--border-subtle);
+  gap: 12rpx;
+}
+
+.date-readout {
+  font-size: 28rpx;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  gap: 6rpx;
+  color: var(--text-primary);
+}
+
+.booking-refresh {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 0 8rpx;
 }
 
 .booking-trigger {
@@ -68,9 +205,32 @@
 }
 
 .booking-row {
-  margin-top: 22rpx;
-  padding-top: 22rpx;
-  border-top: 1rpx solid var(--border-subtle);
+  margin-top: 18rpx;
+  padding: 18rpx 18rpx 16rpx 20rpx;
+  border-radius: 18rpx;
+  background: var(--bg-elevated);
+  border: 1rpx solid var(--border-subtle);
+  border-left: 6rpx solid var(--accent-strength);
+}
+
+.booking-row.is-completed {
+  border-left-color: var(--accent-em);
+}
+
+.booking-empty-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: var(--bg-elevated);
+}
+
+.booking-empty-cta {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .booking-list-state,
@@ -530,6 +690,27 @@
   opacity: 0.65;
 }
 
+.staff-head {
+  flex-wrap: wrap;
+  gap: 12rpx;
+  align-items: center;
+}
+
+.staff-head-info {
+  min-width: 240rpx;
+}
+
+.staff-head-actions {
+  gap: 10rpx;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.staff-head-actions .chip-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* Manage Drawer & Staff */
 .staff-drawer {
   padding: 24rpx;
@@ -583,19 +764,56 @@
   flex-shrink: 0;
 }
 
-.roster-controls,
 .roster-live,
 .roster-list {
-  padding: 24rpx;
+  padding: 26rpx 24rpx;
   margin-bottom: 18rpx;
 }
 
-.roster-filters {
-  flex-wrap: wrap;
-  gap: 8rpx 14rpx;
-  margin-top: 16rpx;
-  padding-top: 12rpx;
-  border-top: 1rpx solid var(--border-subtle);
+.roster-head {
+  gap: 12rpx;
+  align-items: center;
+}
+
+.roster-title-row {
+  gap: 10rpx;
+  align-items: baseline;
+}
+
+.roster-count {
+  font-size: 24rpx;
+}
+
+.roster-add-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.new-student-drawer {
+  margin-top: 18rpx;
+  margin-bottom: 8rpx;
+}
+
+.roster-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+  height: 76rpx;
+  padding: 0 18rpx;
+  border-radius: 18rpx;
+  background: var(--tint-blue);
+  color: var(--accent-strength);
+  font-size: 24rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.roster-filter-text {
+  max-width: 170rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .date-controls {
@@ -653,12 +871,25 @@
   font-size: 25rpx;
 }
 
-.person-identity {
-  gap: 6rpx;
+.person-top {
+  gap: 10rpx;
+  align-items: center;
+}
+
+.person-name-wrap {
+  gap: 8rpx;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.person-goals {
+  margin-top: 8rpx;
 }
 
 .person-name {
   font-size: 31rpx;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .person-row {
@@ -1247,6 +1478,7 @@ button.person {
 }
 
 .focus-heading {
+  min-height: 88rpx;
   gap: 8rpx;
 }
 
@@ -1336,8 +1568,9 @@ button.person {
 
 .step-btn,
 .quick-btn {
-  flex: 0 0 94rpx;
-  min-height: 96rpx;
+  flex: 0 0 100rpx;
+  min-width: 48px;
+  min-height: 48px;
   padding: 8rpx 0;
   font-size: 29rpx;
   font-weight: 600;
@@ -1351,19 +1584,34 @@ button.person {
 }
 
 .step-input {
-  min-width: 154rpx;
-  height: 96rpx;
+  min-width: 0;
+  min-height: 48px;
+  height: 114rpx;
   padding: 4rpx;
   text-align: center;
   background: var(--bg-card);
-  font-size: 42rpx;
+  font-size: 52rpx;
   font-weight: 700;
   border: 2rpx solid var(--border-strong);
   border-radius: 18rpx;
 }
 
-.step-input:focus {
-  border-color: var(--accent-strength);
+.step-input.prefilled {
+  color: var(--text-secondary);
+  font-style: italic;
+  font-weight: 500;
+}
+
+@media (max-width: 360px) {
+  .stepper {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .stepper .step-input {
+    order: -1;
+    flex: 0 0 100%;
+  }
 }
 
 .unit-btn {
@@ -1406,6 +1654,11 @@ button.person {
 .edit-record .link {
   font-size: 24rpx;
   min-height: 72rpx;
+}
+
+.focus-card .complete-cta.primary {
+  color: var(--accent-ink);
+  background: linear-gradient(120deg, var(--accent-cta-from), var(--accent-cta-to));
 }
 
 .complete-cta.checked {
@@ -1466,7 +1719,8 @@ button.person {
 
 .recent-moves .chip-btn {
   min-height: 78rpx;
-  padding-inline: 18rpx;
+  padding-left: 18rpx;
+  padding-right: 18rpx;
   max-width: 100%;
   font-size: 26rpx;
   word-break: break-all;
@@ -1784,4 +2038,29 @@ button.person {
   .seg-thumb {
     transition: none;
   }
+}
+
+.tone-option {
+  flex-direction: column;
+  padding: 12rpx 0;
+  min-width: 0;
+  font-size: 21rpx;
+  font-weight: 500;
+  background: transparent;
+}
+
+.tone-option.chosen {
+  color: var(--accent-text);
+  background: var(--accent-tint);
+}
+
+.tone-dot {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 28rpx;
+  font-weight: 700;
 }

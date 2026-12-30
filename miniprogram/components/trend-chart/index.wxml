@@ -1,5 +1,5 @@
 <view class="readout" wx:if="{{points.length}}">
-  <text class="value" style="color: var(--accent-{{accent}})">{{activeReadout}}</text>
+  <text class="value" style="color: {{readoutColor}}">{{activeReadout}}</text>
   <text>{{activeDay}}</text>
 </view>
 <view class="plot">

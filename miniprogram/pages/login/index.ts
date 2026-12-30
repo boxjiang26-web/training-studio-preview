@@ -1,3 +1,7 @@
+import {
+  applyPageChrome, getAppearancePref, watchPageAppearance, themeClassFor,
+} from '../../utils/theme';
+import type { AppearancePref } from '../../utils/theme';
 import { bindCode, logout, wechatLogin } from '../../utils/api';
 import { getApiBaseUrl, setApiBaseUrl } from '../../utils/config';
 import { errorText } from '../../utils/format';
@@ -16,6 +20,7 @@ function loginCode(): Promise<string> {
 
 Page({
   data: {
+    themeClass: themeClassFor(getAppearancePref()),
     role: '' as '' | 'student',
     signedIn: false,
     hasGym: false,
@@ -136,4 +141,25 @@ Page({
   },
 
   showToday,
+
+  stopAppearance: null as (() => void) | null,
+
+  onShow() {
+    this.stopAppearance?.();
+    const refreshAppearance = (pref: AppearancePref): void => {
+      this.setData({ themeClass: themeClassFor(pref) });
+      applyPageChrome(pref, { isTabPage: false });
+    };
+    this.stopAppearance = watchPageAppearance(this, refreshAppearance);
+  },
+
+  onHide() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
+  },
+
+  onUnload() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
+  },
 });

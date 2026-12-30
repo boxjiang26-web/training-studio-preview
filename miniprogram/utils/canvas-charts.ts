@@ -3,7 +3,8 @@ import type {
   LiftHighlight,
   ReportRecipient,
   SessionPr,
-  SynthesisAssessment,
+  StudentSynthesisAssessment,
+  StudentSynthesisResponse,
   TrainingSynthesisResponse,
   TrendPoint,
 } from './types';
@@ -11,6 +12,29 @@ import type {
 type Context = WechatMiniprogram.Canvas2DContext;
 type Theme = WechatMiniprogram.Theme;
 export type Accent = 'ring' | 'volume' | 'orange' | 'strength';
+
+export type AccentKey = 'emerald' | 'cyan' | 'indigo' | 'amber' | 'coral';
+
+const accents = {
+  light: {
+    emerald: { accent: '#059669', tint: 'rgba(5, 150, 105, 0.12)', text: '#047857' },
+    cyan: { accent: '#007A99', tint: 'rgba(0, 122, 153, 0.12)', text: '#00647D' },
+    indigo: { accent: '#4F46E5', tint: 'rgba(79, 70, 229, 0.12)', text: '#4338CA' },
+    amber: { accent: '#B45309', tint: 'rgba(180, 83, 9, 0.12)', text: '#92400E' },
+    coral: { accent: '#C81E68', tint: 'rgba(200, 30, 104, 0.12)', text: '#AD1457' },
+  },
+  dark: {
+    emerald: { accent: '#22D37A', tint: 'rgba(34, 211, 122, 0.16)', text: '#22D37A' },
+    cyan: { accent: '#22D3EE', tint: 'rgba(34, 211, 238, 0.16)', text: '#22D3EE' },
+    indigo: { accent: '#818CF8', tint: 'rgba(129, 140, 248, 0.16)', text: '#818CF8' },
+    amber: { accent: '#FBBF24', tint: 'rgba(251, 191, 36, 0.16)', text: '#FBBF24' },
+    coral: { accent: '#FF4D8D', tint: 'rgba(255, 77, 141, 0.16)', text: '#FF4D8D' },
+  },
+} as const;
+
+export function accentPalette(theme: Theme, accent: AccentKey = 'emerald') {
+  return accents[theme][accent];
+}
 
 export const PR_NAMES: Record<SessionPr['kind'], string> = {
   e1rm: '预估 1RM',
@@ -35,7 +59,11 @@ export function getThemePalette(theme: Theme) {
 }
 
 export function resolveSystemTheme(): Theme {
-  return typeof wx !== 'undefined' && wx.getAppBaseInfo?.()?.theme === 'dark' ? 'dark' : 'light';
+  try {
+    return typeof wx !== 'undefined' && wx.getAppBaseInfo?.()?.theme === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
 }
 
 function clamp(value: number, low: number, high: number): number {
@@ -88,10 +116,20 @@ function box(
   ctx.fill();
 }
 
+const ticks = Array.from({ length: 60 }, (_, index) => {
+  const angle = (index / 30 - 0.5) * Math.PI;
+  return { dx: Math.cos(angle), dy: Math.sin(angle), major: index % 5 === 0 };
+});
+
 interface Rings {
+  accent?: AccentKey;
+  accentColor?: string;
+  dualTicks?: boolean;
+  centerValue?: string;
+  centerLabel?: string;
   theme: Theme;
   sessionPct: number;
-  setPct?: number;
+  setPct?: number | null;
 }
 
 export function drawActivityRings(ctx: Context, width: number, height: number, opts: Rings): void {
@@ -103,8 +141,23 @@ export function drawActivityRings(ctx: Context, width: number, height: number, o
   const pct = clamp(opts.sessionPct, 0, 100);
   const start = -Math.PI / 2;
   ctx.save();
+  const outer = opts.accentColor || accentPalette(opts.theme, opts.accent).accent;
+  const inner = outer === palette.strength ? palette.volume : palette.strength;
+  if (opts.dualTicks) {
+    ctx.strokeStyle = outer;
+    ctx.lineWidth = size * 0.008;
+    for (const { dx, dy, major } of ticks) {
+      const radius = size * (major ? 0.45 : 0.467);
+      ctx.globalAlpha = major ? 0.9 : 0.45;
+      ctx.beginPath();
+      ctx.moveTo(x + dx * radius, y + dy * radius);
+      ctx.lineTo(x + dx * size * 0.49, y + dy * size * 0.49);
+      ctx.stroke();
+    }
+  }
   ctx.lineCap = 'round';
-  ctx.lineWidth = size * 0.096;
+  const lineWidth = size * (opts.dualTicks ? 0.062 : 0.096);
+  ctx.lineWidth = lineWidth;
   function ring(radius: number, percent: number, color: string): void {
     function stroke(portion: number, opacity: number): void {
       ctx.beginPath();
@@ -117,17 +170,19 @@ export function drawActivityRings(ctx: Context, width: number, height: number, o
     if (percent > 0) stroke(percent / 100, 1);
     if (percent === 100) {
       ctx.globalAlpha = 0.35;
-      disc(ctx, x, y - radius, size * 0.042, '#FFFFFF');
+      disc(ctx, x, y - radius, lineWidth * 0.44, '#FFFFFF');
     }
     ctx.globalAlpha = 1;
   }
-  ring(size * 0.44, pct, palette.ring);
-  if (opts.setPct != null) ring(size * 0.32, clamp(opts.setPct, 0, 100), palette.strength);
-  ctx.font = 'bold ' + size * 0.165 + 'px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = palette.text;
-  ctx.fillText(Math.round(pct) + '%', x, y);
+  ring(size * (opts.dualTicks ? 0.397 : 0.44), pct, outer);
+  if (opts.setPct != null) {
+    ring(size * (opts.dualTicks ? 0.308 : 0.32), clamp(opts.setPct, 0, 100), inner);
+  }
+  const value = opts.centerValue || Math.round(pct) + '%';
+  const caption = opts.centerLabel || (opts.dualTicks ? '出勤率' : '');
+  const fontSize = size * Math.min(0.165, 0.82 / value.length);
+  label(ctx, value, x, caption ? y - size * 0.047 : y, fontSize, palette.text, 'center', 700, size * 0.525);
+  if (caption) label(ctx, caption, x, y + size * 0.098, size * 0.078, palette.secondary, 'center', 500, size * 0.46);
   ctx.restore();
 }
 
@@ -137,7 +192,8 @@ interface Domain {
 }
 export interface ChartOptions extends Domain {
   theme: Theme;
-  accent: Accent;
+  accent?: Accent | AccentKey;
+  seriesColor?: Accent;
   points: TrendPoint[];
   activeIndex?: number;
 }
@@ -196,7 +252,11 @@ function chartFrame(ctx: Context, width: number, height: number, opts: ChartOpti
   const geometry = computeChartGeometry(opts.points, width, height, opts);
   const { min, max, left, right, top, bottom, points } = geometry;
   const palette = getThemePalette(opts.theme);
-  const color = palette[opts.accent];
+  const key = opts.accent;
+  const color = key === 'volume' || key === 'strength' || key === 'orange' || key === 'ring'
+    ? palette[key]
+    : accentPalette(opts.theme, key).accent;
+  const seriesColor = opts.seriesColor ? palette[opts.seriesColor] : color;
   const index = Math.trunc(clamp(opts.activeIndex ?? points.length - 1, 0, points.length - 1));
   ctx.clearRect(0, 0, finiteValue(width), finiteValue(height));
   function rule(x1: number, y1: number, x2: number, y2: number, tint: string, opacity: number): void {
@@ -222,14 +282,14 @@ function chartFrame(ctx: Context, width: number, height: number, opts: ChartOpti
     rule(active.x, top, active.x, bottom, color, 0.55 * guide);
     rule(left, active.y, active.x, active.y, color, 0.28 * guide);
   }
-  return { geometry, color, index };
+  return { geometry, color, seriesColor, index };
 }
 
 export function drawBarChart(
   ctx: Context, width: number, height: number, opts: ChartOptions, progress = 1,
 ): ChartGeometry {
   ctx.save();
-  const { geometry, color, index } = chartFrame(ctx, width, height, {
+  const { geometry, color, seriesColor, index } = chartFrame(ctx, width, height, {
     ...opts, domainMin: opts.domainMin ?? 0,
   }, progress);
   const barWidth = Math.min(34, geometry.step * 0.72);
@@ -238,7 +298,7 @@ export function drawBarChart(
     const delay = 0.24 * i / Math.max(1, geometry.points.length - 1);
     const fraction = clamp((progress - delay) / (1 - delay), 0, 1);
     const barHeight = (geometry.bottom - y) * fraction;
-    box(ctx, x - barWidth / 2, geometry.bottom - barHeight, barWidth, barHeight, 6, color, true);
+    box(ctx, x - barWidth / 2, geometry.bottom - barHeight, barWidth, barHeight, 6, i === index ? color : seriesColor, true);
   });
   ctx.restore();
   return geometry;
@@ -248,7 +308,7 @@ export function drawLineChart(
   ctx: Context, width: number, height: number, opts: ChartOptions, progress = 1,
 ): ChartGeometry {
   ctx.save();
-  const { geometry, color, index } = chartFrame(ctx, width, height, opts, progress);
+  const { geometry, color, seriesColor, index } = chartFrame(ctx, width, height, opts, progress);
   const { points, top, bottom } = geometry;
   if (points.length > 1) {
     if (progress < 1) {
@@ -263,7 +323,7 @@ export function drawLineChart(
       ctx.clip();
     }
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-    const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)).join(',');
+    const rgb = [1, 3, 5].map(i => parseInt(seriesColor.slice(i, i + 2), 16)).join(',');
     gradient.addColorStop(0, 'rgba(' + rgb + ',0.26)');
     gradient.addColorStop(1, 'rgba(' + rgb + ',0)');
     ctx.beginPath();
@@ -275,7 +335,7 @@ export function drawLineChart(
       ctx.bezierCurveTo(mid, prev.y, mid, next.y, next.x, next.y);
     }
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = seriesColor;
     ctx.stroke();
     ctx.lineTo(points[points.length - 1].x, bottom);
     ctx.lineTo(points[0].x, bottom);
@@ -298,6 +358,14 @@ export function drawLineChart(
   return geometry;
 }
 
+export function drawTrendChart(
+  ctx: Context, width: number, height: number,
+  opts: ChartOptions & { kind?: 'bar' | 'line' }, progress = 1,
+): ChartGeometry {
+  const draw = opts.kind === 'bar' ? drawBarChart : drawLineChart;
+  return draw(ctx, width, height, opts, progress);
+}
+
 export const POSTER_WIDTH = 750;
 export const POSTER_HEIGHT = 1240;
 export const PR_PER_PAGE = 5;
@@ -307,6 +375,7 @@ type PosterPayload = Pick<WorkoutCompletion,
   'weeklyRing' | 'streakWeeks' | 'metrics' | 'newPrs' | 'topExercises'
 > & {
   theme: Theme;
+  accent?: AccentKey;
   logo?: WechatMiniprogram.CanvasImage;
   page?: number;
 };
@@ -314,7 +383,9 @@ type PosterPayload = Pick<WorkoutCompletion,
 export function drawWorkoutPoster(ctx: Context, width: number, height: number, payload: PosterPayload): void {
   const { gymBrand, theme, weeklyRing, newPrs, topExercises, logo } = payload;
   const colors = getThemePalette(theme);
-  const { text, card, secondary, strength, ring, orange } = colors;
+  const { text, card, secondary, orange } = colors;
+  const ring = accentPalette(theme, payload.accent).accent;
+  const strength = ring === colors.strength ? colors.volume : colors.strength;
   ctx.save();
   ctx.scale(width / POSTER_WIDTH, height / POSTER_HEIGHT);
   ctx.fillStyle = colors.background;
@@ -334,7 +405,12 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
   box(ctx, 32, 158, 686, 280, 36, card);
   ctx.save();
   ctx.translate(56, 182);
-  drawActivityRings(ctx, 232, 232, { theme, sessionPct: weeklyRing.sessionPct, setPct: weeklyRing.setPct });
+  drawActivityRings(ctx, 232, 232, {
+    theme,
+    accent: payload.accent,
+    sessionPct: weeklyRing.sessionPct,
+    setPct: weeklyRing.setPct,
+  });
   ctx.restore();
   label(ctx, payload.studentName, 320, 212, 33, text, 'left', 700, 200);
   label(ctx, payload.day, 686, 212, 23, secondary, 'right');
@@ -410,17 +486,30 @@ export function drawWorkoutPoster(ctx: Context, width: number, height: number, p
 export const REPORT_POSTER_WIDTH = 750;
 export const REPORT_POSTER_HEIGHT = 1280;
 
+export interface SynthesisPosterData {
+  student: { id: number; name: string };
+  gymBrand: { name: string };
+  startDay: string;
+  endDay: string;
+  range?: StudentSynthesisResponse['range'];
+  overview: Pick<StudentSynthesisResponse['overview'],
+    'sessionsCompleted' | 'sessionsPlanned' | 'streakWeeks' | 'adherencePct' |
+    'completedSets' | 'totalVolumeKg' | 'avgRpe'
+  > & { rpeDelta?: number | null };
+  assessments: StudentSynthesisAssessment[];
+  liftHighlights: LiftHighlight[];
+  muscleBalance?: Pick<TrainingSynthesisResponse['muscleBalance'], 'groups'>;
+}
+
 export interface SynthesisPosterOptions {
   theme: Theme;
-  coachNote: string;
+  accent?: AccentKey;
+  coachNote?: string;
   recipient: ReportRecipient;
   includeMuscles?: boolean;
 }
 
-const MUSCLE_SWATCHES_LIGHT = ['#059669', '#007A99', '#4F46E5', '#D97706', '#636872', '#94A3B8'];
-const MUSCLE_SWATCHES_DARK = ['#22D37A', '#22D3EE', '#818CF8', '#FBBF24', '#8E95A2', '#475569'];
-
-function isTimedRaceAssessment(row: Pick<SynthesisAssessment, 'metric' | 'unit'>): boolean {
+function isTimedRaceAssessment(row: Pick<StudentSynthesisAssessment, 'metric' | 'unit'>): boolean {
   return (
     /^(秒|s|ms|毫秒|分|min)$/i.test(row.unit) &&
     /跑|冲刺|折返|游泳|用时|耗时|反应|\d+\s*(米|m)/i.test(row.metric)
@@ -442,7 +531,7 @@ function fmtSigned(value: number | null | undefined, unit = '', digits = 1): str
   return `${rounded > 0 ? '+' : ''}${rounded}${unit ? ' ' + unit : ''}`;
 }
 
-function fmtAssessmentDelta(row: SynthesisAssessment): { text: string; improved: boolean } {
+function fmtAssessmentDelta(row: StudentSynthesisAssessment): { text: string; improved: boolean } {
   if (row.count < 2) return { text: '首次', improved: false };
   const race = isTimedRaceAssessment(row);
   const delta = Number(row.delta.toFixed(race ? 2 : 1));
@@ -527,11 +616,11 @@ function wrapNoteLines(ctx: Context, text: string, maxWidth: number, maxLines = 
 }
 
 export function computeReportPosterHeight(
-  report: TrainingSynthesisResponse,
+  report: SynthesisPosterData,
   opts: Pick<SynthesisPosterOptions, 'coachNote' | 'includeMuscles'>,
 ): number {
   const pad = 44;
-  const note = (opts.coachNote || '').trim();
+  const note = report.range ? '' : (opts.coachNote || '').trim();
   const estNoteLines = note
     ? Math.min(8, note.split(/\r?\n/).reduce((sum, p) => sum + Math.max(1, Math.ceil(Array.from(p).length / 22)), 0))
     : 0;
@@ -555,7 +644,7 @@ export function drawSynthesisReportPoster(
   ctx: Context,
   width: number,
   height: number,
-  report: TrainingSynthesisResponse,
+  report: SynthesisPosterData,
   opts: SynthesisPosterOptions,
 ): void {
   if (!(width > 0 && height > 0) || !Number.isFinite(width + height)) return;
@@ -565,15 +654,13 @@ export function drawSynthesisReportPoster(
   const surface = dark ? '#1E232B' : '#F5F5F7';
   const track = dark ? '#272D37' : '#ECEEF1';
   const hairline = dark ? 'rgba(255,255,255,0.10)' : 'rgba(20,22,25,0.10)';
-  const emerald = dark ? '#22D37A' : '#059669';
-  const emeraldTint = dark ? 'rgba(34,211,122,0.16)' : 'rgba(5,150,105,0.12)';
-  const emeraldText = dark ? '#22D37A' : '#047857';
+  const { accent, tint, text: accentText } = accentPalette(opts.theme, opts.accent);
   const text = palette.text;
   const secondary = palette.secondary;
 
   const pad = 44;
   const innerW = REPORT_POSTER_WIDTH - pad * 2;
-  const note = (opts.coachNote || '').trim();
+  const note = report.range ? '' : (opts.coachNote || '').trim();
   const assessments = (report.assessments ?? []).slice(0, 4);
   const lifts = (report.liftHighlights ?? []).slice(0, 4);
   const muscleGroups = opts.includeMuscles
@@ -626,7 +713,7 @@ export function drawSynthesisReportPoster(
   if (noteLines.length) {
     const noteH = 38 + noteLines.length * 38 + 38;
     box(ctx, pad, y, innerW, noteH, 18, surface);
-    box(ctx, pad, y, 6, noteH, 3, emerald);
+    box(ctx, pad, y, 6, noteH, 3, accent);
     noteLines.forEach((line, idx) => {
       label(ctx, line, pad + 28, y + 34 + idx * 38, 25, text, 'left', 500, innerW - 44);
     });
@@ -645,12 +732,12 @@ export function drawSynthesisReportPoster(
     ov.streakWeeks > 0 ? `连续 ${ov.streakWeeks} 周达标` : '',
   ].filter(Boolean).join(' · ');
   if (planMeta) label(ctx, planMeta, pad + countW + 14, y + 32, 22, secondary, 'left', 500, 380);
-  label(ctx, `${fmtNum(ov.adherencePct, 0)}%`, REPORT_POSTER_WIDTH - pad, y + 30, 26, emerald, 'right', 700);
+  label(ctx, `${fmtNum(ov.adherencePct, 0)}%`, REPORT_POSTER_WIDTH - pad, y + 30, 26, accent, 'right', 700);
 
   const barY = y + 66;
   box(ctx, pad, barY, innerW, 12, 6, track);
   const ratio = clamp(ov.adherencePct / 100, ov.sessionsCompleted > 0 ? 0.04 : 0, 1);
-  if (ratio > 0) box(ctx, pad, barY, innerW * ratio, 12, 6, emerald);
+  if (ratio > 0) box(ctx, pad, barY, innerW * ratio, 12, 6, accent);
 
   const rpeDeltaStr = ov.rpeDelta != null && ov.rpeDelta !== 0 ? fmtSigned(ov.rpeDelta, '', 1) : '';
   const subFacts = [
@@ -678,8 +765,8 @@ export function drawSynthesisReportPoster(
     if (deltaText) {
       ctx.font = '600 19px sans-serif';
       const dw = Math.min(136, ctx.measureText(deltaText).width + 24);
-      box(ctx, rightX - dw, y + 26, dw, 36, 10, positive ? emeraldTint : surface);
-      label(ctx, deltaText, rightX - dw / 2, y + 44, 19, positive ? emeraldText : secondary, 'center', 600, dw - 10);
+      box(ctx, rightX - dw, y + 26, dw, 36, 10, positive ? tint : surface);
+      label(ctx, deltaText, rightX - dw / 2, y + 44, 19, positive ? accentText : secondary, 'center', 600, dw - 10);
       rightX -= dw + 12;
     }
 
@@ -725,7 +812,10 @@ export function drawSynthesisReportPoster(
     label(ctx, '本期训练部位分布', pad, y + 14, 21, secondary, 'left', 600);
     y += 36;
     const totalSets = Math.max(1, muscleGroups.reduce((sum, g) => sum + g.sets, 0));
-    const swatches = dark ? MUSCLE_SWATCHES_DARK : MUSCLE_SWATCHES_LIGHT;
+    const swatches = [...new Set([
+      accent, palette.strength, palette.volume, palette.orange, palette.secondary,
+      dark ? '#475569' : '#94A3B8', accentPalette(opts.theme, 'coral').accent,
+    ])];
     let mx = pad;
     muscleGroups.forEach((group, idx) => {
       const segW = Math.max(6, (group.sets / totalSets) * innerW);
@@ -743,3 +833,5 @@ export function drawSynthesisReportPoster(
   label(ctx, `Bodywork · ${report.gymBrand.name} · 真实训练记录`, REPORT_POSTER_WIDTH / 2, footY, 19, secondary, 'center', 500, innerW);
   ctx.restore();
 }
+
+export { drawSynthesisReportPoster as drawSynthesisPoster, drawWorkoutPoster as drawSharePoster };

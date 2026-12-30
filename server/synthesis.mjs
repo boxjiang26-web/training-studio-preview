@@ -354,6 +354,7 @@ export async function computeTrainingSynthesis(db, studentRow, { startDay, endDa
       setCompletionPct: pct(sum(active, 'targets'), plannedSets),
       streakWeeks,
     },
+    trainedDays: [...new Set(active.map(row => row.day))].sort(),
     weeklyRhythm,
     ...(cycle ? { cycle } : {}),
   };

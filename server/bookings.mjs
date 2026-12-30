@@ -907,6 +907,7 @@ export async function buildStudentSynthesis(db, student, rangeInput, dayInput, g
     range,
     startDay: raw.startDay,
     endDay: raw.endDay,
+    trainedDays: raw.trainedDays ?? [],
     student: {
       id: raw.student.id,
       name: raw.student.name,
@@ -918,6 +919,7 @@ export async function buildStudentSynthesis(db, student, rangeInput, dayInput, g
       adherencePct: raw.overview.adherencePct,
       completedSets: raw.overview.completedSets,
       plannedSets: raw.overview.plannedSets,
+      setCompletionPct: raw.overview.plannedSets > 0 ? Math.round(raw.overview.setCompletionPct) : null,
       totalVolumeKg: raw.overview.totalVolumeKg,
       avgRpe: raw.overview.avgRpe,
       streakWeeks: raw.overview.streakWeeks,

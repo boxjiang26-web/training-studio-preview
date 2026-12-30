@@ -564,6 +564,7 @@ export interface TrainingSynthesisResponse {
   endDay: string;
   priorStartDay: string;
   priorEndDay: string;
+  trainedDays: string[];
   overview: SynthesisOverview;
   liftHighlights: LiftHighlight[];
   loadSeries: SynthesisLoadPoint[];
@@ -913,6 +914,7 @@ export interface StudentSynthesisResponse {
   range: 'week' | 'month' | 'quarter' | 'year';
   startDay: string;
   endDay: string;
+  trainedDays: string[];
   student: { id: number; name: string; weeklyGoal: number };
   overview: {
     sessionsPlanned: number;
@@ -920,6 +922,7 @@ export interface StudentSynthesisResponse {
     adherencePct: number;
     completedSets: number;
     plannedSets: number;
+    setCompletionPct: number | null;
     totalVolumeKg: number;
     avgRpe: number | null;
     streakWeeks: number;

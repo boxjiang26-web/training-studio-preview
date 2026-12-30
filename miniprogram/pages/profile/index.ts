@@ -1,4 +1,8 @@
 import {
+  applyPageChrome, getAppearancePref, watchPageAppearance, themeClassFor, setAppearancePref, resolveEffectiveTheme,
+} from '../../utils/theme';
+import type { AppearancePref, AccentKey, ThemeMode } from '../../utils/theme';
+import {
   activeStudent, RevisionConflict, bindCode, getMe, logout, saveProfile, switchGym,
 } from '../../utils/api';
 import type { Me } from '../../utils/api';
@@ -21,6 +25,21 @@ function profileForm(profile: StudentProfile | null) {
 
 Page({
   data: {
+    themeClass: themeClassFor(getAppearancePref()),
+    appearance: getAppearancePref(),
+    darkMode: resolveEffectiveTheme() === 'dark',
+    modes: [
+      { key: 'system', label: '跟随系统' },
+      { key: 'light', label: '浅色' },
+      { key: 'dark', label: '深色' },
+    ],
+    accents: [
+      { key: 'emerald', label: '翠绿' },
+      { key: 'cyan', label: '青蓝' },
+      { key: 'indigo', label: '靛紫' },
+      { key: 'amber', label: '琥珀橙' },
+      { key: 'coral', label: '活力玫红' },
+    ],
     me: null as Me | null,
     form: profileForm(null),
     goals: [1, 2, 3, 4, 5, 6, 7],
@@ -46,7 +65,26 @@ Page({
   dirty: false,
   writing: null as Promise<boolean> | null,
 
+  stopAppearance: null as (() => void) | null,
+
+  chooseMode(event: WechatMiniprogram.Tap<{ mode: ThemeMode }>) {
+    const { mode } = event.currentTarget.dataset;
+    setAppearancePref({ mode });
+  },
+
+  chooseAccent(event: WechatMiniprogram.Tap<{ accent: AccentKey }>) {
+    const { accent } = event.currentTarget.dataset;
+    setAppearancePref({ accent });
+  },
+
   onShow() {
+    this.stopAppearance?.();
+    const refreshAppearance = (pref: AppearancePref): void => {
+      this.setData({ themeClass: themeClassFor(pref), appearance: pref, darkMode: resolveEffectiveTheme(pref) === 'dark' });
+      applyPageChrome(pref, { isTabPage: true });
+    };
+    this.stopAppearance = watchPageAppearance(this, refreshAppearance);
+    if (!this.stopAppearance && typeof getCurrentPages === 'function') return;
     if (!requireMembership() || this.data.busy) return;
     if (activeStudent(this.data.me) && this.dirty) {
       if (!this.data.saveError) void this.flush();
@@ -56,10 +94,14 @@ Page({
   },
 
   onHide() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
     if (this.dirty && !this.data.saveError) void this.flush();
   },
 
   onUnload() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
     clearTimeout(this.debounce);
   },
 

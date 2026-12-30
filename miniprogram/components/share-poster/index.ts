@@ -1,69 +1,18 @@
-import { findCanvas } from '../../utils/chart-surface';
+import { findCanvas, savePoster, sharePoster, watchPoster } from '../../utils/chart-surface';
+import type { PosterState } from '../../utils/chart-surface';
+import { resolveEffectiveTheme } from '../../utils/theme';
 import {
-  drawWorkoutPoster, POSTER_HEIGHT, POSTER_WIDTH, PR_PER_PAGE, resolveSystemTheme,
+  drawWorkoutPoster, POSTER_HEIGHT, POSTER_WIDTH, PR_PER_PAGE,
 } from '../../utils/canvas-charts';
 import { notify } from '../../utils/format';
 import type { WorkoutCompletion } from '../../utils/navigation';
 
-interface State {
-  canvas?: WechatMiniprogram.Canvas;
+interface State extends PosterState {
   logo?: WechatMiniprogram.CanvasImage;
   url?: string;
 }
 
 const states = new WeakMap<object, State>();
-
-function save(filePath: string): void {
-  wx.saveImageToPhotosAlbum({
-    filePath,
-    success: () => notify('已保存到相册'),
-    fail(error) {
-      if (/cancel/i.test(error.errMsg)) return;
-      wx.getSetting({
-        success({ authSetting }) {
-          if (authSetting['scope.writePhotosAlbum'] !== false && !/auth|deny|denied/i.test(error.errMsg)) {
-            return notify('保存失败，请检查系统相册权限和空间');
-          }
-          wx.showModal({
-            title: '允许保存到相册',
-            content: '请在设置中开启保存到相册权限，返回后将再次保存训练记录卡。',
-            confirmText: '去设置',
-            success({ confirm }) {
-              if (!confirm) return;
-              wx.openSetting({
-                success({ authSetting: next }) {
-                  if (next['scope.writePhotosAlbum']) {
-                    wx.saveImageToPhotosAlbum({
-                      filePath,
-                      success: () => notify('已保存到相册'),
-                      fail: () => notify('保存失败，请检查系统相册权限'),
-                    });
-                  }
-                },
-                fail: () => notify('无法打开设置，请手动授权'),
-              });
-            },
-          });
-        },
-        fail: () => notify('请检查保存到相册权限'),
-      });
-    },
-  });
-}
-
-function share(path: string): void {
-  const preview = () => wx.previewImage({
-    urls: [path],
-    fail: () => notify('预览失败，请保存后分享'),
-  });
-  if (!wx.showShareImageMenu) return preview();
-  wx.showShareImageMenu({
-    path,
-    fail(error) {
-      if (!/cancel/i.test(error.errMsg)) preview();
-    },
-  });
-}
 
 interface Data {
   canvasError: boolean;
@@ -96,11 +45,33 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
   },
   lifetimes: {
     ready() {
-      this.setData({ theme: resolveSystemTheme() });
+      const state: State = watchPoster(theme => {
+        if (states.get(this) !== state) return;
+        this.setData({ theme });
+        this.render();
+      });
+      states.set(this, state);
+      this.setData({ theme: resolveEffectiveTheme() });
       this.initCanvas();
     },
     detached() {
+      states.get(this)?.unsubscribe();
       states.delete(this);
+    },
+  },
+  pageLifetimes: {
+    hide() {
+      const state = states.get(this);
+      if (!state) return;
+      state.hidden = true;
+      state.version++;
+      this.setData({ exporting: false });
+    },
+    show() {
+      const state = states.get(this);
+      if (!state?.hidden) return;
+      state.hidden = false;
+      this.render();
     },
   },
   methods: {
@@ -108,19 +79,32 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
       this.setData({ canvasError: false }, () => this.initCanvas());
     },
     initCanvas() {
-      const state: State = {};
-      states.set(this, state);
+      const state = states.get(this);
+      if (!state) return;
+      state.canvas = undefined;
+      state.version++;
       findCanvas(this, () => states.get(this) === state, ({ node }) => {
         state.canvas = node;
         node.width = POSTER_WIDTH;
         node.height = POSTER_HEIGHT;
         this.render();
-      }, () => this.setData({ canvasError: true }));
+      }, () => {
+        state.canvas = undefined;
+        this.setData({ canvasError: true, ready: false, exporting: false });
+      });
     },
     render() {
       const state = states.get(this);
       const { payload, theme, page } = this.data;
-      if (!state?.canvas || !payload) return;
+      if (!state?.canvas) return;
+      state.version++;
+      if (this.data.exporting) this.setData({ exporting: false });
+      if (state.hidden) return;
+      if (!payload) {
+        state.canvas.getContext('2d').clearRect(0, 0, state.canvas.width, state.canvas.height);
+        this.setData({ ready: false });
+        return;
+      }
       const { canvas } = state;
       const url = payload.gymBrand.logoUrl;
       if (state.url !== url) {
@@ -140,12 +124,15 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
         }
       }
       drawWorkoutPoster(canvas.getContext('2d'), POSTER_WIDTH, POSTER_HEIGHT, {
-        ...payload, theme, page, logo: state.logo,
+        ...payload, theme, page, accent: state.accent, logo: state.logo,
       });
       this.setData({ ready: true, pages: Math.max(1, Math.ceil(payload.newPrs.length / PR_PER_PAGE)) });
     },
     selectTheme(event) {
-      this.setData({ theme: event.currentTarget.dataset.theme });
+      const state = states.get(this);
+      if (!state || this.data.exporting) return;
+      state.paper = event.currentTarget.dataset.theme;
+      this.setData({ theme: state.paper });
       this.render();
     },
     turnPage(event) {
@@ -155,8 +142,14 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
       this.render();
     },
     exportPoster(event) {
-      const canvas = states.get(this)?.canvas;
-      if (!canvas || !this.data.ready || this.data.exporting) return;
+      const state = states.get(this);
+      const canvas = state?.canvas;
+      if (!canvas || !this.data.ready || this.data.exporting || state.hidden) return;
+      const version = ++state.version;
+      const payload = this.data.payload;
+      if (!payload || (payload.isMinor && event.currentTarget.dataset.action === 'share')) return;
+      const current = (): boolean => states.get(this) === state && state.version === version
+        && this.data.payload === payload;
       const action = event.currentTarget.dataset.action;
       this.setData({ exporting: true });
       wx.canvasToTempFilePath({
@@ -167,13 +160,13 @@ Component<{ payload: WorkoutCompletion | null }, Data, Methods>({
         destHeight: POSTER_HEIGHT,
         fileType: 'png',
         success: ({ tempFilePath }) => {
-          if (!states.has(this)) return;
+          if (!current()) return;
           this.setData({ exporting: false });
-          if (action === 'save') save(tempFilePath);
-          else share(tempFilePath);
+          if (action === 'save') savePoster(tempFilePath, current);
+          else sharePoster(tempFilePath, current);
         },
         fail: () => {
-          if (!states.has(this)) return;
+          if (!current()) return;
           this.setData({ exporting: false });
           notify('生成记录卡失败，请重试');
         },

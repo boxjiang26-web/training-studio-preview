@@ -1,4 +1,4 @@
-<view class="screen" wx:if="{{result}}">
+<view class="screen {{themeClass}}" wx:if="{{result}}">
   <view class="center hero">
     <view class="seal"><view class="ico seal-ico ico-check"></view></view>
     <view class="title">训练已完成</view>

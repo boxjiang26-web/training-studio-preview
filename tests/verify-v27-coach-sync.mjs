@@ -223,9 +223,34 @@ export default async function verify(api, base) {
     await waitUntil(() => !page.data.bookingBusy, 'booking conflict retry');
     assert.equal(bookingRequestIds.length, 2);
     assert.equal(bookingRequestIds[0], bookingRequestIds[1]);
+    // Switching to New Student drawer must collapse booking form without discarding its draft/requestId.
+    page.openNewStudentFromBooking();
+    assert.equal(page.data.newStudentOpen, true);
+    assert.equal(page.data.bookingFormOpen, false);
+    assert.equal(page.data.bookingDraftActive, true);
+    assert.equal(page.data.bookingNote, '保留草稿');
+    page.openNewStudentFromBooking();
+    assert.equal(page.data.newStudentOpen, true);
+    page.toggleBookingForm();
+    assert.equal(page.data.bookingFormOpen, true);
+    assert.equal(page.data.newStudentOpen, false);
+    assert.equal(page.data.bookingNote, '保留草稿');
+    page.field(evt({ key: 'newStudentName' }, '跨馆临时名'));
+    page.toggleNewStudent();
+    assert.equal(page.data.newStudentOpen, true);
     wx.request = originalRequest;
     page.discardBookingDraft();
     await waitUntil(() => !page.data.bookingDraftActive, 'discard conflicted booking');
+    // Resetting (e.g. gym switch / logout) must clear new-student drawer & roster filter state.
+    const savedCoachToken = wx.getStorageSync('studio.coach:' + base);
+    page.reset();
+    assert.equal(page.data.newStudentOpen, false);
+    assert.equal(page.data.newStudentName, '');
+    assert.equal(page.data.newStudentCoachIndex, 0);
+    assert.equal(page.data.coachFilterIndex, 0);
+    assert.equal(page.data.coachFilterId, 0);
+    wx.setStorageSync('studio.coach:' + base, savedCoachToken);
+    await page.loadRoster();
 
     // Pin studentA & studentB for semi-private coaching (coachUserId isolated storage key!)
     page.togglePin(evt({ id: studentA }));

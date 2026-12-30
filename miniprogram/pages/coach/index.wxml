@@ -1,18 +1,22 @@
-<view class="screen {{learner && tab === 'floor' ? 'in-session' : ''}}">
-  <view wx:if="{{!learner || tab !== 'floor'}}" class="spread head">
-    <view class="grow">
+<view class="screen {{themeClass}} {{learner && tab === 'floor' ? 'in-session' : ''}}">
+  <view wx:if="{{!learner || tab !== 'floor'}}" class="head">
+    <view class="spread head-top">
       <block wx:if="{{roster}}">
-        <view class="row coach-identity">
-          <view class="title">{{roster.activeGym.name}}</view>
-          <text class="role-badge {{isAdmin ? 'role-admin' : 'role-coach'}}">{{isAdmin ? '馆长 · 全馆视角' : '教练 · 个人带教'}}</text>
-        </view>
-        <view class="muted head-sub">{{roster.user.displayName}}</view>
+        <picker wx:if="{{tab === 'floor' && roster.memberships.length > 1}}" class="grow gym-picker" disabled="{{busy || bookingBusy}}" range="{{gyms}}" bindchange="gym">
+          <view class="row coach-gym-row">
+            <view class="title head-title">{{roster.activeGym.name}}</view>
+            <view class="ico ico-sm ico-chevron-down muted-ico"></view>
+          </view>
+        </picker>
+        <view wx:else class="title head-title grow">{{roster.activeGym.name}}</view>
       </block>
-      <block wx:else>
-        <view class="title">教职登录</view>
-      </block>
+      <view wx:else class="title head-title grow">教职登录</view>
+      <button class="ghost-pill" disabled="{{bookingBusy}}" bindtap="student">{{roster ? '切换身份' : '返回选身份'}}</button>
     </view>
-    <button class="ghost-pill" disabled="{{bookingBusy}}" bindtap="student">{{roster ? '切换身份' : '返回选身份'}}</button>
+    <view wx:if="{{roster}}" class="row head-meta">
+      <text class="role-badge {{isAdmin ? 'role-admin' : 'role-coach'}}">{{isAdmin ? '馆长 · 全馆视角' : '教练 · 个人带教'}}</text>
+      <text class="muted head-user">当前账号 · {{roster.user.displayName}}</text>
+    </view>
   </view>
 
   <view wx:if="{{error}}" class="card red">
@@ -377,15 +381,31 @@
 
     <!-- TAB 3: GYM ADMIN & ACCOUNT -->
     <block wx:elif="{{tab === 'manage'}}">
+      <view class="card">
+        <view class="heading">外观与主题色</view>
+        <view class="seg-rail space">
+          <view class="seg-thumb" style="width: calc((100% - 12rpx) / 3); transform: translateX({{appearance.mode === 'system' ? 0 : appearance.mode === 'light' ? 100 : 200}}%);"></view>
+          <button wx:for="{{modes}}" wx:key="key" class="seg-btn {{appearance.mode === item.key ? 'active' : ''}}"
+            data-mode="{{item.key}}" bindtap="chooseMode">{{item.label}}</button>
+        </view>
+        <view class="row space-sm">
+          <button wx:for="{{accents}}" wx:key="key" class="tone-option grow {{appearance.accent === item.key ? 'chosen' : ''}}"
+            aria-label="{{item.label}}{{appearance.accent === item.key ? '，已选中' : ''}}" data-accent="{{item.key}}" bindtap="chooseAccent">
+            <view class="tone-dot {{darkMode ? 'theme-dark' : 'theme-light'}} accent-{{item.key}}">{{appearance.accent === item.key ? '✓' : ''}}</view>
+            <text>{{item.label}}</text>
+          </button>
+        </view>
+        <view class="muted space-sm">警示信息始终使用独立的红色。</view>
+      </view>
       <block wx:if="{{isAdmin}}">
         <view class="caption">教职团队</view>
         <view class="card">
-          <view class="spread">
-            <view>
+          <view class="spread staff-head">
+            <view class="grow staff-head-info">
               <view class="heading">成员名单 · {{staffList.length}}</view>
               <view class="muted">网页端与小程序共用账号</view>
             </view>
-            <view class="row">
+            <view class="row staff-head-actions">
               <button class="chip-btn {{attachStaffOpen ? 'primary' : ''}}" bindtap="toggleAttachStaff">关联教练</button>
               <button class="chip-btn {{newStaffOpen ? '' : 'primary'}}" bindtap="toggleNewStaff">
                 <view wx:if="{{!newStaffOpen}}" class="ico ico-sm ico-plus"></view>
@@ -496,54 +516,68 @@
     <block wx:else>
       <!-- Roster View -->
       <block wx:if="{{!learner}}">
-        <view class="card roster-controls">
+        <view class="card lesson-card">
           <view class="spread">
-            <picker class="grow" disabled="{{busy || bookingBusy || roster.memberships.length < 2}}" range="{{gyms}}" bindchange="gym">
-              <view class="row heading">
-                <text>{{roster.memberships.length > 1 ? roster.activeGym.name : '预约课程'}}</text>
-                <view wx:if="{{roster.memberships.length > 1}}" class="ico ico-sm ico-chevron-down"></view>
-              </view>
-            </picker>
-            <button class="chip-btn primary" bindtap="toggleNewStudent">
-              <view wx:if="{{!newStudentOpen}}" class="ico ico-sm ico-plus"></view>
-              <text>{{newStudentOpen ? '收起' : '新建学员'}}</text>
-            </button>
-          </view>
-          <view class="spread roster-filters">
-            <view class="row date-controls">
-              <button class="link" aria-label="前一天" disabled="{{busy}}" data-delta="-1" bindtap="shiftDate"><view class="ico ico-chevron-left"></view></button>
-              <picker mode="date" value="{{day}}" disabled="{{busy}}" bindchange="date">
-                <view class="row"><text>{{day}}</text><view class="ico ico-sm ico-chevron-down"></view></view>
-              </picker>
-              <button class="link" aria-label="后一天" disabled="{{busy}}" data-delta="1" bindtap="shiftDate"><view class="ico ico-chevron-right"></view></button>
+            <view class="grow">
+              <view class="heading">{{day === todayDate ? '今日课程' : day + ' 课程'}}</view>
+              <block wx:if="{{bookingLoadState === 'ready'}}">
+                <view class="lesson-total">{{dayBookings.length}}<text> 节预约</text></view>
+                <view class="muted">已完成 {{lessonFocus.completed}} · 待上 {{lessonFocus.pending}}</view>
+              </block>
+              <view wx:else class="muted space">{{bookingLoadState === 'loading' ? '正在读取预约…' : '预约读取失败，请在下方重试'}}</view>
             </view>
-            <picker wx:if="{{isAdmin && coachFilterNames.length > 1}}" range="{{coachFilterNames}}" value="{{coachFilterIndex}}" bindchange="filterCoach">
-              <view class="row blue"><text>学员 · {{coachFilterNames[coachFilterIndex]}}</text><view class="ico ico-sm ico-chevron-down"></view></view>
-            </picker>
-            <button class="link" loading="{{busy}}" disabled="{{busy}}" bindtap="reload">刷新</button>
+            <view wx:if="{{bookingLoadState === 'ready'}}" class="center">
+              <view class="mini-ring">
+                <view class="mini-ring-scale"><activity-ring session-pct="{{lessonFocus.pct}}" /></view>
+              </view>
+              <view class="muted">当日预约完成率</view>
+            </view>
           </view>
-
-          <view wx:if="{{newStudentOpen}}" class="floor-drawer space">
-            <view class="heading">新建学员档案</view>
-            <input class="space" placeholder="学员姓名" value="{{newStudentName}}" data-key="newStudentName" bindinput="field" maxlength="60" />
-            <picker wx:if="{{isAdmin && assignCoachNames.length}}" class="space" range="{{assignCoachNames}}" value="{{newStudentCoachIndex}}" bindchange="pickNewStudentCoach">
-              <view class="field spread"><text>负责教练：{{assignCoachNames[newStudentCoachIndex]}}</text><view class="ico ico-sm ico-chevron-down"></view></view>
-            </picker>
-            <button class="full primary space" disabled="{{busy}}" bindtap="createStudent">建立档案</button>
+          <scroll-view wx:if="{{lessonFocus.shortcuts.length}}" scroll-x class="strip space-sm">
+            <view class="strip-inner">
+              <button wx:for="{{lessonFocus.shortcuts}}" wx:key="id" class="lesson-shortcut"
+                data-id="{{item.id}}" data-day="{{day}}" bindtap="enterLesson" disabled="{{busy || bookingBusy || bookingLoadState !== 'ready'}}">
+                {{item.action}} · {{item.name}}{{studentIdHints[item.id] ? ' #' + item.id : ''}}
+              </button>
+            </view>
+          </scroll-view>
+          <button class="full lesson-picker space-sm" bindtap="toggleQuickRoster"
+            disabled="{{busy || bookingBusy || bookingLoadState !== 'ready' || !filteredStudents.length}}">
+            {{quickRosterOpen ? '收起学员' : '+ 临场速记 · 选学员'}}
+          </button>
+          <view wx:if="{{quickRosterOpen}}" class="wrap space-sm">
+            <button wx:for="{{filteredStudents}}" wx:key="id" class="chip-btn" data-quick="{{true}}" data-day="{{day}}"
+              data-id="{{item.id}}" bindtap="enterLesson" disabled="{{busy || bookingBusy || bookingLoadState !== 'ready'}}">
+              {{item.name}}{{studentIdHints[item.id] ? ' #' + item.id : ''}}
+            </button>
           </view>
         </view>
 
-        <!-- Daily Course Bookings Card -->
+        <!-- Daily Course Bookings Card (with integrated date & refresh strip) -->
         <view class="card booking-card">
-          <view class="spread">
+          <view class="spread booking-head">
             <view class="grow">
-              <view class="heading">当日预约<text wx:if="{{bookingLoadState === 'ready'}}"> · {{dayBookings.length}} 节</text></view>
-              <view class="muted">{{day}} · {{isAdmin ? '全馆课程' : '我的课程'}}</view>
+              <view class="row booking-title-row">
+                <view class="heading">当日预约</view>
+                <text wx:if="{{bookingLoadState === 'ready'}}" class="pill {{dayBookings.length ? 'blue' : ''}}">{{dayBookings.length}} 节</text>
+              </view>
+              <view class="muted booking-scope">{{isAdmin ? '全馆课程' : '我的课程'}}</view>
             </view>
-            <button class="chip-btn booking-trigger {{bookingFormOpen ? '' : 'primary'}}" disabled="{{bookingBusy || (!roster.students.length && !bookingDraftActive)}}" bindtap="toggleBookingForm">
+            <button wx:if="{{roster.students.length || bookingDraftActive}}" class="chip-btn booking-trigger {{bookingFormOpen ? '' : 'primary'}}" disabled="{{bookingBusy}}" bindtap="toggleBookingForm">
               <view wx:if="{{!bookingFormOpen && !bookingDraftActive}}" class="ico ico-sm ico-plus"></view>
               <text>{{bookingFormOpen ? '收起' : bookingDraftActive ? '继续编辑' : '预约课程'}}</text>
             </button>
+          </view>
+
+          <view class="spread booking-toolbar">
+            <view class="row date-controls">
+              <button class="link" aria-label="前一天" disabled="{{busy || bookingBusy}}" data-delta="-1" bindtap="shiftDate"><view class="ico ico-chevron-left"></view></button>
+              <picker mode="date" value="{{day}}" disabled="{{busy || bookingBusy}}" bindchange="date">
+                <view class="row date-readout"><text>{{day}}</text><view class="ico ico-sm ico-chevron-down"></view></view>
+              </picker>
+              <button class="link" aria-label="后一天" disabled="{{busy || bookingBusy}}" data-delta="1" bindtap="shiftDate"><view class="ico ico-chevron-right"></view></button>
+            </view>
+            <button class="link booking-refresh" loading="{{busy}}" disabled="{{busy || bookingBusy}}" bindtap="reload">刷新</button>
           </view>
 
           <!-- Create / Reschedule Booking Drawer -->
@@ -596,13 +630,17 @@
           <view wx:if="{{bookingLoadState === 'loading'}}" class="muted booking-list-state">正在读取当日预约…</view>
           <view wx:elif="{{bookingLoadState === 'error'}}" class="booking-list-state booking-load-error">
             <text>预约信息读取失败</text>
-            <button class="link" disabled="{{busy}}" bindtap="retryDayBookings">重试</button>
+            <button class="link" disabled="{{busy || bookingBusy}}" bindtap="retryDayBookings">重试</button>
           </view>
-          <view wx:elif="{{!dayBookings.length && !bookingFormOpen}}" class="muted booking-list-state">
-            {{roster.students.length ? '当日暂无预约，可点击「预约课程」添加。' : '先新建学员，再为学员预约课程。'}}
+          <view wx:elif="{{!dayBookings.length && !bookingFormOpen && !bookingDraftActive}}" class="booking-list-state booking-empty-box">
+            <text class="muted">{{roster.students.length ? '当日暂无预约，可点击右上角「预约课程」添加。' : '先新建学员档案，再为学员预约课程。'}}</text>
+            <button wx:if="{{!roster.students.length}}" class="chip-btn booking-empty-cta" disabled="{{busy || bookingBusy}}" bindtap="openNewStudentFromBooking">
+              <view class="ico ico-sm ico-plus"></view>
+              <text>新建学员</text>
+            </button>
           </view>
           <block wx:if="{{bookingLoadState === 'ready' && !bookingFormOpen}}">
-          <view wx:for="{{dayBookings}}" wx:key="id" class="booking-row">
+          <view wx:for="{{dayBookings}}" wx:key="id" class="booking-row {{item.status === 'completed' ? 'is-completed' : 'is-booked'}}">
             <view class="spread">
               <view class="row booking-time-wrap">
                 <text class="booking-time">{{item.timeRange}}</text>
@@ -629,7 +667,7 @@
 
         <view wx:if="{{pinnedStudents.length}}" class="card roster-live">
           <view class="spread">
-            <view class="heading">本节在练</view>
+            <view class="heading">本节固定学员</view>
             <text class="muted">{{pinnedStudents.length}} / 3 人</text>
           </view>
           <view class="row space-sm switch-row">
@@ -642,22 +680,42 @@
         </view>
 
         <view class="card roster-list">
-          <view class="spread">
-            <view class="heading">学员名单</view>
-            <text class="muted">{{filteredStudents.length}} 人</text>
+          <view class="spread roster-head">
+            <view class="row roster-title-row grow">
+              <view class="heading">学员名单</view>
+              <text class="muted roster-count">{{filteredStudents.length}} 人</text>
+            </view>
+            <button class="chip-btn roster-add-btn {{!roster.students.length && !newStudentOpen ? 'primary' : ''}}" disabled="{{busy || bookingBusy}}" bindtap="toggleNewStudent">
+              <view wx:if="{{!newStudentOpen}}" class="ico ico-sm ico-plus"></view>
+              <text>{{newStudentOpen ? '收起' : '新建学员'}}</text>
+            </button>
           </view>
+
+          <view wx:if="{{newStudentOpen}}" id="roster-new-student-form" class="floor-drawer new-student-drawer space-sm">
+            <view class="heading">新建学员档案</view>
+            <input class="space" placeholder="学员姓名" value="{{newStudentName}}" disabled="{{busy || bookingBusy}}" data-key="newStudentName" bindinput="field" maxlength="60" />
+            <picker wx:if="{{isAdmin && assignCoachNames.length}}" class="space" range="{{assignCoachNames}}" value="{{newStudentCoachIndex}}" disabled="{{busy || bookingBusy}}" bindchange="pickNewStudentCoach">
+              <view class="field spread"><text>负责教练：{{assignCoachNames[newStudentCoachIndex]}}</text><view class="ico ico-sm ico-chevron-down"></view></view>
+            </picker>
+            <button class="full primary space" disabled="{{busy || bookingBusy}}" bindtap="createStudent">建立档案</button>
+          </view>
+
           <view wx:if="{{roster.students.length}}" class="row roster-search">
             <input class="grow" placeholder="搜索姓名或编号" value="{{rosterQuery}}" bindinput="searchRoster" maxlength="60" />
             <button wx:if="{{rosterQuery}}" class="link" bindtap="clearRosterSearch">清空</button>
+            <picker wx:if="{{isAdmin && coachFilterNames.length > 1}}" range="{{coachFilterNames}}" value="{{coachFilterIndex}}" bindchange="filterCoach">
+              <view class="roster-filter-pill">
+                <text class="roster-filter-text">{{coachFilterNames[coachFilterIndex]}}</text>
+                <view class="ico ico-sm ico-chevron-down"></view>
+              </view>
+            </picker>
           </view>
-          <view wx:if="{{!filteredStudents.length}}" class="muted space">{{rosterQuery ? '没有匹配的学员，请调整搜索条件。' : isAdmin && coachFilterIndex ? '这位教练还没有学员，可切换筛选条件。' : '暂无学员，点击上方「新建学员」建立档案。'}}</view>
+          <view wx:if="{{!filteredStudents.length}}" class="muted space">{{rosterQuery ? '没有匹配的学员，请调整搜索条件。' : isAdmin && coachFilterIndex ? '这位教练还没有学员，可切换筛选条件。' : '暂无学员，点击右上角「新建学员」建立档案。'}}</view>
           <view wx:for="{{filteredStudents}}" wx:key="id" class="person-row">
             <button class="person grow" bindtap="select" data-index="{{index}}" data-id="{{item.id}}" disabled="{{busy}}">
-              <view class="spread full-width">
-                <view class="wrap grow person-identity">
+              <view class="spread full-width person-top">
+                <view class="row grow person-name-wrap">
                   <text class="person-name">{{item.name}}{{studentIdHints[item.id] ? ' · #' + item.id : ''}}</text>
-                  <text wx:for="{{item.goalTags}}" wx:for-item="tag" wx:key="*this" class="goal-tag">{{tag}}</text>
-                  <text wx:if="{{item.primaryGoal}}" class="goal-note">{{item.primaryGoal}}</text>
                   <text wx:if="{{item.isSubstitute}}" class="pill orange">协管</text>
                   <text wx:if="{{item.isMinor}}" class="pill">未成年</text>
                 </view>
@@ -665,6 +723,10 @@
                   <text>{{item.status}}</text>
                   <view class="ico ico-sm ico-chevron-right"></view>
                 </view>
+              </view>
+              <view wx:if="{{item.goalTags.length || item.primaryGoal}}" class="wrap goal-line person-goals">
+                <text wx:for="{{item.goalTags}}" wx:for-item="tag" wx:key="*this" class="goal-tag">{{tag}}</text>
+                <text wx:if="{{item.primaryGoal}}" class="goal-note">{{item.primaryGoal}}</text>
               </view>
               <view wx:if="{{item.lastLine}}" class="injury-row">{{item.lastLine}}</view>
             </button>
@@ -705,6 +767,7 @@
                 <text wx:if="{{learner.primaryGoal}}" class="goal-note">{{learner.primaryGoal}}</text>
               </view>
             </view>
+            <button class="light-toggle" aria-label="{{darkMode ? '切换浅色' : '切换深色'}}" bindtap="switchLight">{{darkMode ? '☀' : '☾'}}</button>
             <button wx:if="{{syncLabel && (syncStatus === 'offline' || syncStatus === 'error')}}" class="sync-pill warn" bindtap="retrySync">{{syncLabel}}</button>
             <text wx:elif="{{syncLabel}}" class="sync-pill {{syncStatus === 'synced' ? 'ok' : ''}}">{{syncLabel}}</text>
           </view>
@@ -1040,10 +1103,16 @@
               <!-- Focus Card -->
               <view class="card focus-card {{groupLabels[focus.exercise] ? 'grouped' : ''}}">
                 <view class="spread">
-                  <view class="wrap grow focus-heading">
+                  <button class="focus-arrow" data-delta="-1" aria-label="上一个动作" disabled="{{structuralPending || !focus.exercise}}" bindtap="stepFocus">‹</button>
+                  <view class="wrap grow focus-heading" bindtouchstart="startSwipe" bindtouchmove="moveSwipe"
+                    bindtouchend="endSwipe" bindtouchcancel="cancelSwipe">
                     <text wx:if="{{groupLabels[focus.exercise]}}" class="pill blue">{{groupLabels[focus.exercise]}}</text>
                     <view class="focus-title">{{focusMove.name}}</view>
                   </view>
+                  <button class="focus-arrow" data-delta="1" aria-label="下一个动作" disabled="{{structuralPending || focus.exercise + 1 >= focusChips.length}}" bindtap="stepFocus">›</button>
+                </view>
+                <view class="spread" wx:if="{{focusCanReplace || focusMove.adHoc || focus.entry.prefilled}}">
+                  <text class="muted grow">{{focus.entry.prefilled && !focus.entry.done ? '预填参考 · 确认后计入' : ''}}</text>
                   <button wx:if="{{focusCanReplace || focusMove.adHoc}}" class="link" data-index="{{focus.exercise}}" bindtap="choose">
                     {{focusMove.adHoc ? '改名 / 换动作' : '换动作'}}
                   </button>
@@ -1101,7 +1170,7 @@
                     <button class="quick-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="weight"
                       data-delta="{{focus.entry.unit === 'lb' ? -5 : -2.5}}" bindtap="step">{{focus.entry.unit === 'lb' ? '−5' : '−2.5'}}</button>
                     <button class="step-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="weight" data-delta="-0.5" bindtap="step">−0.5</button>
-                    <input class="grow step-input" aria-label="实际负重，{{focus.entry.unit}}" type="digit" value="{{focusWeightText}}"
+                    <input class="grow step-input {{focus.entry.prefilled && !focus.entry.done ? 'prefilled' : ''}}" aria-label="实际负重，{{focus.entry.unit}}" type="digit" value="{{focusWeightText}}"
                       placeholder="{{focusMove.loadUnit === '自重' ? '自重' : focus.entry.unit}}"
                       data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="weight" bindinput="input" />
                     <button class="step-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="weight" data-delta="0.5" bindtap="step">+0.5</button>
@@ -1119,7 +1188,7 @@
                 <view class="row stepper">
                   <button class="step-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="reps" data-delta="{{focusMove.unit === '秒' ? -15 : -5}}" bindtap="step">−{{focusMove.unit === '秒' ? 15 : 5}}</button>
                   <button class="step-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="reps" data-delta="{{focusMove.unit === '秒' ? -5 : -1}}" bindtap="step">−{{focusMove.unit === '秒' ? 5 : 1}}</button>
-                  <input class="grow step-input" type="number" value="{{focusRepsText}}" aria-label="{{focusMove.unit === '秒' ? '实际秒数' : '实际次数'}}" placeholder="—"
+                  <input class="grow step-input {{focus.entry.prefilled && !focus.entry.done ? 'prefilled' : ''}}" type="number" value="{{focusRepsText}}" aria-label="{{focusMove.unit === '秒' ? '实际秒数' : '实际次数'}}" placeholder="—"
                     data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="reps" bindinput="input" />
                   <button class="step-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="reps" data-delta="{{focusMove.unit === '秒' ? 5 : 1}}" bindtap="step">+{{focusMove.unit === '秒' ? 5 : 1}}</button>
                   <button class="step-btn" data-exercise="{{focus.exercise}}" data-set="{{focus.set}}" data-field="reps" data-delta="{{focusMove.unit === '秒' ? 15 : 5}}" bindtap="step">+{{focusMove.unit === '秒' ? 15 : 5}}</button>
@@ -1203,6 +1272,20 @@
               <button class="finish-btn {{completedCount === plannedCount ? 'primary' : ''}}" disabled="{{busy || structuralPending || conflict || !canFinish}}" bindtap="finish">{{state.workout.reopened ? '保存修改并重新结课' : '结束训练'}}</button>
             </view>
           </block>
+
+          <view wx:if="{{state.plan || operations.length}}" class="card operation-log">
+            <button class="full spread" bindtap="toggleOperations">
+              <text>本节操作记录 · {{operations.length}}</text>
+              <text class="muted">{{operationsOpen ? '收起' : '展开'}}</text>
+            </button>
+            <block wx:if="{{operationsOpen}}">
+              <view class="muted space-sm">本次打开期间的操作记录，仅在本机显示</view>
+              <view wx:for="{{operations}}" wx:key="index" class="row line space-sm">
+                <text class="muted">{{item.time}}</text>
+                <text class="grow">{{item.description}}</text>
+              </view>
+            </block>
+          </view>
 
           <!-- Compact Control & Context Card -->
           <view class="card compact-card">

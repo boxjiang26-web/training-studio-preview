@@ -1,4 +1,4 @@
-<view class="screen">
+<view class="screen {{themeClass}}">
   <view class="card">
     <view class="heading">正在进入训练成果</view>
     <view class="muted space-sm">每次训练由教练记录，完成后可在「成果」页查看成长变化。</view>

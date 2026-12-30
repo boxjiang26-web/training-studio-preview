@@ -1,7 +1,9 @@
-import { drawBarChart, drawLineChart, hitTestChartIndex } from '../../utils/canvas-charts';
+import { drawTrendChart, hitTestChartIndex, accentPalette } from '../../utils/canvas-charts';
 import type { Accent, ChartGeometry, ChartOptions } from '../../utils/canvas-charts';
 import type { TrendPoint } from '../../utils/types';
-import { animateSurface, attachSurface, detachSurface, finishAnimation, surfaceFor } from '../../utils/chart-surface';
+import {
+  animateSurface, attachSurface, detachSurface, finishAnimation, hideSurface, retrySurface, showSurface, surfaceFor,
+} from '../../utils/chart-surface';
 
 interface Props {
   points: TrendPoint[];
@@ -15,6 +17,7 @@ interface Props {
 interface Readout {
   canvasError: boolean;
   activeIndex: number;
+  readoutColor: string;
   activeDay: string;
   activeReadout: string;
 }
@@ -38,7 +41,7 @@ Component<Props, Readout, Methods>({
     domainMin: { type: null, value: null },
     domainMax: { type: null, value: null },
   },
-  data: { canvasError: false, activeDay: '', activeReadout: '', activeIndex: -1 },
+  data: { canvasError: false, readoutColor: '', activeDay: '', activeReadout: '', activeIndex: -1 },
   observers: {
     'points, kind, accent, unit, domainMin, domainMax'() {
       this.render(-1, true);
@@ -55,7 +58,10 @@ Component<Props, Readout, Methods>({
   },
   pageLifetimes: {
     hide() {
-      finishAnimation(this);
+      hideSurface(this);
+    },
+    show() {
+      showSurface(this);
     },
     resize() {
       this.initCanvas();
@@ -63,7 +69,7 @@ Component<Props, Readout, Methods>({
   },
   methods: {
     retryCanvas() {
-      this.setData({ canvasError: false }, () => this.initCanvas());
+      this.setData({ canvasError: false }, retrySurface(this, () => this.initCanvas()));
     },
     initCanvas() {
       attachSurface(this, animate => this.render(this.data.activeIndex, animate), () => {
@@ -78,17 +84,19 @@ Component<Props, Readout, Methods>({
       const activeIndex = points[index] ? index : points.length - 1;
       const current = points[activeIndex];
       const options: ChartOptions = {
-        points, theme, accent, activeIndex,
+        points, theme, activeIndex,
+        accent: surface.accent,
+        seriesColor: accent,
         domainMin: domainMin ?? undefined,
         domainMax: domainMax ?? undefined,
       };
-      const draw = kind === 'bar' ? drawBarChart : drawLineChart;
       const duration = animate && points.length ? 560 : 0;
       animateSurface(surface, duration, progress => {
-        geometry.set(this, draw(context, width, height, options, progress));
+        geometry.set(this, drawTrendChart(context, width, height, { ...options, kind }, progress));
       });
       this.setData({
         activeIndex,
+        readoutColor: accentPalette(theme, surface.accent).text,
         activeDay: current?.day ?? '',
         activeReadout: current ? current.value + (unit ? ' ' + unit : '') : '',
       });

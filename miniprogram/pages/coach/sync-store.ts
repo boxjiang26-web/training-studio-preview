@@ -23,7 +23,18 @@ export interface BucketConflict {
   remoteState: DayState;
 }
 
+export interface SessionOperation {
+  time: string;
+  description: string;
+}
+
+function appendOperation(bucket: SessionBucket, description: string): void {
+  const time = new Date().toTimeString().slice(0, 8);
+  bucket.operations = [...bucket.operations, { time, description }];
+}
+
 export interface SessionBucket {
+  operations: SessionOperation[];
   key: string;
   studentId: number;
   day: string;
@@ -161,6 +172,13 @@ export class CoachSyncStore {
     return this.buckets.get(bucket.key) === bucket;
   }
 
+  // The same bucket object can be rebound to a new plan or reopen while a response is pending.
+  guardSession(bucket: SessionBucket): () => boolean {
+    const { planId, planInstanceId, reopenToken, reopened } = bucket;
+    return () => this.valid(bucket) && bucket.planId === planId && bucket.planInstanceId === planInstanceId &&
+      bucket.reopenToken === reopenToken && bucket.reopened === reopened;
+  }
+
   canMerge(bucket: SessionBucket, stamp: ReturnType<typeof readStamp>): boolean {
     return this.valid(bucket) && !stamp.pending && !bucket.writing && !bucket.structuralPending &&
       !bucket.conflict && !this.hasDirty(bucket) && stamp.key === bucket.key &&
@@ -268,6 +286,7 @@ export class CoachSyncStore {
       studentId,
       day,
       ...identity(remoteState),
+      operations: existing && sameSession(existing, remoteState) ? existing.operations : [],
       structuralSeq: 0,
       planRev,
       workoutRev,
@@ -351,7 +370,7 @@ export class CoachSyncStore {
 
       try {
         while (bucket.editSeq > bucket.acknowledgedSeq && !bucket.conflict) {
-          const frozenPlanId = bucket.planId;
+          const current = this.guardSession(bucket);
           const frozenSeq = bucket.editSeq;
           const frozenRev = bucket.workoutRev;
           const frozenRows = cloneRows(bucket.rows);
@@ -363,7 +382,16 @@ export class CoachSyncStore {
           });
 
           // If a structural op replaced the plan while this response was in flight, drop stale response
-          if (!this.valid(bucket) || bucket.planId !== frozenPlanId) return false;
+          if (!current()) return false;
+
+          const previous = bucket.state.workout?.setLogs;
+          if (previous) {
+            saved.setLogs.forEach((row, i) => row.forEach((entry, j) => {
+              if (!entry.done && previous[i]?.[j]?.done) {
+                appendOperation(bucket, '撤销勾选 · ' + bucket.state.plan?.items[i].name + ' 第 ' + (j + 1) + ' 组');
+              }
+            }));
+          }
 
           // Always advance confirmed server rev even if user typed newer edits while in flight (P0-3)
           bucket.workoutRev = saved.rev;
@@ -508,7 +536,7 @@ export class CoachSyncStore {
     }
   }
 
-  applyDay(bucket: SessionBucket, state: DayState, preferred?: Position): void {
+  applyDay(bucket: SessionBucket, state: DayState, preferred?: Position, operation?: string): void {
     if (!this.valid(bucket)) return;
     if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
     bucket.debounceTimer = null;
@@ -518,7 +546,9 @@ export class CoachSyncStore {
     bucket.setTimerPos = null;
     bucket.structuralSeq++;
     bucket.submission = undefined;
+    if (!sameSession(bucket, state)) bucket.operations = [];
     Object.assign(bucket, identity(state));
+    if (operation) appendOperation(bucket, operation);
     bucket.state = state;
     bucket.planRev = state.plan?.rev ?? 0;
     bucket.workoutRev = state.workout?.rev ?? 0;
@@ -536,18 +566,28 @@ export class CoachSyncStore {
 
   async refreshDay(bucket: SessionBucket): Promise<void> {
     if (!this.valid(bucket)) return;
+    const current = this.guardSession(bucket);
     const state = await coachRequest<DayState>(`day?student=${bucket.studentId}&day=${bucket.day}`);
-    this.applyDay(bucket, state);
+    if (current()) this.applyDay(bucket, state);
   }
 
-  async applyCancelResult(bucket: SessionBucket, result: Pick<FloorCancelResponse, 'cancelled'>): Promise<void> {
+  async applyCancelResult(
+    bucket: SessionBucket,
+    result: Pick<FloorCancelResponse, 'cancelled'>,
+    operation?: string,
+  ): Promise<void> {
     if (!this.valid(bucket) || !result.cancelled) return;
     bucket.floorView = 'focus';
-    this.applyDay(bucket, { ...bucket.state, plan: null, workout: null, feedback: null });
+    this.applyDay(bucket, { ...bucket.state, plan: null, workout: null, feedback: null }, undefined, operation);
     await this.refreshDay(bucket);
   }
 
-  applyFloorResult(bucket: SessionBucket, result: FloorProgressResponse, jumpTo?: Position): void {
+  applyFloorResult(
+    bucket: SessionBucket,
+    result: FloorProgressResponse,
+    jumpTo?: Position,
+    operation?: string,
+  ): void {
     if (!this.valid(bucket)) return;
     const nextState: DayState = {
       ...bucket.state,
@@ -558,6 +598,8 @@ export class CoachSyncStore {
       ...(result.latestE1rms ? { latestE1rms: result.latestE1rms } : {}),
     };
     const nextRows = cloneRows(result.workout.setLogs);
+    if (!sameSession(bucket, nextState)) bucket.operations = [];
+    if (operation) appendOperation(bucket, operation);
     bucket.state = nextState;
     Object.assign(bucket, identity(nextState));
     bucket.submission = undefined;
@@ -608,12 +650,14 @@ export class CoachSyncStore {
       if (bucket.studentId !== studentId) continue;
       if (daySet && !daySet.has(bucket.day)) continue;
       if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
+      bucket.operations = [];
       this.buckets.delete(key);
     }
   }
 
   clearAll(): void {
     for (const bucket of this.buckets.values()) {
+      bucket.operations = [];
       if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
     }
     this.buckets.clear();

@@ -1,3 +1,7 @@
+import {
+  applyPageChrome, getAppearancePref, watchPageAppearance, themeClassFor,
+} from '../../utils/theme';
+import type { AppearancePref } from '../../utils/theme';
 import { getExercises } from '../../utils/api';
 import type { Exercise } from '../../utils/api';
 import { getApiBaseUrl } from '../../utils/config';
@@ -45,6 +49,7 @@ const pageSize = 30;
 
 Page({
   data: {
+    themeClass: themeClassFor(getAppearancePref()),
     loading: true,
     error: '',
     keyword: '',
@@ -138,5 +143,26 @@ Page({
       return;
     }
     this.setData({ failed: true });
+  },
+
+  stopAppearance: null as (() => void) | null,
+
+  onShow() {
+    this.stopAppearance?.();
+    const refreshAppearance = (pref: AppearancePref): void => {
+      this.setData({ themeClass: themeClassFor(pref) });
+      applyPageChrome(pref, { isTabPage: false });
+    };
+    this.stopAppearance = watchPageAppearance(this, refreshAppearance);
+  },
+
+  onHide() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
+  },
+
+  onUnload() {
+    this.stopAppearance?.();
+    this.stopAppearance = null;
   },
 });

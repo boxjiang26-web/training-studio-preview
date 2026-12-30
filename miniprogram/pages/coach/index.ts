@@ -1,4 +1,8 @@
 import {
+  applyPageChrome, getAppearancePref, watchPageAppearance, themeClassFor, setAppearancePref, resolveEffectiveTheme,
+} from '../../utils/theme';
+import type { AppearancePref, AccentKey, ThemeMode } from '../../utils/theme';
+import {
   BOOKING_DURATIONS,
   buildWeekDays,
   errorText,
@@ -142,6 +146,35 @@ interface PickerSelection {
   muscles: string[];
 }
 
+interface LessonShortcut {
+  id: number;
+  name: string;
+  action: '继续在练' | '快捷进入' | '上课';
+}
+
+function bookingFocus(bookings: CoachBookingView[], students: Learner[], day: string, today: string) {
+  const completed = bookings.filter(row => row.status === 'completed').length;
+  const pending = bookings.length - completed;
+  const booked = new Set(bookings.filter(row => row.status === 'booked').map(row => row.studentId));
+  const shortcuts: LessonShortcut[] = [];
+  for (const student of students) {
+    const { id, name } = student;
+    if (day === today && student.inProgress && student.status === '训练中') {
+      shortcuts.push({ id, name, action: '继续在练' });
+    } else if (booked.has(id)) {
+      shortcuts.push({ id, name, action: '上课' });
+    } else if (student.pinned) {
+      shortcuts.push({ id, name, action: '快捷进入' });
+    }
+  }
+  return {
+    completed,
+    pending,
+    pct: bookings.length ? Math.round(completed / bookings.length * 100) : 0,
+    shortcuts,
+  };
+}
+
 interface FocusExerciseChip {
   index: number;
   name: string;
@@ -177,6 +210,21 @@ function syncLabelFor(status: SyncStatus): string {
 
 Page({
   data: {
+    themeClass: themeClassFor(getAppearancePref()),
+    appearance: getAppearancePref(),
+    modes: [
+      { key: 'system', label: '跟随系统' },
+      { key: 'light', label: '浅色' },
+      { key: 'dark', label: '深色' },
+    ],
+    accents: [
+      { key: 'emerald', label: '翠绿' },
+      { key: 'cyan', label: '青蓝' },
+      { key: 'indigo', label: '靛紫' },
+      { key: 'amber', label: '琥珀橙' },
+      { key: 'coral', label: '活力玫红' },
+    ],
+    darkMode: resolveEffectiveTheme() === 'dark',
     identifier: '',
     password: '',
     busy: false,
@@ -196,7 +244,10 @@ Page({
     studentIdHints: {} as Record<number, boolean>,
     rosterQuery: '',
     coachFilterIndex: 0,
+    coachFilterId: 0,
     coachFilterNames: ['全部教练'] as string[],
+    operations: [] as SessionBucket['operations'],
+    operationsOpen: false,
     pinnedStudents: [] as Learner[],
     learner: null as Learner | null,
     state: null as DayState | null,
@@ -305,6 +356,8 @@ Page({
     substituteOptions: [] as Array<{ id: number; displayName: string; selected: boolean }>,
     // V2.9 Course Bookings (floor tab)
     dayBookings: [] as CoachBookingView[],
+    lessonFocus: bookingFocus([], [], '', ''),
+    quickRosterOpen: false,
     bookingLoadState: 'loading' as 'loading' | 'ready' | 'error',
     bookingFormOpen: false,
     bookingDraftActive: false,
@@ -409,6 +462,7 @@ Page({
   clockTicker: 0 as ReturnType<typeof setInterval> | 0,
   syncStore: null as CoachSyncStore | null,
   activeBucketKey: '',
+  swipe: null as { start: WechatMiniprogram.ViewTouchPoint; valid: () => boolean } | null,
   navGeneration: 0,
   pickerGeneration: 0,
   catalogRequest: 0,
@@ -458,13 +512,40 @@ Page({
     return store.keyFor(coachId, gymId, studentId, day);
   },
 
+  stopAppearance: null as (() => void) | null,
+
+  chooseMode(event: WechatMiniprogram.Tap<{ mode: ThemeMode }>) {
+    const { mode } = event.currentTarget.dataset;
+    setAppearancePref({ mode });
+  },
+
+  chooseAccent(event: WechatMiniprogram.Tap<{ accent: AccentKey }>) {
+    const { accent } = event.currentTarget.dataset;
+    setAppearancePref({ accent });
+  },
+
+  switchLight() {
+    const mode = this.data.darkMode ? 'light' : 'dark';
+    setAppearancePref({ mode });
+  },
+
   onShow() {
+    this.stopAppearance?.();
+    const refreshAppearance = (pref: AppearancePref): void => {
+      this.setData({ themeClass: themeClassFor(pref), appearance: pref, darkMode: resolveEffectiveTheme(pref) === 'dark' });
+      applyPageChrome(pref, { isTabPage: false });
+    };
+    this.stopAppearance = watchPageAppearance(this, refreshAppearance);
+    if (!this.stopAppearance && typeof getCurrentPages === 'function') return;
     clearInterval(this.polling);
     this.polling = setInterval(() => void this.refreshProgress(), 10000);
     this.startClockTicker();
   },
 
   onHide() {
+    this.cancelSwipe();
+    this.stopAppearance?.();
+    this.stopAppearance = null;
     clearInterval(this.polling);
     clearInterval(this.clockTicker);
     this.polling = 0;
@@ -479,6 +560,8 @@ Page({
 
   onUnload() {
     this.onHide();
+    this.syncStore?.clearAll();
+    this.setData({ operations: [], operationsOpen: false });
     this.activeBucketKey = '';
     this.navGeneration++;
   },
@@ -490,6 +573,11 @@ Page({
   },
 
   refreshClockView() {
+    const today = formatLocalDate();
+    if (this.data.todayDate !== today) {
+      this.setData({ todayDate: today });
+      this.updateLessonFocus();
+    }
     const bucket = this.currentBucket();
     if (!bucket) {
       if (this.data.restRemaining || this.data.setTimerRemaining || this.data.restPaused) {
@@ -608,6 +696,7 @@ Page({
   },
 
   reset() {
+    this.cancelSwipe();
     this.navGeneration++;
     this.activeBucketKey = '';
     this.weightForceShowKey = '';
@@ -630,6 +719,9 @@ Page({
       tab: 'floor', tabIndex: 0, subTab: 'execute', subTabIndex: 0,
       isAdmin: false, isSuperadmin: false, gyms: [], roster: null, filteredStudents: [],
       studentIdHints: {}, rosterQuery: '',
+      coachFilterIndex: 0, coachFilterId: 0, coachFilterNames: ['全部教练'],
+      newStudentOpen: false, newStudentName: '', newStudentCoachIndex: 0,
+      operations: [], operationsOpen: false,
       pinnedStudents: [], learner: null, state: null, rows: [], weightTexts: [],
       itemTags: [], prevLabels: [], startedRows: [],
       isMinor: false, painText: '', bindCode: '',
@@ -644,6 +736,7 @@ Page({
       distSelectedIds: [], templateNames: [], quickNames: [],
       highlightsOpen: false, testOpen: false, settingsOpen: false,
       editGoalTags: [], editGoalTagOptions: buildGoalTagOptions([]), editPrimaryGoal: '',
+      lessonFocus: bookingFocus([], [], '', ''), quickRosterOpen: false,
       dayBookings: [], bookingLoadState: 'loading', bookingFormOpen: false,
       bookingDraftActive: false, bookingDraftDirty: false, bookingEditId: '', bookingEditRev: 0, bookingEditLabel: '',
       bookingStudentNames: [], bookingStudentIndex: 0, bookingStudentId: 0, bookingCoachIndex: 0, bookingCoachId: 0,
@@ -722,6 +815,7 @@ Page({
       rosterQuery: query,
       filteredStudents: this.computeFiltered(roster.students, this.data.coachFilterIndex, roster.coaches, query),
     });
+    this.updateLessonFocus();
   },
 
   async loadRoster() {
@@ -748,7 +842,13 @@ Page({
     const coaches = roster.coaches ?? [];
     const coachFilterNames = ['全部教练', ...coaches.map(c => c.displayName)];
     const assignCoachNames = coaches.map(c => c.displayName);
-    const filterIdx = this.data.coachFilterIndex < coachFilterNames.length ? this.data.coachFilterIndex : 0;
+    const matchedFilterCoach = this.data.coachFilterId > 0
+      ? coaches.findIndex(c => c.id === this.data.coachFilterId)
+      : -1;
+    const filterIdx = matchedFilterCoach >= 0
+      ? matchedFilterCoach + 1
+      : (this.data.coachFilterId === 0 && this.data.coachFilterIndex < coachFilterNames.length ? this.data.coachFilterIndex : 0);
+    const coachFilterId = filterIdx > 0 ? (coaches[filterIdx - 1]?.id ?? 0) : 0;
     const filteredStudents = this.computeFiltered(roster.students, filterIdx, coaches);
     this.activeBucketKey = '';
     this.cancelDraftTimer();
@@ -779,6 +879,7 @@ Page({
       studentIdHints,
       filteredStudents,
       coachFilterIndex: filterIdx,
+      coachFilterId,
       coachFilterNames,
       assignCoachNames,
       bookingStudentNames: studentNames,
@@ -795,6 +896,7 @@ Page({
       brandName: roster.activeGym?.name ?? '',
       brandSlogan: roster.activeGym?.slogan ?? '',
       brandGoal: String(roster.activeGym?.defaultWeeklyGoal ?? 3),
+      operations: [], operationsOpen: false,
       learner: null, state: null, rows: [], weightTexts: [], dirty: false, draftDirty: false,
       draftStatus: '', draftStatusTone: 'muted',
       pollError: '', bindCode: '', replacing: -1, conflict: null,
@@ -807,14 +909,58 @@ Page({
   async loadDayBookings(targetDay?: string, studentsOverride?: Learner[]) {
     const day = targetDay || this.data.day || this.data.todayDate;
     const seq = ++this.bookingsRequestSeq;
-    this.setData({ bookingLoadState: 'loading' });
+    this.setData({
+      bookingLoadState: 'loading',
+      lessonFocus: bookingFocus([], [], '', ''),
+      quickRosterOpen: false,
+    });
     try {
       const res = await coachRequest<{ bookings: CoachBooking[] }>(`bookings?day=${day}`);
-      if (seq !== this.bookingsRequestSeq) return;
+      if (seq !== this.bookingsRequestSeq || day !== this.data.day) return;
       const students = studentsOverride ?? this.data.roster?.students ?? [];
-      this.setData({ dayBookings: buildBookingViews(res.bookings ?? [], students), bookingLoadState: 'ready' });
+      const dayBookings = buildBookingViews(res.bookings ?? [], students).filter(row => row.day === day);
+      this.setData({ dayBookings, bookingLoadState: 'ready' });
+      this.updateLessonFocus();
     } catch {
       if (seq === this.bookingsRequestSeq) this.setData({ dayBookings: [], bookingLoadState: 'error' });
+    }
+  },
+
+  updateLessonFocus() {
+    const { dayBookings, day, todayDate, filteredStudents, bookingLoadState } = this.data;
+    if (bookingLoadState !== 'ready') return;
+    this.setData({ lessonFocus: bookingFocus(dayBookings, filteredStudents, day, todayDate) });
+  },
+
+  toggleQuickRoster() {
+    if (this.data.busy || this.data.bookingBusy || this.data.bookingLoadState !== 'ready') return;
+    this.setData({
+      quickRosterOpen: !this.data.quickRosterOpen,
+      bookingFormOpen: false,
+      newStudentOpen: false,
+    });
+  },
+
+  enterLesson(event: WechatMiniprogram.Tap<{ id: number; day: string; quick?: boolean }>) {
+    const { bookingLoadState, day, busy, bookingBusy, filteredStudents, dayBookings } = this.data;
+    const { id, quick } = event.currentTarget.dataset;
+    if (bookingLoadState !== 'ready' || busy || bookingBusy || day !== event.currentTarget.dataset.day) return;
+    const index = filteredStudents.findIndex(student => student.id === Number(id));
+    if (index < 0) return;
+    const studentId = filteredStudents[index].id;
+    const shortcut = bookingFocus(dayBookings, filteredStudents, day, formatLocalDate())
+      .shortcuts.find(item => item.id === studentId);
+    if (quick ? !this.data.quickRosterOpen : !shortcut) return;
+    this.setData({
+      quickRosterOpen: false, bookingFormOpen: false, newStudentOpen: false,
+      subTab: 'execute', subTabIndex: 0,
+    });
+    if (!quick && shortcut?.action === '上课') {
+      this.startBookedLesson({ currentTarget: { dataset: { studentId, day } } });
+    } else if (filteredStudents[index].pinned) {
+      this.switchPinned({ currentTarget: { dataset: { id: studentId } } });
+    } else {
+      this.select({ currentTarget: { dataset: { index, id: studentId } } });
     }
   },
 
@@ -830,7 +976,7 @@ Page({
       return;
     }
     if (this.data.bookingDraftActive) {
-      this.setData({ bookingFormOpen: true });
+      this.setData({ bookingFormOpen: true, quickRosterOpen: false, newStudentOpen: false });
       return;
     }
     this.bookingPendingRequestId = makeClientRequestId();
@@ -842,6 +988,7 @@ Page({
       : 0;
     this.setData({
       bookingFormOpen: true,
+      quickRosterOpen: false,
       bookingDraftActive: true,
       bookingDraftDirty: false,
       newStudentOpen: false,
@@ -865,7 +1012,7 @@ Page({
     const target = this.data.dayBookings.find(b => b.id === event.currentTarget.dataset.id);
     if (!target) return;
     if (this.data.bookingDraftActive && this.data.bookingEditId === target.id) {
-      this.setData({ bookingFormOpen: true }, () => {
+      this.setData({ bookingFormOpen: true, quickRosterOpen: false, newStudentOpen: false }, () => {
         wx.pageScrollTo?.({ selector: '#coach-booking-form', duration: 0 });
       });
       return;
@@ -889,6 +1036,7 @@ Page({
     const coaches = this.data.roster?.coaches ?? [];
     this.setData({
       bookingFormOpen: true,
+      quickRosterOpen: false,
       bookingDraftActive: true,
       bookingDraftDirty: false,
       newStudentOpen: false,
@@ -1249,14 +1397,26 @@ Page({
     const idx = Number(event.detail.value);
     const roster = this.data.roster;
     if (!roster) return;
+    const coachFilterId = roster.coaches?.[idx - 1]?.id ?? 0;
     this.setData({
       coachFilterIndex: idx,
+      coachFilterId,
       filteredStudents: this.computeFiltered(roster.students, idx, roster.coaches ?? []),
     });
+    this.updateLessonFocus();
   },
 
   toggleNewStudent() {
-    this.setData({ newStudentOpen: !this.data.newStudentOpen });
+    if (this.data.busy || this.data.bookingBusy) return;
+    const next = !this.data.newStudentOpen;
+    this.setData(next ? { newStudentOpen: true, quickRosterOpen: false, bookingFormOpen: false } : { newStudentOpen: false });
+  },
+
+  openNewStudentFromBooking() {
+    if (this.data.busy || this.data.bookingBusy) return;
+    this.setData({ newStudentOpen: true, quickRosterOpen: false, bookingFormOpen: false }, () => {
+      wx.pageScrollTo?.({ selector: '#roster-new-student-form', duration: 0 });
+    });
   },
 
   pickNewStudentCoach(event: WechatMiniprogram.Input) {
@@ -1264,6 +1424,7 @@ Page({
   },
 
   createStudent() {
+    if (this.data.busy || this.data.bookingBusy) return;
     const name = this.data.newStudentName.trim();
     if (!name) return notify('请填写学员姓名');
     void this.run(async () => {
@@ -1271,10 +1432,12 @@ Page({
       const coachUserId = this.data.isAdmin && coaches[this.data.newStudentCoachIndex]
         ? coaches[this.data.newStudentCoachIndex].id
         : undefined;
+      const filteredCoachId = this.data.isAdmin ? this.data.coachFilterId : 0;
       await coachRequest<{ id: number }>('students', { name, coachUserId });
       this.setData({ newStudentName: '', newStudentOpen: false, rosterQuery: '' });
       await this.loadRoster();
-      notify('学员档案已建立');
+      const hiddenByFilter = filteredCoachId > 0 && coachUserId !== undefined && coachUserId !== filteredCoachId;
+      notify(hiddenByFilter ? '学员已建立，切换「全部教练」可查看' : '学员档案已建立');
     });
   },
 
@@ -1303,6 +1466,7 @@ Page({
         ...updated,
         filteredStudents: this.computeFiltered(updated.roster.students, this.data.coachFilterIndex, updated.roster.coaches ?? []),
       });
+      this.updateLessonFocus();
       return;
     }
     if (current.length >= 3) return notify('本节在练最多固定 3 位学员');
@@ -1311,6 +1475,7 @@ Page({
       ...updated,
       filteredStudents: this.computeFiltered(updated.roster.students, this.data.coachFilterIndex, updated.roster.coaches ?? []),
     });
+    this.updateLessonFocus();
   },
 
   gym(event: WechatMiniprogram.Input) {
@@ -1462,6 +1627,8 @@ Page({
       syncLabel: syncLabelFor(bucket.syncStatus),
       syncError: bucket.syncError,
       structuralPending: bucket.structuralPending,
+      operations: bucket.operations,
+      operationsOpen: Boolean(bucket.operations.length && this.data.operationsOpen),
       conflict: bucket.conflict,
       focus,
       focusMove,
@@ -1547,6 +1714,7 @@ Page({
     }
 
     this.renderBucket(bucket, {
+      operationsOpen: false,
       learner,
       highlightsDayLabel: state.recentHighlights?.day ? `（${state.recentHighlights.day.slice(5)}）` : '',
       isMinor: Boolean(state.studentProfile?.isMinor ?? learner.isMinor),
@@ -1798,15 +1966,76 @@ Page({
   // --- Focus Mode / Directory Navigation & Timers ---
   setFloorView(event: WechatMiniprogram.Tap<{ view: FloorViewMode }>) {
     const bucket = this.currentBucket();
+    this.cancelSwipe();
     const view = event.currentTarget.dataset.view;
     if (!bucket || bucket.floorView === view) return;
     bucket.floorView = view;
     this.renderBucket(bucket);
   },
 
+  toggleOperations() {
+    this.setData({ operationsOpen: !this.data.operationsOpen });
+  },
+
+  canSwipe(bucket: SessionBucket): boolean {
+    return bucket.floorView === 'focus' && this.data.subTab === 'execute' && this.data.tab === 'floor' &&
+      this.data.learner?.id === bucket.studentId && this.data.day === bucket.day &&
+      !bucket.structuralPending && !this.data.structuralPending && !bucket.conflict &&
+      !this.data.pickerOpen && !this.panelVisible() && !bucket.state.feedback && Boolean(bucket.state.plan);
+  },
+
+  startSwipe(event: WechatMiniprogram.ViewTouch) {
+    this.cancelSwipe();
+    const bucket = this.currentBucket();
+    if (!bucket || !this.canSwipe(bucket) || event.touches.length !== 1) return;
+    const sameTarget = this.freezeTarget(bucket);
+    const { exercise, set } = bucket.focus;
+    this.swipe = {
+      start: { ...event.touches[0] },
+      valid: () => sameTarget() && this.canSwipe(bucket) &&
+        bucket.focus.exercise === exercise && bucket.focus.set === set,
+    };
+  },
+
+  moveSwipe(event: WechatMiniprogram.ViewTouch) {
+    if (event.touches.length !== 1 || event.touches[0].identifier !== this.swipe?.start.identifier) {
+      this.cancelSwipe();
+    }
+  },
+
+  cancelSwipe() {
+    this.swipe = null;
+  },
+
+  endSwipe(event: WechatMiniprogram.ViewTouch) {
+    const swipe = this.swipe;
+    this.cancelSwipe();
+    if (!swipe || event.touches.length || event.changedTouches.length !== 1 || !swipe.valid()) return;
+    const end = event.changedTouches[0];
+    if (end.identifier !== swipe.start.identifier) return;
+    const dx = end.clientX - swipe.start.clientX;
+    const dy = end.clientY - swipe.start.clientY;
+    if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      this.adjacentFocus(dx < 0 ? 1 : -1);
+    }
+  },
+
+  stepFocus(event: WechatMiniprogram.Tap<{ delta: number }>) {
+    this.adjacentFocus(Number(event.currentTarget.dataset.delta));
+  },
+
+  adjacentFocus(delta: number) {
+    const bucket = this.currentBucket();
+    if (!bucket || !this.canSwipe(bucket) || Math.abs(delta) !== 1) return;
+    const exercise = bucket.focus.exercise + delta;
+    if (!bucket.state.plan?.items[exercise]) return;
+    this.jumpFocus({ currentTarget: { dataset: { exercise } } });
+  },
+
   jumpFocus(event: WechatMiniprogram.Tap<{ exercise: number; set?: number }>) {
     const bucket = this.currentBucket();
-    if (!bucket || !bucket.state.plan) return;
+    this.cancelSwipe();
+    if (!bucket || !bucket.state.plan || bucket.structuralPending) return;
     const exercise = Number(event.currentTarget.dataset.exercise);
     const items = bucket.state.plan.items;
     const rawSet = event.currentTarget.dataset.set;
@@ -1943,13 +2172,14 @@ Page({
 
   async runFloor(
     bucket: SessionBucket,
-    action: (fresh: SessionBucket, active: () => boolean) => Promise<void>,
+    action: (fresh: SessionBucket, active: () => boolean, current: () => boolean) => Promise<void>,
   ): Promise<void> {
     const gen = this.navGeneration;
     const active = () => this.currentBucket() === bucket && this.navGeneration === gen;
     try {
-      await this.ensureSyncStore().runStructural(bucket, async fresh => {
-        if (active()) await action(fresh, active);
+      const store = this.ensureSyncStore();
+      await store.runStructural(bucket, async fresh => {
+        if (active()) await action(fresh, active, store.guardSession(fresh));
       });
     } catch (error) {
       if (active()) {
@@ -1970,7 +2200,7 @@ Page({
     if (prompt && !await confirmAction(prompt)) return;
     if (!valid() || picker !== this.pickerGeneration || panel !== this.panelTarget) return;
     const store = this.ensureSyncStore();
-    await this.runFloor(bucket, async (fresh, active) => {
+    await this.runFloor(bucket, async (fresh, active, current) => {
       const payload: FloorMutationRequest = {
         ...writeTarget(fresh),
         exerciseIndex: exercise,
@@ -1978,8 +2208,9 @@ Page({
         ...change,
       };
       const result = await coachRequest<FloorProgressResponse | FloorCancelResponse>('floor/mutate', payload);
+      if (!current()) return;
       if ('cancelled' in result) {
-        await store.applyCancelResult(fresh, result);
+        await store.applyCancelResult(fresh, result, '撤销本次速记');
         if (active()) notify('已撤销本次速记');
         return;
       }
@@ -1988,7 +2219,17 @@ Page({
         : Math.min(exercise, result.plan.items.length - 1);
       const set = change.op === 'add_set' ? result.plan.items[index].sets - 1
         : change.op === 'remove_exercise' ? 0 : change.setIndex ?? fresh.focus.set;
-      store.applyFloorResult(fresh, result, { exercise: index, set });
+      const descriptions: Record<FloorChange['op'], string> = {
+        add_set: '加组',
+        remove_set: '删组 · 第 ' + (set + 1) + ' 组',
+        remove_exercise: '删除临场动作',
+        cancel_adhoc: '撤销本次速记',
+        rename_exercise: '替换动作 → ' + result.plan.items[index].name,
+        update_exercise: '修改属性',
+        move_exercise: '调整顺序',
+        set_group: '调整组合',
+      };
+      store.applyFloorResult(fresh, result, { exercise: index, set }, item.name + ' · ' + descriptions[change.op]);
       if (!active()) return;
       if (change.op === 'rename_exercise' && picker === this.pickerGeneration) {
         this.closePicker();
@@ -2113,7 +2354,7 @@ Page({
     const bucket = this.currentBucket();
     const templateId = event.currentTarget.dataset.id;
     if (!bucket || bucket.state.plan || (templateId && !this.panelTarget?.())) return;
-    void this.runFloor(bucket, async (fresh, active) => {
+    void this.runFloor(bucket, async (fresh, active, current) => {
       const result = await coachRequest<FloorProgressResponse>('floor/start-from', {
         student: fresh.studentId,
         day: fresh.day,
@@ -2121,8 +2362,10 @@ Page({
         mode: templateId ? 'template' : 'last_session',
         templateId,
       });
+      if (!current()) return;
       fresh.floorView = 'focus';
-      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: 0, set: 0 });
+      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: 0, set: 0 },
+        templateId ? '临场新增 · 套用模板' : '临场新增 · 沿用上次课');
       if (active()) this.setData({ startTemplateOpen: false });
     });
   },
@@ -2399,11 +2642,20 @@ Page({
     const generation = this.pickerGeneration;
     if (!bucket || !await confirmAction('改为「' + selection.name + '」并保留组次、负荷等处方？')) return;
     if (generation !== this.pickerGeneration || !this.pickerTarget?.()) return;
-    await this.runFloor(bucket, async (fresh, active) => {
+    await this.runFloor(bucket, async (fresh, active, current) => {
       await this.registerSelection(selection);
-      if (!active() || generation !== this.pickerGeneration) return;
-      await coachRequest('replace-exercise', { ...writeTarget(fresh), index, name: selection.name });
-      await this.ensureSyncStore().refreshDay(fresh);
+      if (!current() || !active() || generation !== this.pickerGeneration) return;
+      const previous = fresh.state.plan?.items[index].name;
+      const saved = await coachRequest<{ rev: number }>('replace-exercise', {
+        ...writeTarget(fresh), index, name: selection.name,
+      });
+      const store = this.ensureSyncStore();
+      if (!current()) return;
+      const latest = await coachRequest<DayState>('day?student=' + fresh.studentId + '&day=' + fresh.day);
+      if (!current()) return;
+      const confirmed = latest.plan?.rev === saved.rev && latest.plan.items[index]?.name === selection.name &&
+        latest.workout?.reopenToken === fresh.reopenToken;
+      store.applyDay(fresh, latest, fresh.focus, confirmed ? '替换动作 · ' + previous + ' → ' + selection.name : undefined);
       if (!active() || generation !== this.pickerGeneration) return;
       this.catalogGymId = 0;
       this.closePicker();
@@ -2423,7 +2675,7 @@ Page({
       ...(sel.manualSets ? { sets: sel.sets } : {}),
       ...(sel.muscles.length ? { muscles: sel.muscles } : {}),
     }));
-    await this.runFloor(bucket, async (fresh, active) => {
+    await this.runFloor(bucket, async (fresh, active, current) => {
       const start = fresh.state.plan?.items.length ?? 0;
       const result = await coachRequest<FloorProgressResponse>(fresh.planId ? 'floor/append' : 'adhoc/save', {
         ...writeTarget(fresh),
@@ -2432,8 +2684,10 @@ Page({
         prefill: true,
         confirm: false,
       });
+      if (!current()) return;
       fresh.floorView = 'focus';
-      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: start, set: 0 });
+      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: start, set: 0 },
+        '临场新增 · ' + entries.map(entry => entry.name).join('、'));
       if (!active() || generation !== this.pickerGeneration) return;
       if (selections.some(item => !this.data.roster?.moves.includes(item.name))) this.catalogGymId = 0;
       this.closePicker();
@@ -3431,7 +3685,7 @@ Page({
     if (ignored.length && !await confirmAction('将忽略未完成的临场动作：' +
         ignored.map(item => item.name).join('、') + '。确认结课？')) return;
     if (!valid() || this.panelTarget !== valid) return;
-    await this.runFloor(bucket, async (fresh, active) => {
+    await this.runFloor(bucket, async (fresh, active, current) => {
       const payload = {
         ...writeTarget(fresh),
         rev: fresh.workoutRev,
@@ -3445,6 +3699,7 @@ Page({
         fresh.submission = { signature, id: makeClientRequestId() };
       }
       await coachRequest('feedback', { ...payload, clientRequestId: fresh.submission.id });
+      if (!current()) return;
       await this.ensureSyncStore().refreshDay(fresh);
       if (active()) {
         this.setData({ finishOpen: false });
@@ -3459,12 +3714,13 @@ Page({
     if (!bucket || !feedbackId) return;
     const valid = this.freezeTarget(bucket);
     if (!await confirmAction('重新打开修改？原结课数据会保留到重新保存。') || !valid()) return;
-    await this.runFloor(bucket, async fresh => {
+    await this.runFloor(bucket, async (fresh, _active, current) => {
       const result = await coachRequest<FloorProgressResponse>('feedback/reopen', {
         ...writeTarget(fresh), feedbackId,
       });
+      if (!current()) return;
       fresh.floorView = 'focus';
-      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: 0, set: 0 });
+      this.ensureSyncStore().applyFloorResult(fresh, result, { exercise: 0, set: 0 }, '重开修改');
     });
   },
 
@@ -3473,10 +3729,11 @@ Page({
     if (!bucket?.reopened || !bucket.reopenToken) return;
     const valid = this.freezeTarget(bucket);
     if (!await confirmAction('放弃本次全部修改，恢复原结课记录？') || !valid()) return;
-    await this.runFloor(bucket, async fresh => {
+    await this.runFloor(bucket, async (fresh, _active, current) => {
       const result = await coachRequest<Pick<FloorCancelResponse, 'cancelled'>>(
         'feedback/reopen-cancel', writeTarget(fresh),
       );
+      if (!current()) return;
       await this.ensureSyncStore().applyCancelResult(fresh, result);
     });
   },
@@ -3486,12 +3743,13 @@ Page({
     if (!bucket || !this.data.singleCheck || this.data.dirty || bucket.state.feedback) return;
     const valid = this.freezeTarget(bucket);
     if (!await confirmAction('撤销当天唯一的完成勾选？已填写的重量、次数和计划均保留。') || !valid()) return;
-    await this.runFloor(bucket, async fresh => {
+    await this.runFloor(bucket, async (fresh, _active, current) => {
       const setLogs = fresh.rows.map(row => row.map(entry => ({ ...entry, done: false })));
       const workout = await coachRequest<WorkoutProgress>('workout', {
         ...writeTarget(fresh), rev: fresh.workoutRev, setLogs,
       });
-      this.ensureSyncStore().applyDay(fresh, { ...fresh.state, workout }, fresh.focus);
+      if (!current()) return;
+      this.ensureSyncStore().applyDay(fresh, { ...fresh.state, workout }, fresh.focus, '撤销唯一完成勾选');
     });
   },
 
