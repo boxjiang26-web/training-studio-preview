@@ -16,6 +16,144 @@ async function waitUntil(predicate, label, timeoutMs = 4000) {
   throw new Error('等待超时: ' + label);
 }
 
+async function verifyManagement(page, originalRequest) {
+  const { data } = page;
+  page.setData({ identifier: 'v27-sync-gym', password });
+  page.login();
+  await waitUntil(() => !data.busy && data.isAdmin, 'admin login');
+  assert.equal(data.brandOpen, false);
+  assert.equal(data.reassignOpen, false);
+  assert.equal(data.appearanceOpen, false);
+  page.toggleBrand();
+  page.toggleReassign();
+  page.toggleAppearance();
+  const edit = (key, value) => page.field(evt({ key }, value));
+  edit('brandName', '  星光训练馆  ');
+  edit('brandSlogan', '同馆编辑中');
+  edit('brandGoal', '8');
+  page.saveGymBrand();
+  assert.ok(data.brandOpen && data.brandDirty && !data.busy);
+  edit('brandGoal', '4');
+  page.pickReassignStudent(evt({}, '0'));
+  page.pickReassignCoach(evt({}, '0'));
+  const { reassignStudentId, reassignCoachId } = data;
+  assert.ok(reassignStudentId && reassignCoachId);
+  let remove = false;
+  wx.request = options => {
+    if (!options.url.includes('/coach/me?')) return originalRequest(options);
+    return originalRequest({
+      ...options,
+      success(response) {
+        const roster = response.data;
+        roster.students.reverse();
+        roster.students.forEach(student => { student.status = '未排课'; });
+        roster.coaches.reverse();
+        if (remove) {
+          roster.students = roster.students.filter(student => student.id !== reassignStudentId);
+          roster.coaches = roster.coaches.filter(coach => coach.id !== reassignCoachId);
+        }
+        options.success(response);
+      },
+    });
+  };
+  await page.loadRoster();
+  assert.equal(data.brandName, '  星光训练馆  ');
+  assert.equal(data.brandSlogan, '同馆编辑中');
+  assert.equal(data.brandGoal, '4');
+  assert.equal(data.roster.students[data.reassignStudentIndex].id, reassignStudentId);
+  assert.equal(data.roster.coaches[data.reassignCoachIndex].id, reassignCoachId);
+  assert.ok(data.reassignCoachIndex > 0);
+  remove = true;
+  await page.loadRoster();
+  assert.ok(data.reassignMissing && data.reassignOpen);
+  assert.equal(data.reassignStudentId, 0);
+  assert.equal(data.reassignCoachId, 0);
+  page.reassignStudent();
+  assert.equal(data.busy, false);
+  wx.request = originalRequest;
+  await page.loadRoster();
+  assert.equal(data.reassignStudentIndex, -1);
+  assert.equal(data.reassignCoachIndex, -1);
+  page.pickReassignStudent(evt({}, '0'));
+  page.pickReassignCoach(evt({}, '0'));
+  assert.equal(data.reassignMissing, false);
+  let submitted;
+  wx.request = options => {
+    submitted = options;
+    options.success({ statusCode: 400, data: { error: '拒绝修改' } });
+  };
+  page.reassignStudent();
+  page.toggleReassign();
+  page.pickReassignStudent(evt({}, '1'));
+  await waitUntil(() => !data.busy, 'reassign failed');
+  assert.deepEqual(submitted.data, { studentId: data.reassignStudentId, coachUserId: data.reassignCoachId });
+  assert.ok(data.reassignOpen && data.error);
+  page.saveGymBrand();
+  page.toggleBrand();
+  edit('brandName', '提交中禁止修改');
+  await waitUntil(() => !data.busy, 'brand failed');
+  assert.equal(data.brandName, '  星光训练馆  ');
+  assert.ok(data.brandOpen && data.brandDirty && data.error);
+  wx.request = originalRequest;
+  page.saveGymBrand();
+  await waitUntil(() => !data.busy, 'brand saved');
+  assert.equal(data.error, '');
+  assert.equal(data.brandDirty, false);
+  assert.equal(data.brandName, '星光训练馆');
+  assert.equal(data.roster.activeGym.defaultWeeklyGoal, 4);
+
+  await page.loadSessionStats('2026-12');
+  const previous = data.sessionStats;
+  const requests = [];
+  wx.request = options => requests.push(options);
+  const respond = (request, body, statusCode = 200) => request.success({ statusCode, data: body });
+  page.shiftStatsMonth(evt({ delta: 1 }));
+  assert.equal(data.statsMonth, '2026-12');
+  assert.match(requests[0].url, /month=2027-01/);
+  respond(requests.shift(), { error: '月份读取失败' }, 400);
+  await waitUntil(() => !data.busy, 'month failed');
+  assert.equal(data.statsMonth, '2026-12');
+  assert.equal(data.sessionStats, previous);
+  const olderMonth = page.loadSessionStats('2026-11');
+  const newerMonth = page.loadSessionStats('2026-10');
+  respond(requests.pop(), { ...previous, month: '2026-10' });
+  await newerMonth;
+  respond(requests.pop(), { ...previous, month: '2026-11' });
+  await olderMonth;
+  assert.equal(data.statsMonth, '2026-10');
+
+  const older = page.loadStaff();
+  const newer = page.loadStaff();
+  respond(requests.pop(), { staff: [{ userId: 123 }] });
+  await newer;
+  respond(requests.pop(), { staff: [{ userId: 321 }] });
+  await older;
+  assert.equal(data.staffList[0].userId, 123);
+  edit('brandName', '待清除');
+  edit('newStaffPass', 'temporary');
+  page.inputStaffPass(evt({ id: 123 }, 'temporary'));
+  page.setData({ joinCode: '111111' });
+  const staleStaff = page.loadStaff();
+  page.issueJoinCode();
+  assert.equal(requests.length, 2);
+  page.reset();
+  respond(requests.shift(), { staff: [{ userId: 321 }] });
+  respond(requests.shift(), { code: '222222' });
+  await staleStaff;
+  await waitUntil(() => !data.busy, 'stale join code');
+  assert.deepEqual(data.staffList, []);
+  assert.equal(data.joinCode, '');
+  assert.equal(data.newStaffPass, '');
+  assert.deepEqual(data.resetPassMap, {});
+  assert.equal(data.brandName, '');
+  for (const key of ['brandDirty', 'appearanceOpen', 'brandOpen', 'reassignOpen', 'reassignMissing']) {
+    assert.equal(data[key], false, key);
+  }
+  assert.equal(data.reassignStudentId, 0);
+  assert.equal(data.reassignCoachId, 0);
+  wx.request = originalRequest;
+}
+
 export default async function verify(api, base) {
   const wxml = fs.readFileSync(new URL('../miniprogram/pages/coach/index.wxml', import.meta.url), 'utf8');
   assert.ok(wxml.includes('focus-card'));
@@ -249,6 +387,7 @@ export default async function verify(api, base) {
     assert.equal(page.data.newStudentCoachIndex, 0);
     assert.equal(page.data.coachFilterIndex, 0);
     assert.equal(page.data.coachFilterId, 0);
+    await verifyManagement(page, originalRequest);
     wx.setStorageSync('studio.coach:' + base, savedCoachToken);
     await page.loadRoster();
 
@@ -565,6 +704,7 @@ export default async function verify(api, base) {
     page.step(evt({ exercise: 1, set: 0, field: 'reps', delta: 5 }));
     page.applyToRemaining();
     assert.equal(page.data.rows[1][1].weight, 42.5);
+    assert.equal(page.data.rows[1][1].reps, 5);
     assert.equal(page.data.rows[1][1].prefilled, true);
     assert.equal(page.data.rows[1][1].userEdited, false);
     page.choose(evt({ index: 1 }));
@@ -750,6 +890,144 @@ export default async function verify(api, base) {
     assert.equal(page.data.rows[0].length, 3);
     assert.equal(page.data.rows[0][2].reps, 13);
     wx.showModal = normalModal;
+
+    const copyDay = '2027-01-18';
+    await coach.publish(studentC, copyDay, [
+      {
+        name: '杠铃高杠深蹲', sets: 5, qty: 8, unit: '次', loadUnit: 'kg', load: 50,
+        setTargets: [8, 7, 6, 5, 4].map(qty => ({ qty, load: 50 })),
+      },
+      { name: '平板支撑', sets: 2, qty: 30, unit: '秒', loadUnit: '自重' },
+      { name: '卷腹', sets: 2, qty: 10, unit: '次', loadUnit: '自重' },
+    ]);
+    page.setData({ day: copyDay });
+    const learner = page.data.learner;
+    await page.loadDay(learner);
+    const store = page.ensureSyncStore();
+    const bucket = page.currentBucket();
+    const flush = () => store.flush(bucket);
+    const logs = () => bucket.operations.map(event => event.description);
+    const focus = exercise => page.jumpFocus(evt({ exercise, set: 0 }));
+    const source = { exercise: 0, set: 0 };
+    const plan = structuredClone(bucket.state.plan);
+    const timed = structuredClone(bucket.rows[1]);
+    page.change(source, { weight: 0, unit: 'lb', reps: null });
+    page.change({ exercise: 0, set: 2 }, { reps: 11 });
+    page.toggle(evt({ exercise: 0, set: 3 }));
+    focus(0);
+    const before = structuredClone(bucket.rows[0]);
+    const seq = bucket.editSeq;
+    page.applyToRemaining();
+    assert.match(notices.at(-1), /跳过手填 1 组/);
+    assert.equal(bucket.editSeq, seq + 1);
+    assert.deepEqual(bucket.rows[0][0], before[0]);
+    assert.deepEqual(bucket.rows[0].slice(2, 4), before.slice(2, 4));
+    assert.deepEqual(bucket.rows[1], timed);
+    assert.deepEqual(bucket.state.plan, plan);
+    for (const set of [1, 4]) {
+      assert.deepEqual(bucket.rows[0][set], {
+        ...before[set], weight: 0, unit: 'lb', prefilled: true, userEdited: false, done: false,
+      });
+      assert.equal(bucket.weightTexts[0][set], '0');
+    }
+    assert.deepEqual(logs(), []);
+    holdNextWorkout = true;
+    const firstSave = flush();
+    assert.deepEqual(logs(), []);
+    page.change(source, { weight: 102.5, reps: 0 });
+    page.applyToRemaining();
+    await heldWorkoutResolver();
+    assert.ok(await firstSave);
+    assert.deepEqual(logs(), ['杠铃高杠深蹲 · 套用到后续 2 组', '杠铃高杠深蹲 · 套用到后续 2 组']);
+    assert.equal(bucket.state.workout.setLogs[0][1].reps, 0);
+    assert.equal(bucket.state.workout.setLogs[0][1].weight, 102.5);
+    assert.equal(bucket.weightTexts[0][1], '102.5');
+    const unchanged = bucket.editSeq;
+    page.applyToRemaining();
+    assert.equal(bucket.editSeq, unchanged);
+    assert.equal(bucket.debounceTimer, null);
+    assert.equal(logs().length, 2);
+
+    focus(1);
+    assert.equal(page.data.focusShowWeight, false);
+    page.change({ exercise: 1, set: 0 }, { reps: null });
+    await flush();
+    const emptySeq = bucket.editSeq;
+    page.applyToRemaining();
+    assert.match(notices.at(-1), /请先输入参考重量或时长/);
+    assert.equal(bucket.editSeq, emptySeq);
+    assert.equal(bucket.debounceTimer, null);
+    const seconds = reps => {
+      page.change({ exercise: 1, set: 0 }, { reps });
+      page.applyToRemaining();
+    };
+    seconds(3600);
+    assert.equal(bucket.rows[1][1].reps, 3600);
+    assert.equal(bucket.rows[1][1].weight, null);
+    assert.ok(await flush());
+    assert.match(logs().at(-1), /平板支撑 · 套用到后续 1 组/);
+    focus(2);
+    page.change({ exercise: 2, set: 0 }, { reps: 12 });
+    page.applyToRemaining();
+    assert.equal(bucket.rows[2][1].reps, 12);
+    // A manual edit replacing the target before the debounce expires cancels this event.
+    page.change({ exercise: 2, set: 1 }, { reps: 14 });
+    assert.ok(await flush());
+    assert.equal(logs().length, 3);
+    focus(1);
+    const confirmed = logs();
+    for (const status of [403, 0, 409]) {
+      seconds(status);
+      forceNextWorkoutStatus = status;
+      offline = !status;
+      assert.equal(await flush(), false);
+      offline = false;
+      assert.deepEqual(bucket.pendingOperations, []);
+      if (status === 409) {
+        assert.ok(await store.resolveConflict(bucket, 'cloud'));
+        assert.equal(bucket.rows[1][1].reps, 0);
+      } else {
+        assert.ok(await flush());
+      }
+      assert.deepEqual(logs(), confirmed);
+    }
+
+    // Same-content success, remote poll racing local edits, and late A -> B -> A receipts.
+    seconds(10);
+    seconds(0);
+    const priorRev = bucket.workoutRev;
+    assert.ok(await flush());
+    assert.equal(bucket.workoutRev, priorRev);
+    assert.deepEqual(logs(), confirmed);
+    const { readStamp } = await import('../miniprogram/pages/coach/sync-store.ts');
+    const stamp = readStamp(bucket);
+    seconds(20);
+    const remote = structuredClone(bucket.state);
+    remote.workout.rev++;
+    assert.equal(store.mergeRemotePoll(bucket, remote, stamp), false);
+    assert.deepEqual(bucket.pendingOperations, []);
+    assert.ok(await flush());
+    assert.deepEqual(logs(), confirmed);
+    holdNextWorkout = true;
+    seconds(25);
+    const late = flush();
+    await page.loadDay(page.data.roster.students.find(student => student.id === studentB));
+    await page.loadDay(learner);
+    assert.equal(page.currentBucket(), bucket);
+    await heldWorkoutResolver();
+    assert.ok(await late);
+    assert.deepEqual(logs(), confirmed);
+    holdNextWorkout = true;
+    seconds(35);
+    const replaced = flush();
+    const reopenedState = structuredClone(bucket.state);
+    reopenedState.workout.reopened = true;
+    reopenedState.workout.reopenToken = 'another-session';
+    store.applyDay(bucket, reopenedState);
+    await heldWorkoutResolver();
+    assert.equal(await replaced, false);
+    assert.deepEqual(bucket.pendingOperations, []);
+    assert.deepEqual(logs(), []);
 
     page.onUnload();
   } finally {

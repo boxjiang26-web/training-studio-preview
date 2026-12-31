@@ -35,7 +35,14 @@ if (await isHealthy()) {
   process.exit(0);
 }
 
-for (const file of ['server/floor.mjs', 'server/bookings.mjs', 'server/catalog.json', 'shared/strength-calc.ts']) {
+for (const file of [
+  'server/floor.mjs',
+  'server/bookings.mjs',
+  'server/catalog.json',
+  'shared/strength-calc.ts',
+  'web-coach/hero-atmosphere.jpg',
+  'web-coach/muscle-sculpture-dual.jpg',
+]) {
   fs.accessSync(path.join(rootDir, file), fs.constants.R_OK);
 }
 

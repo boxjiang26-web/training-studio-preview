@@ -65,7 +65,13 @@
 
 - [x] [TASK-029](tasks/TASK-029-v211-mp-visual-and-focus-overhaul.md) 双端全域自由外观切换（`跟随系统 / 浅色 / 深色` + 5 色强调色 + 独立锁定警示红，联动全 7 页 CSS 变量、原生导航栏/底栏、TabBar 选中图标与 4 个 Canvas 2D 组件）；学员端 `pages/progress` 封面级阶段小结（离线压缩氛围封面图、60 刻度双同心环、UTC 实心圆打卡日历、纯 WXSS 3D 雕塑双面肌群热区、跨馆/双口径守卫与白名单战报长图）；教练端整合 `20:45` 既有 6 文件优化、新增今日主焦点卡、沉浸带练一键浅深快切、`.focus-heading` 水平滑切动作与 `SessionBucket` 只读操作留痕；后端零 Schema 变更扩展 `/api/mp/synthesis` 白名单并新增 `verify-v211-mp-theme-focus.mjs` 形成 20 套双库 + 微信编译器全量回归。
 
+## V2.12 · 小程序专注带练紧凑一屏与重量/次数延续 + Web 教练端 V2.11 视觉同步（已完成 ✅）
+
+- [x] [TASK-030](tasks/TASK-030-v212-mp-focus-compact-and-web-visual-sync.md) 落地 Excel `261230` 两项小程序现场优化（专注带练区紧凑一屏布局与 320–390px 单行 44px 步进器预算；全动作可见的重量+单位+次数/秒数同步套用后续未完成组，默认保护手填实绩与回执确认防伪日志）并收口 V2.11 遗留 P2；Web 教练端完整同步 V2.11 体验（全域 3 档浅深 × 5 色强调色与语义色分离、今日训练进展主焦点卡与 `focusRecorder` 显式单次定位、60 刻度双同心环、4:3 纯 CSS 3D 雕塑双面肌群高亮、阶段报告跨学员防错导 + 独立 `paperMode` + 封面头图/UTC 28 天日历/防污染 PNG&PDF 导出、`DayEditor` 上移持有完整会话身份操作记录与切馆/注销保存协调）；2 张 JPG 同步登记 `server-core.mjs`、`Dockerfile`、`launcher/launch.mjs` 与 `verify-m1-pg-dockerfile.mjs`，新增 `verify-v212-web-mp-sync.mjs` 通过 21/21 全量回归与 DeepSeek 异构交叉审查。
+- [x] [TASK-031](tasks/TASK-031-v212-hierarchy-cleanup-and-volume-chart.md) 双端产品主次层级重塑与全馆月度课量重绘：Web 顶栏颜色与账号低频项收敛为按三类身份自适应的默认收起弹层；小程序移除带练顶栏 `☾/☀` 快切、合并今日日程与预约卡、管理页与学员「我的」低频项折叠并加草稿/跨馆/保存状态防丢守卫、成果页删重复双环留独立自然周进度行；彻底清除全馆月度课量 3D 圆柱，改绘 Apple Health 风格真实比例横向条排行并修复月份切换失败错配，经 DeepSeek 异构交叉审查 21/21 全绿。
+
 ## 远期专项（暂缓，按需立项）
 
+- [ ] [解剖图三端方案（一套数据、三档渲染）](proposals/anatomy-3-tier-plan.md)（存档讨论）：统一采用 `ecorche`（glTF / CC BY-SA 4.0）部位子集 + 肌肉元数据，按「小程序部位子集验证 → Web 教练端叠加 `human-muscle-rig` 姿势/牵引/剥层 → 桌面端 Electron/Tauri 复用」顺序演进，上线前须经教练伙伴核验解剖准确性。
 - [ ] 动作库自有媒体加速与二创短视频体系（WebP 封面 + 预转码轻量循环 MP4/WebM + 后台上传管理，切断外部 ReadyNex 媒体热链）
 - [ ] 场馆扩展运营模块（按真实场馆反馈再评估是否引入到馆签到、约课排班或课时核销）

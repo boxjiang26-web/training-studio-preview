@@ -87,61 +87,24 @@
   white-space: nowrap;
 }
 
-.lesson-card {
-  background: linear-gradient(125deg, var(--accent-tint), transparent 70%), var(--bg-card);
-  padding: 24rpx;
-  margin-bottom: 18rpx;
-}
-
-.lesson-total {
-  font-size: 66rpx;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-.lesson-total text {
-  font-size: 27rpx;
-  font-weight: 500;
-}
-
-.mini-ring {
-  width: 124rpx;
-  height: 124rpx;
-  margin: 0 auto 4rpx;
-}
-
-.mini-ring-scale {
-  width: 248rpx;
-  transform-origin: left top;
-  transform: scale(0.5);
-}
-
-.lesson-shortcut,
-.lesson-picker {
-  font-size: 26rpx;
-  min-height: 74rpx;
-  white-space: nowrap;
-}
-
 .lesson-shortcut {
-  color: var(--accent-ink);
-  background: var(--accent);
-}
-
-.lesson-picker,
-.light-toggle,
-.focus-arrow {
+  font-size: 24rpx;
+  min-height: 60rpx;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  white-space: nowrap;
   color: var(--accent-text);
   background: var(--accent-tint);
 }
 
-.light-toggle,
 .focus-arrow {
-  flex: 0 0 76rpx;
+  color: var(--accent-text);
+  background: var(--accent-tint);
+  flex: 0 0 64rpx;
   min-width: 0;
-  min-height: 76rpx;
+  min-height: 64rpx;
   padding: 0;
-  font-size: 40rpx;
+  font-size: 34rpx;
   border-radius: 50%;
 }
 
@@ -159,17 +122,12 @@
 
 /* Course Bookings Card */
 .booking-card {
-  padding: 26rpx 24rpx;
+  padding: 20rpx 22rpx;
   margin-bottom: 18rpx;
 }
 
 .booking-head {
   gap: 12rpx;
-  align-items: center;
-}
-
-.booking-title-row {
-  gap: 10rpx;
   align-items: center;
 }
 
@@ -179,8 +137,8 @@
 }
 
 .booking-toolbar {
-  margin-top: 18rpx;
-  padding-top: 16rpx;
+  margin-top: 10rpx;
+  padding-top: 6rpx;
   border-top: 1rpx solid var(--border-subtle);
   gap: 12rpx;
 }
@@ -199,14 +157,16 @@
   padding: 0 8rpx;
 }
 
-.booking-trigger {
+.booking-head .booking-trigger {
+  padding: 8rpx 16rpx;
+  min-height: 68rpx;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .booking-row {
-  margin-top: 18rpx;
-  padding: 18rpx 18rpx 16rpx 20rpx;
+  margin-top: 10rpx;
+  padding: 12rpx 16rpx;
   border-radius: 18rpx;
   background: var(--bg-elevated);
   border: 1rpx solid var(--border-subtle);
@@ -331,7 +291,7 @@
   font-weight: 500;
 }
 
-/* Overview Session Volume Charts (Admin 3D Cylinder + Coach 6-Month Bar) */
+/* Overview Session Volume Charts (Admin ranking + Coach 6-Month Bar) */
 .stats-card {
   padding: 26rpx 24rpx;
 }
@@ -359,123 +319,75 @@
   color: var(--text-primary);
 }
 
-.cyl-scroll {
-  width: 100%;
-  white-space: nowrap;
-}
-
-.cyl-stage {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 24rpx;
-  min-width: 100%;
-  padding: 12rpx 8rpx 6rpx;
-  box-sizing: border-box;
-}
-
-.cyl-col {
-  display: inline-flex;
-  flex-direction: column;
+.volume-row {
+  display: flex;
   align-items: center;
-  min-width: 112rpx;
-  flex: 1 0 112rpx;
+  gap: 18rpx;
+  padding-top: 24rpx;
+  font-size: 27rpx;
+  font-weight: 500;
 }
 
-.cyl-count {
-  font-size: 28rpx;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-  margin-bottom: 10rpx;
+.volume-coach {
+  width: 164rpx;
+  word-break: break-all;
 }
 
-.cyl-track {
-  width: 66rpx;
-  height: 210rpx;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 8rpx;
-  border-bottom: 1rpx solid var(--border-subtle);
-}
-
-.cyl-bar {
-  position: relative;
-  width: 56rpx;
-  min-height: 20rpx;
-  display: flex;
-  flex-direction: column;
-  transition: height 220ms ease;
-}
-
-.cyl-cap {
-  position: absolute;
-  top: -8rpx;
-  left: 0;
-  right: 0;
-  height: 16rpx;
-  border-radius: 50%;
-  background: #60A5FA;
-  z-index: 2;
-}
-
-.cyl-body {
-  flex: 1;
-  width: 100%;
-  background: linear-gradient(90deg, #2563EB 0%, #60A5FA 38%, #1D4ED8 100%);
-  border-radius: 6rpx 6rpx 10rpx 10rpx;
-}
-
-.cyl-base {
-  position: absolute;
-  bottom: -6rpx;
-  left: 0;
-  right: 0;
-  height: 12rpx;
-  border-radius: 50%;
-  background: #1E40AF;
-  opacity: 0.72;
-}
-
-.cyl-bar.is-top .cyl-cap {
-  background: #34D399;
-}
-
-.cyl-bar.is-top .cyl-body {
-  background: linear-gradient(90deg, #059669 0%, #34D399 40%, #047857 100%);
-}
-
-.cyl-bar.is-top .cyl-base {
-  background: #065F46;
-}
-
-.cyl-bar.is-disabled .cyl-cap {
-  background: #94A3B8;
-}
-
-.cyl-bar.is-disabled .cyl-body {
-  background: linear-gradient(90deg, #64748B 0%, #94A3B8 42%, #475569 100%);
-}
-
-.cyl-bar.is-disabled .cyl-base {
-  background: #475569;
-}
-
-.cyl-name {
-  margin-top: 12rpx;
-  font-size: 24rpx;
-  font-weight: 600;
-  color: var(--text-primary);
-  max-width: 118rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cyl-sub {
-  margin-top: 4rpx;
+.volume-badge {
+  display: inline-block;
+  padding: 2rpx 10rpx;
+  background: var(--bg-rail);
+  border-radius: 999rpx;
   font-size: 20rpx;
+}
+
+.volume-track {
+  height: 14rpx;
+  border-radius: 999rpx;
+  background: var(--bg-rail);
+}
+
+.volume-fill {
+  height: 100%;
+  min-width: 6rpx;
+  border-radius: 999rpx;
+  background: var(--data-cyan);
+  opacity: 0.55;
+  transition: width 220ms ease;
+}
+
+.volume-count {
+  width: 128rpx;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-booked {
+  font-size: 22rpx;
   color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.volume-row.is-top {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.is-top .volume-badge {
+  background: var(--accent-tint);
+}
+
+.is-top .volume-fill {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.volume-row.is-disabled {
+  color: var(--text-secondary);
+}
+
+.is-disabled .volume-fill {
+  background: var(--text-secondary);
 }
 
 .month-stage {
@@ -503,11 +415,11 @@
 }
 
 .month-col.active .month-count {
-  color: var(--accent-em);
+  color: var(--accent-text);
 }
 
 .month-track {
-  width: 44rpx;
+  width: 34rpx;
   height: 190rpx;
   display: flex;
   align-items: flex-end;
@@ -525,7 +437,7 @@
 }
 
 .month-bar.active {
-  background: linear-gradient(180deg, #34D399 0%, #059669 100%);
+  background: var(--accent);
 }
 
 .month-label {
@@ -927,30 +839,30 @@ button.person {
 }
 
 .in-session {
-  padding: 0 22rpx calc(40rpx + env(safe-area-inset-bottom));
+  padding: 0 18rpx calc(40rpx + env(safe-area-inset-bottom));
 }
 
 .floor-bar {
   position: sticky;
   top: 0;
   z-index: 25;
-  margin: 0 -22rpx 14rpx;
-  padding: 12rpx 24rpx 16rpx;
+  margin: 0 -18rpx 8rpx;
+  padding: 8rpx 18rpx;
   background: var(--bg-card);
   border-bottom: 1rpx solid var(--border-subtle);
 }
 
 .floor-identity {
-  gap: 18rpx;
+  gap: 10rpx;
 }
 
 .floor-identity .link {
-  min-height: 78rpx;
+  min-height: 64rpx;
   gap: 3rpx;
 }
 
 .floor-name {
-  font-size: 33rpx;
+  font-size: 30rpx;
   line-height: 1.25;
   font-weight: 700;
   word-break: break-all;
@@ -968,7 +880,7 @@ button.person {
 }
 
 .switch-pill {
-  min-height: 72rpx;
+  min-height: 62rpx;
   gap: 6rpx;
   padding: 6rpx 12rpx;
   border-radius: 16rpx;
@@ -976,8 +888,17 @@ button.person {
   transition: background-color 140ms ease, color 140ms ease;
 }
 
+.floor-bar .switch-row {
+  margin-top: 6rpx;
+}
+
+.sub-tabs .seg-btn {
+  min-height: 58rpx;
+  padding: 4rpx 8rpx;
+}
+
 .sub-tabs {
-  margin-bottom: 16rpx;
+  margin-bottom: 6rpx;
 }
 
 .floor-drawer {
@@ -1355,7 +1276,7 @@ button.person {
 
 .mode-bar {
   padding: 0 4rpx;
-  margin-bottom: 12rpx;
+  margin-bottom: 8rpx;
 }
 
 .mode-bar .mini-segment {
@@ -1365,9 +1286,9 @@ button.person {
 }
 
 .mode-bar .mini-opt {
-  padding: 8rpx 0;
-  min-height: 74rpx;
-  font-size: 29rpx;
+  padding: 4rpx 0;
+  min-height: 60rpx;
+  font-size: 26rpx;
   border-radius: 0;
   background: transparent;
   border-bottom: 5rpx solid transparent;
@@ -1379,16 +1300,16 @@ button.person {
 }
 
 .add-move {
-  padding: 8rpx 22rpx;
+  padding: 4rpx 16rpx;
   background: var(--tint-blue);
   color: var(--accent-strength);
-  min-height: 74rpx;
+  min-height: 60rpx;
   border-radius: 18rpx;
-  font-size: 27rpx;
+  font-size: 24rpx;
 }
 
 .session-progress {
-  margin-top: 12rpx;
+  margin-top: 4rpx;
   color: var(--text-secondary);
   font-size: 23rpx;
 }
@@ -1426,15 +1347,15 @@ button.person {
 }
 
 .ex-strip {
-  margin-bottom: 14rpx;
+  margin-bottom: 8rpx;
 }
 
 .ex-chip {
   display: inline-flex;
   align-items: center;
   gap: 12rpx;
-  padding: 10rpx 20rpx;
-  min-height: 74rpx;
+  padding: 6rpx 16rpx;
+  min-height: 62rpx;
   min-width: 0;
   border-radius: 18rpx;
   background: var(--bg-card);
@@ -1468,22 +1389,43 @@ button.person {
 }
 
 .focus-card {
-  padding: 22rpx 24rpx;
+  padding: 12rpx 16rpx;
   margin-bottom: 16rpx;
 }
 
+.focus-card .space-sm {
+  margin-top: 6rpx;
+}
+
+.focus-tools {
+  gap: 6rpx;
+  margin-top: 4rpx;
+}
+
+.focus-tools .mini-tag {
+  padding: 4rpx 10rpx;
+  min-height: 56rpx;
+}
+
+.focus-reference .link,
+.weight-head .link,
+.reps-title .link {
+  min-height: 56rpx;
+  font-size: 24rpx;
+}
+
 .focus-history {
-  font-size: 25rpx;
+  font-size: 23rpx;
   color: var(--text-secondary);
 }
 
 .focus-heading {
-  min-height: 88rpx;
+  min-height: 64rpx;
   gap: 8rpx;
 }
 
 .focus-title {
-  font-size: 38rpx;
+  font-size: 32rpx;
   font-weight: 700;
   letter-spacing: -0.6rpx;
   line-height: 1.25;
@@ -1491,16 +1433,16 @@ button.person {
 }
 
 .set-rail {
-  margin-top: 18rpx;
+  margin-top: 8rpx;
 }
 
 .set-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 10rpx 22rpx;
-  min-height: 78rpx;
-  min-width: 80rpx;
+  padding: 6rpx 16rpx;
+  min-height: 64rpx;
+  min-width: 72rpx;
   transition: border-color 120ms ease, background-color 120ms ease;
   border-radius: 18rpx;
   background: var(--bg-elevated);
@@ -1531,26 +1473,26 @@ button.person {
   display: flex;
   gap: 12rpx;
   align-items: baseline;
-  padding: 14rpx 16rpx;
+  padding: 8rpx 14rpx;
   border-radius: 16rpx;
-  margin: 16rpx 0 8rpx;
+  margin: 8rpx 0 4rpx;
   background: var(--tint-blue);
 }
 
 .target-box .heading {
-  font-size: 29rpx;
+  font-size: 26rpx;
 }
 
 .target-value {
-  font-size: 27rpx;
+  font-size: 25rpx;
   text-align: right;
   font-weight: 600;
   color: var(--accent-strength);
 }
 
 .weight-head {
-  min-height: 78rpx;
-  margin-bottom: 6rpx;
+  min-height: 56rpx;
+  margin-bottom: 4rpx;
 }
 
 .field-title {
@@ -1559,40 +1501,44 @@ button.person {
 }
 
 .reps-title {
-  margin: 14rpx 0 8rpx;
+  margin: 6rpx 0 4rpx;
 }
 
 .stepper {
-  gap: 8rpx;
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 
-.step-btn,
-.quick-btn {
-  flex: 0 0 100rpx;
-  min-width: 48px;
-  min-height: 48px;
-  padding: 8rpx 0;
-  font-size: 29rpx;
+.stepper .step-btn,
+.stepper .quick-btn {
+  flex: 0 0 88rpx;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 14px;
+  white-space: nowrap;
   font-weight: 600;
   border-radius: 16rpx;
   background: var(--bg-rail);
 }
 
-.quick-btn {
+.stepper .quick-btn {
   background: var(--bg-elevated);
   border-color: var(--border-subtle);
 }
 
-.step-input {
-  min-width: 0;
-  min-height: 48px;
-  height: 114rpx;
-  padding: 4rpx;
+.stepper .step-input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 80px;
+  min-height: 44px;
+  height: 44px;
+  padding: 4px;
   text-align: center;
   background: var(--bg-card);
-  font-size: 52rpx;
+  font-size: 20px;
   font-weight: 700;
-  border: 2rpx solid var(--border-strong);
+  border: 1px solid var(--border-strong);
   border-radius: 18rpx;
 }
 
@@ -1603,26 +1549,31 @@ button.person {
 }
 
 @media (max-width: 360px) {
-  .stepper {
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
-
   .stepper .step-input {
-    order: -1;
-    flex: 0 0 100%;
+    padding: 2px;
+    font-size: 16px;
   }
 }
 
-.unit-btn {
-  min-height: 68rpx;
-  padding: 6rpx 16rpx;
-  font-size: 26rpx;
+@media (max-width: 320px) {
+  .stepper {
+    gap: 3px;
+  }
+}
+
+.weight-head .unit-btn {
+  min-width: 76rpx;
+  min-height: 52rpx;
+  padding: 2rpx 12rpx;
+  font-size: 24rpx;
   color: var(--accent-strength);
   background: var(--tint-blue);
 }
 
-.focus-card button.full.space,
+.focus-card button.full.space {
+  margin-top: 12rpx;
+}
+
 .adhoc-hero button.full.space,
 .picker-sheet button.full.space {
   margin-top: 22rpx;
@@ -1633,9 +1584,10 @@ button.person {
   word-break: break-all;
 }
 
-.complete-cta {
-  min-height: 100rpx;
-  font-size: 32rpx;
+.focus-card .complete-cta {
+  padding: 8rpx;
+  min-height: 86rpx;
+  font-size: 29rpx;
   border-radius: 22rpx;
 }
 

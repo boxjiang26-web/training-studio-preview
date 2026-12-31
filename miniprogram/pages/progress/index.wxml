@@ -166,31 +166,10 @@
     </view>
   </block>
   <block wx:if="{{summary}}">
-    <!-- 1. Weekly Consistency Anchor -->
-    <view class="card">
-      <view class="spread">
-        <text class="heading">本周出勤闭环</text>
-        <text wx:if="{{summary.streak > 0}}" class="pill green">连续 {{summary.streak}} 周达标</text>
-        <text wx:else class="pill">本周 {{summary.ring.completedSessions}} / {{summary.ring.weeklyGoal}} 次</text>
-      </view>
-      <view class="muted">{{summary.ring.weekStart}} 至 {{summary.ring.weekEnd}}</view>
-      <view class="row space">
-        <activity-ring session-pct="{{summary.ring.sessionPct}}" set-pct="{{summary.ring.setPct}}" />
-        <view class="grow details">
-          <view class="detail-row">
-            <text class="muted">课次</text>
-            <text class="detail-num green">{{summary.ring.completedSessions}} / {{summary.ring.weeklyGoal}} 练</text>
-          </view>
-          <view class="detail-row space-sm">
-            <text class="muted">组数</text>
-            <text class="detail-num cyan">{{summary.ring.completedSets}} / {{summary.ring.plannedSets}} 组</text>
-          </view>
-          <view wx:if="{{summary.volume > 0}}" class="detail-row space-sm">
-            <text class="muted">本{{ranges[range]}}负荷</text>
-            <text class="detail-num indigo">{{summary.volume}} kg</text>
-          </view>
-        </view>
-      </view>
+    <view class="card wrap weekly-progress">
+      <text class="weekly-goal">本周目标 {{summary.ring.completedSessions}}/{{summary.ring.weeklyGoal}} 练</text>
+      <text>· 已练 {{summary.ring.completedSets}} 组 · 计划 {{summary.ring.plannedSets}} 组</text>
+      <text wx:if="{{summary.streak > 0}}" class="pill green">连续 {{summary.streak}} 周达标</text>
     </view>
 
     <!-- 2. Conditioned Assessments (only shown when records exist) -->

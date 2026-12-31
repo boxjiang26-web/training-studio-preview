@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Gym } from '../../shared/types';
 import { api } from '../api';
+import { beforeIdentityChange } from './day-editor';
 import { useAction } from './controls';
 
 interface GymRow extends Gym {
@@ -9,8 +10,7 @@ interface GymRow extends Gym {
 }
 
 export async function switchGym(gymId: number) {
-  await api('auth/coach/switch-gym', { gymId });
-  location.reload();
+  await beforeIdentityChange(() => api('auth/coach/switch-gym', { gymId }));
 }
 
 export function AdminPanel({ activeGymId }: { activeGymId?: number }) {

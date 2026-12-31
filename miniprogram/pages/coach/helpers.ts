@@ -97,8 +97,8 @@ export interface CoachBookingView extends CoachBooking {
   primaryGoal: string;
 }
 
-export interface CoachCylinderBarView extends CoachSessionStatRow {
-  heightPct: number;
+export interface CoachVolumeBarView extends CoachSessionStatRow {
+  widthPct: number;
   isTop: boolean;
 }
 
@@ -127,11 +127,11 @@ export function buildBookingViews(
     });
 }
 
-export function buildCoachCylinderBars(rows: CoachSessionStatRow[]): CoachCylinderBarView[] {
+export function buildCoachVolumeBars(rows: CoachSessionStatRow[]): CoachVolumeBarView[] {
   const maxVal = Math.max(1, ...rows.map(r => r.completed));
   return rows.map(row => ({
     ...row,
-    heightPct: row.completed > 0 ? Math.max(16, Math.round((row.completed / maxVal) * 100)) : 6,
+    widthPct: row.completed / maxVal * 100,
     isTop: row.completed > 0 && row.completed === maxVal,
   }));
 }

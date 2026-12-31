@@ -48,10 +48,12 @@ async function login(page, identifier) {
   await page.getByLabel('账号或手机号').fill(identifier);
   await page.getByLabel('教练密码').fill(password);
   await button(page, '登录工作台').click();
-  await expect(button(page, '退出登录')).toBeVisible();
+  await expect(button(page, '账号与设置')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('[data-swatch]')).toHaveCount(0);
 }
 
 async function logout(page) {
+  await button(page, '账号与设置').click();
   await button(page, '退出登录').click();
   await expect(button(page, '登录工作台')).toBeVisible();
 }
@@ -213,7 +215,9 @@ async function bindAndTrain(page, api) {
 }
 
 async function verifyTheme(page, name, theme, background, card) {
+  await button(page, '账号与设置').click();
   await button(page, name).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await expect(page.locator('body')).toHaveCSS('background-color', background);
   await expect(page.locator('.overview-panel').first()).toHaveCSS('background-color', card);
@@ -264,9 +268,9 @@ async function verifyCoachWorkspace(page) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '工作台溢出 ' + width);
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await button(page, '账号与主题').click();
+  await button(page, '账号与设置').click();
   await expect(button(page, '退出登录')).toBeVisible();
-  await button(page, '账号与主题').click();
+  await button(page, '账号与设置').click();
   await expect(button(page, '退出登录')).toBeHidden();
   await button(page, '搜索与管理').click();
   await expect(search).toBeVisible();

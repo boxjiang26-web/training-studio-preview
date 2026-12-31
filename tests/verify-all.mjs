@@ -23,6 +23,7 @@ const suites = [
   'v29-bookings-stats',
   'v210-floor-reopen',
   'v211-mp-theme-focus',
+  'v212-web-mp-sync',
 ];
 const dir = fs.mkdtempSync(path.resolve('.tmp-verify-all-'));
 try {

@@ -1,11 +1,15 @@
 <view class="screen {{themeClass}}">
   <view wx:if="{{error}}" class="card">
     {{error}}
-    <button class="full space" bindtap="refresh">重新加载</button>
+    <view wx:if="{{bindingOpen}}" class="row space-sm">
+      <text>绑定新场馆</text>
+      <input class="grow" disabled value="{{code}}" />
+    </view>
+    <button class="full space" disabled="{{busy}}" bindtap="refresh">重新加载</button>
   </view>
   <view wx:elif="{{!me}}" class="card muted">正在读取个人档案…</view>
   <block wx:else>
-    <view class="card">
+    <view class="card identity-card">
       <view class="spread">
         <view class="grow">
           <view class="title">{{me.activeMembership.name}}</view>
@@ -20,8 +24,9 @@
           <button wx:else class="link" data-gym="{{item.gymId}}" disabled="{{busy}}" bindtap="changeGym">切换</button>
         </view>
       </view>
-      <view class="row space">
-        <input class="grow" type="number" maxlength="6" placeholder="输入 6 位码绑定新场馆" value="{{code}}" bindinput="editCode" />
+      <button class="link bind-entry" disabled="{{busy}}" bindtap="toggleBinding">{{bindingOpen ? '收起绑定' : '+ 绑定新场馆'}}</button>
+      <view wx:if="{{bindingOpen}}" class="row space-sm">
+        <input class="grow" disabled="{{busy}}" type="number" maxlength="6" placeholder="输入 6 位码绑定新场馆" value="{{code}}" bindinput="editCode" />
         <button class="bind-btn" disabled="{{busy || code.length !== 6}}" bindtap="changeGym">绑定</button>
       </view>
     </view>
@@ -44,36 +49,6 @@
         <button wx:for="{{goals}}" wx:key="*this" class="goal-btn {{goal === item ? 'selected' : ''}}"
           disabled="{{busy}}" data-goal="{{item}}" bindtap="chooseGoal">{{item}}</button>
       </view>
-
-      <view class="heading line space">本馆个人档案</view>
-      <view class="spread form-row">
-        <text>性别</text>
-        <picker disabled="{{busy}}" range="{{genders}}" value="{{genderIndex}}" data-key="gender" bindchange="edit">
-          <view class="field"><text>{{form.gender || '未填写'}}</text><view class="ico ico-sm ico-chevron-right"></view></view>
-        </picker>
-      </view>
-      <view wx:for="{{fields}}" wx:key="key" class="spread form-row">
-        <text>{{item.label}}</text>
-        <input class="measure" type="{{item.type}}" value="{{form[item.key]}}" data-key="{{item.key}}"
-          placeholder="未填写" disabled="{{busy}}" bindinput="edit" />
-      </view>
-      <view class="spread form-row">
-        <text>训练水平</text>
-        <picker disabled="{{busy}}" range="{{levels}}" value="{{levelIndex}}" data-key="trainingLevel" bindchange="edit">
-          <view class="field"><text>{{form.trainingLevel || '未填写'}}</text><view class="ico ico-sm ico-chevron-right"></view></view>
-        </picker>
-      </view>
-      <view wx:if="{{me.profile && (me.profile.goalTags.length || me.profile.primaryGoal)}}" class="goal-readonly space">
-        <view class="muted">教练设定训练目标</view>
-        <view class="wrap goal-tags-row space-sm">
-          <text wx:for="{{me.profile.goalTags}}" wx:key="*this" class="pill green">{{item}}</text>
-          <text wx:if="{{me.profile.primaryGoal}}" class="goal-readonly-note">{{me.profile.primaryGoal}}</text>
-        </view>
-      </view>
-      <view class="caption">伤病与禁忌部位</view>
-      <input value="{{form.injuryTags}}" data-key="injuryTags" maxlength="300" disabled="{{busy}}" bindinput="edit" placeholder="多个部位用顿号分隔" />
-      <textarea class="space-sm" value="{{form.injuryNotes}}" data-key="injuryNotes" maxlength="500" disabled="{{busy}}" bindinput="edit" placeholder="伤病与禁忌说明（选填）" />
-      <view wx:if="{{saveError || saveStatus}}" class="muted space-sm {{saveError ? 'orange' : ''}}">{{saveError || saveStatus}}</view>
     </view>
 
     <view class="card">
@@ -82,23 +57,67 @@
         <view class="ico ico-sm ico-chevron-right muted-ico"></view>
       </button>
     </view>
+
+    <view class="card">
+      <button class="full setting-toggle" bindtap="toggleProfile" disabled="{{busy || profileDirty || profileSaving || conflict || saveError}}">
+        <text>本馆个人档案</text>
+        <text class="grow setting-value">{{saveError ? '需处理' : profileSaving ? '保存中' : profileDirty ? '待保存' : profileOpen ? '收起' : '展开编辑'}}</text>
+        <text class="setting-chevron {{profileOpen ? 'expanded' : ''}}">›</text>
+      </button>
+      <block wx:if="{{profileOpen}}">
+        <view class="spread form-row">
+          <text>性别</text>
+          <picker disabled="{{busy}}" range="{{genders}}" value="{{genderIndex}}" data-key="gender" bindchange="edit">
+            <view class="field"><text>{{form.gender || '未填写'}}</text><view class="ico ico-sm ico-chevron-right"></view></view>
+          </picker>
+        </view>
+        <view wx:for="{{fields}}" wx:key="key" class="spread form-row">
+          <text>{{item.label}}</text>
+          <input class="measure" type="{{item.type}}" value="{{form[item.key]}}" data-key="{{item.key}}"
+            placeholder="未填写" disabled="{{busy}}" bindinput="edit" />
+        </view>
+        <view class="spread form-row">
+          <text>训练水平</text>
+          <picker disabled="{{busy}}" range="{{levels}}" value="{{levelIndex}}" data-key="trainingLevel" bindchange="edit">
+            <view class="field"><text>{{form.trainingLevel || '未填写'}}</text><view class="ico ico-sm ico-chevron-right"></view></view>
+          </picker>
+        </view>
+        <view wx:if="{{me.profile && (me.profile.goalTags.length || me.profile.primaryGoal)}}" class="goal-readonly space">
+          <view class="muted">教练设定训练目标</view>
+          <view class="wrap goal-tags-row space-sm">
+            <text wx:for="{{me.profile.goalTags}}" wx:key="*this" class="pill green">{{item}}</text>
+            <text wx:if="{{me.profile.primaryGoal}}" class="goal-readonly-note">{{me.profile.primaryGoal}}</text>
+          </view>
+        </view>
+        <view class="caption">伤病与禁忌部位</view>
+        <input value="{{form.injuryTags}}" data-key="injuryTags" maxlength="300" disabled="{{busy}}" bindinput="edit" placeholder="多个部位用顿号分隔" />
+        <textarea class="space-sm" value="{{form.injuryNotes}}" data-key="injuryNotes" maxlength="500" disabled="{{busy}}" bindinput="edit" placeholder="伤病与禁忌说明（选填）" />
+        <view wx:if="{{saveError || saveStatus}}" class="muted space-sm {{saveError ? 'orange' : ''}}">{{saveError || saveStatus}}</view>
+      </block>
+    </view>
   </block>
 
   <view class="card">
-    <view class="heading">外观与主题色</view>
-    <view class="seg-rail space">
-      <view class="seg-thumb" style="width: calc((100% - 12rpx) / 3); transform: translateX({{appearance.mode === 'system' ? 0 : appearance.mode === 'light' ? 100 : 200}}%);"></view>
-      <button wx:for="{{modes}}" wx:key="key" class="seg-btn {{appearance.mode === item.key ? 'active' : ''}}"
-        data-mode="{{item.key}}" bindtap="chooseMode">{{item.label}}</button>
-    </view>
-    <view class="row space-sm">
-      <button wx:for="{{accents}}" wx:key="key" class="tone-option grow {{appearance.accent === item.key ? 'chosen' : ''}}"
-        aria-label="{{item.label}}{{appearance.accent === item.key ? '，已选中' : ''}}" data-accent="{{item.key}}" bindtap="chooseAccent">
-        <view class="tone-dot {{darkMode ? 'theme-dark' : 'theme-light'}} accent-{{item.key}}">{{appearance.accent === item.key ? '✓' : ''}}</view>
-        <text>{{item.label}}</text>
-      </button>
-    </view>
-    <view class="muted space-sm">警示信息始终使用独立的红色。</view>
+    <button class="full setting-toggle" bindtap="toggleAppearance">
+      <text>外观与主题色</text>
+      <text class="grow setting-value">{{appearanceLabel}}</text>
+      <text class="setting-chevron {{appearanceOpen ? 'expanded' : ''}}">›</text>
+    </button>
+    <block wx:if="{{appearanceOpen}}">
+      <view class="seg-rail space">
+        <view class="seg-thumb" style="width: calc((100% - 12rpx) / 3); transform: translateX({{appearance.mode === 'system' ? 0 : appearance.mode === 'light' ? 100 : 200}}%);"></view>
+        <button wx:for="{{modes}}" wx:key="key" class="seg-btn {{appearance.mode === item.key ? 'active' : ''}}"
+          data-mode="{{item.key}}" bindtap="chooseMode">{{item.label}}</button>
+      </view>
+      <view class="row space-sm">
+        <button wx:for="{{accents}}" wx:key="key" class="tone-option grow {{appearance.accent === item.key ? 'chosen' : ''}}"
+          aria-label="{{item.label}}{{appearance.accent === item.key ? '，已选中' : ''}}" data-accent="{{item.key}}" bindtap="chooseAccent">
+          <view class="tone-dot {{darkMode ? 'theme-dark' : 'theme-light'}} accent-{{item.key}}">{{appearance.accent === item.key ? '✓' : ''}}</view>
+          <text>{{item.label}}</text>
+        </button>
+      </view>
+      <view class="muted space-sm">警示信息始终使用独立的红色。</view>
+    </block>
   </view>
 
   <button class="full red" disabled="{{busy}}" bindtap="signOut">退出登录</button>

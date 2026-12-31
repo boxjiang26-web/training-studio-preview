@@ -197,7 +197,7 @@
 
 .stage-delta.good {
   background: var(--tint-em);
-  color: var(--data-emerald);
+  color: var(--data-emerald-text);
 }
 
 /* Student Bookings Card */
@@ -314,21 +314,17 @@
   border-radius: 16rpx;
 }
 
-.details {
-  padding-left: 20rpx;
-}
-
-.detail-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12rpx;
-}
-
-.detail-num {
-  font-size: 30rpx;
-  font-weight: 700;
+.weekly-progress {
+  padding: 20rpx 24rpx;
+  gap: 8rpx;
+  font-size: 25rpx;
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.weekly-goal {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .test-name {

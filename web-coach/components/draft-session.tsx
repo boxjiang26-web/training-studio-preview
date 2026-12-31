@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
-import type { DayState, ExerciseItem } from '../../shared/types';
+import type { DayState, ExerciseItem, WorkoutProgress } from '../../shared/types';
 
 export interface Draft {
   days: ExerciseItem[][];
@@ -59,6 +59,14 @@ function reconcile(sent: Draft, current: Draft, saved: Draft): Draft {
 // Going back to that date reattaches to the same revision chain, even after a failure.
 const pending = new Map<string, DraftSession>();
 
+// Include days that just unmounted and are still draining their debounced drafts.
+export async function flushPendingDrafts(): Promise<boolean> {
+  const sessions = [...pending.values()];
+  if (sessions.some((session) => session.read().busy)) return false;
+  const results = await Promise.all(sessions.map((session) => session.flush()));
+  return results.every(Boolean) && !pending.size;
+}
+
 function warnBeforeExit(event: BeforeUnloadEvent) {
   event.preventDefault();
   event.returnValue = true;
@@ -113,7 +121,9 @@ export class DraftSession {
     window.clearTimeout(this.timer);
     this.update({ busy: true });
     try {
-      this.install(await this.options.load());
+      const version = ++this.refreshVersion;
+      const draft = await this.options.load();
+      if (version === this.refreshVersion) this.install(draft);
     } catch (error) {
       this.update({ error: (error as Error).message });
     } finally {
@@ -121,21 +131,10 @@ export class DraftSession {
     }
   }
 
-  async refreshDay() {
-    const version = ++this.refreshVersion;
-    const before = this.snapshot.draft;
-    const fresh = await this.options.load();
-    if (version !== this.refreshVersion) return;
-    const { draft, busy, dirty } = this.snapshot;
-    if (fresh.state.feedback || (!busy && !dirty && before === draft && (
-      draft.rev !== fresh.rev || draft.state.plan?.id !== fresh.state.plan?.id
-    ))) {
-      this.install(fresh);
-    } else if (draft.state.plan?.id === fresh.state.plan?.id) {
-      const state = { ...draft.state, workout: fresh.state.workout, feedback: fresh.state.feedback };
-      this.update({ draft: { ...draft, state } });
-    }
-    this.options.changed?.();
+  acceptWorkout(workout: WorkoutProgress) {
+    const { draft } = this.snapshot;
+    this.refreshVersion++;
+    this.update({ draft: { ...draft, state: { ...draft.state, workout } } });
   }
 
   edit(days: ExerciseItem[][]) {

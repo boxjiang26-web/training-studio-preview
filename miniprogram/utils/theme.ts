@@ -8,6 +8,26 @@ export interface AppearancePref {
   accent: AccentKey;
 }
 
+export const appearanceModes = [
+  { key: 'system', label: '跟随系统' },
+  { key: 'light', label: '浅色' },
+  { key: 'dark', label: '深色' },
+] as const;
+
+export const appearanceAccents = [
+  { key: 'emerald', label: '翠绿' },
+  { key: 'cyan', label: '青蓝' },
+  { key: 'indigo', label: '靛紫' },
+  { key: 'amber', label: '琥珀橙' },
+  { key: 'coral', label: '活力玫红' },
+] as const;
+
+export function appearanceSummary(pref: AppearancePref): string {
+  const mode = appearanceModes.find(item => item.key === pref.mode);
+  const accent = appearanceAccents.find(item => item.key === pref.accent);
+  return mode?.label + ' · ' + accent?.label;
+}
+
 type Theme = WechatMiniprogram.Theme;
 type Listener = (pref: AppearancePref, theme: Theme) => void;
 

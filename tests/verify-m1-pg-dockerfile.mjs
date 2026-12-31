@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { schema } from '../server/schema.mjs';
 import { convertPlaceholders, postgresInitialization } from '../server/db-postgres.mjs';
@@ -53,6 +54,7 @@ export default async function verify(api, base) {
   const [build, runtime] = docker.split('\nFROM node:24-bookworm-slim\n');
   for (const dir of ['shared', 'server', 'web-coach']) assert.ok(build.includes('COPY ' + dir + '/'));
   assert.match(build, /RUN npm run build/);
+  const images = ['hero-atmosphere.jpg', 'muscle-sculpture-dual.jpg'];
   for (const file of [
     'server/*.mjs',
     'server/catalog.json',
@@ -61,6 +63,7 @@ export default async function verify(api, base) {
     'web-coach/style.css',
     'web-coach/workout.css',
     'web-coach/theme.css',
+    ...images.map(name => 'web-coach/' + name),
     'web-coach/dist/app.js',
   ]) {
     assert.ok(runtime.includes('/app/' + file), file);
@@ -75,7 +78,23 @@ export default async function verify(api, base) {
   }
   const version = (await fetch(base + '/healthz')).headers.get('x-bodywork-api');
   assert.equal(version, '2.5');
-  assert.ok(fs.readFileSync('launcher/launch.mjs', 'utf8').includes("get('x-bodywork-api') !== '" + version + "'"));
+  const launcher = fs.readFileSync('launcher/launch.mjs', 'utf8');
+  assert.ok(launcher.includes("get('x-bodywork-api') !== '" + version + "'"));
+  for (const name of images) {
+    assert.ok(launcher.includes('web-coach/' + name));
+    const bytes = fs.readFileSync('miniprogram/assets/' + name);
+    const etag = '"' + createHash('sha256').update(bytes).digest('hex').slice(0, 16) + '"';
+    const url = base + '/' + name;
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/jpeg');
+    assert.equal(response.headers.get('etag'), etag);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+    const cached = await fetch(url, { headers: { 'If-None-Match': etag } });
+    assert.equal(cached.status, 304);
+    assert.equal(cached.headers.get('etag'), etag);
+    assert.equal((await cached.arrayBuffer()).byteLength, 0);
+  }
   for (const path of ['/', '/theme.css', '/style.css', '/workout.css', '/app.js']) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200);

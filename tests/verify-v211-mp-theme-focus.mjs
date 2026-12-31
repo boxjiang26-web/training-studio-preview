@@ -293,17 +293,23 @@ async function verifyPages(api, base, report) {
       assert.deepEqual(events, expected);
       assert.equal(page.data.themeClass, 'theme-light accent-amber');
       if (name === 'coach' || name === 'profile') {
+        assert.equal(page.data.appearanceOpen, false);
+        assert.ok(read(route + '.wxml').includes('wx:if="{{appearanceOpen}}"'));
+        page.toggleAppearance();
+        assert.equal(page.data.appearanceOpen, true);
         assert.deepEqual(page.data.modes.map(row => row.key), ['system', 'light', 'dark']);
         assert.deepEqual(page.data.accents.map(row => row.key), ['emerald', 'cyan', 'indigo', 'amber', 'coral']);
         page.chooseAccent(tap({ accent: 'coral' }));
         page.chooseMode(tap({ mode: 'system' }));
         assert.equal(page.data.themeClass, 'theme-light accent-coral');
-        if (name === 'coach') {
-          page.switchLight();
-          assert.equal(theme.getAppearancePref().mode, 'dark');
-          page.switchLight();
-          assert.equal(theme.getAppearancePref().mode, 'light');
-        }
+        assert.equal(page.data.appearanceLabel, '跟随系统 · 活力玫红');
+        assert.equal(page.switchLight, undefined);
+        page.chooseMode(tap({ mode: 'dark' }));
+        assert.equal(page.data.darkMode, true);
+        page.chooseMode(tap({ mode: 'light' }));
+        assert.equal(page.data.darkMode, false);
+        page.toggleAppearance();
+        assert.equal(page.data.appearanceOpen, false);
       }
       // A replacement page can have the exact same route and still own the native window.
       top = { route };
@@ -354,14 +360,60 @@ async function verifyPages(api, base, report) {
     }
     for (const token of ['.sb-row.is-booked', '.sb-row.is-completed', 'tabular-nums']) assert.ok(styles.includes(token));
     const coachMarkup = read('pages/coach/index.wxml');
-    assert.match(coachMarkup, /session-pct="{{lessonFocus\.pct}}"/);
-    assert.match(coachMarkup, /当日预约完成率/);
+    assert.equal(progress.split('<activity-ring ').length - 1, 1);
+    assert.match(progress, /<block wx:if="{{summary}}">\s*<view class="card wrap weekly-progress">/);
+    for (const key of ['completedSessions', 'weeklyGoal', 'completedSets', 'plannedSets']) {
+      assert.ok(progress.includes('summary.ring.' + key));
+    }
+    assert.ok(progress.includes('summary.streak > 0'));
+    assert.doesNotMatch(coachMarkup, /lesson-card|light-toggle|switchLight|cyl-|mini-ring/);
+    assert.equal(coachMarkup.split('class="card booking-card"').length, 2);
+    for (const text of ['今日日程', 'lessonFocus.shortcuts', 'lessonFocus.pending', 'lessonFocus.completed',
+      'data-quick="{{true}}"', 'bindtap="startBookedLesson"', 'bindtap="enterLesson"', 'bindtap="retryDayBookings"',
+      'data-tab="floor" bindtap="switchTab">预约课程', 'coachVolumeBars', 'item.widthPct', '最高']) {
+      assert.ok(coachMarkup.includes(text), text);
+    }
+    assert.ok(coachMarkup.indexOf('公开入馆码') < coachMarkup.indexOf('调整学员归属'));
+    assert.ok(coachMarkup.indexOf('场馆信息编辑') < coachMarkup.indexOf('外观与主题色'));
+    const { buildCoachVolumeBars } = await import('../miniprogram/pages/coach/helpers.ts');
+    const bars = (...counts) => buildCoachVolumeBars(counts.map((completed, coachId) => ({ coachId, completed })));
+    assert.deepEqual(bars(), []);
+    assert.ok(bars(0, 0).every(row => row.widthPct === 0 && !row.isTop));
+    assert.equal(bars(7)[0].widthPct, 100);
+    assert.deepEqual(bars(100, 100, 1, 0).map(row => [row.widthPct, row.isTop]),
+      [[100, true], [100, true], [1, false], [0, false]]);
+    const disabled = buildCoachVolumeBars([{ completed: 200, disabled: true }, { completed: 1 }]);
+    assert.equal(disabled[0].widthPct, 100);
+    assert.equal(disabled[1].widthPct, 0.5);
+    assert.ok(coachMarkup.includes("item.disabled ? 'is-disabled' : item.isTop ? 'is-top'"));
+    assert.ok(coachMarkup.includes('wx:if="{{item.completed > 0}}" class="volume-fill"'));
     assert.match(coachMarkup, /本次打开期间的操作记录/);
     const gestures = coachMarkup.match(/<[^>]*bindtouch\w+="\w+Swipe"[^>]*>/g);
     assert.equal(gestures.length, 1);
     assert.match(gestures[0], /^<view class="wrap grow focus-heading"/);
     assert.ok(gestures[0].includes('bindtouchcancel="cancelSwipe"'));
-    assert.match(read('pages/coach/index.wxss'), /\.quick-btn \{[^}]*min-width: 48px;[^}]*min-height: 48px/);
+    const coachStyles = read('pages/coach/index.wxss');
+    assert.doesNotMatch(coachStyles, /cyl-|light-toggle|lesson-card|mini-ring/);
+    assert.match(coachStyles, /\.focus-arrow \{/);
+    assert.match(coachStyles, /\.volume-fill \{[^}]*min-width: 6rpx/);
+    assert.match(coachStyles, /\.month-bar\.active \{[^}]*background: var\(--accent\)/);
+    assert.match(coachStyles, /\.stepper \{[^}]*flex-wrap: nowrap;[^}]*gap: 4px;/);
+    assert.match(coachStyles, /@media \(max-width: 320px\)\s*\{\s*\.stepper \{[^}]*gap: 3px;/);
+    assert.match(coachStyles, /\.stepper \.step-btn,\s*\.stepper \.quick-btn \{[^}]*flex: 0 0 88rpx;[^}]*min-width: 44px;[^}]*min-height: 44px;/);
+    assert.match(coachStyles, /\.stepper \.step-input \{[^}]*flex: 1 1 0;[^}]*width: 0;[^}]*min-width: 80px;[^}]*min-height: 44px;[^}]*padding: 4px;[^}]*font-size: 20px;/);
+    assert.match(coachStyles, /@media \(max-width: 360px\)\s*\{\s*\.stepper \.step-input \{[^}]*padding: 2px;[^}]*font-size: 16px;/);
+    assert.doesNotMatch(coachStyles, /\.stepper[^{]*\{[^}]*(?:flex-wrap: wrap|order: -1|flex: 0 0 100%)/);
+    assert.match(coachStyles, /\.in-session \{[^}]*padding: 0 18rpx/);
+    assert.match(coachStyles, /\.focus-card \{[^}]*padding: 12rpx 16rpx/);
+    for (const width of [320, 321, 360, 375, 390]) {
+      const scale = width / 750;
+      const available = width - 2 * (18 * scale + 16 * scale + 1);
+      const inputWidth = available - 4 * (Math.max(44, 88 * scale) + (width === 320 ? 3 : 4));
+      assert.ok(inputWidth >= 80, '单行步进器溢出 ' + width);
+    }
+    assert.equal(coachMarkup.match(/bindtap="applyToRemaining"/g).length, 2);
+    assert.ok(coachMarkup.includes('wx:if="{{!focusShowWeight && focus.set + 1 < focusMove.sets}}"'));
+    assert.match(styles, /\.stage-delta\.good \{[^}]*var\(--data-emerald-text\)/);
     await verifyProgress(pages.progress, report);
     await verifyCoach(pages.coach, api, base);
   } finally {
@@ -596,7 +648,6 @@ async function verifyCoach(page, api, base) {
   page.updateLessonFocus();
   assert.equal(data.lessonFocus.completed, 1);
   assert.equal(data.lessonFocus.pending, 1);
-  assert.equal(data.lessonFocus.pct, 50);
   const action = id => data.lessonFocus.shortcuts.find(row => row.id === id)?.action;
   assert.equal(action(a), '继续在练');
   assert.equal(action(b), '上课');
@@ -614,6 +665,8 @@ async function verifyCoach(page, api, base) {
   page.setData({ bookingLoadState: 'ready', todayDate: today, filteredStudents: [students.find(row => row.id === a)] });
   page.updateLessonFocus();
   assert.equal(action(b), undefined);
+  assert.equal(data.lessonFocus.completed, 1);
+  assert.equal(data.lessonFocus.pending, 1);
   page.enterLesson(tap({ id: b, day: today }));
   assert.equal(data.learner, null);
   page.toggleBookingForm();
@@ -622,7 +675,14 @@ async function verifyCoach(page, api, base) {
   assert.ok(data.quickRosterOpen && !data.bookingFormOpen && data.bookingDraftActive);
   assert.equal(data.bookingNote, '保留预约');
   assert.equal(data.learner, null);
-  page.toggleQuickRoster();
+  page.toggleNewStudent();
+  assert.ok(data.newStudentOpen && !data.quickRosterOpen && !data.bookingFormOpen);
+  page.field({ ...tap({ key: 'newStudentName' }), detail: { value: '保留学员' } });
+  page.toggleBookingForm();
+  assert.ok(!data.newStudentOpen && !data.quickRosterOpen && data.bookingFormOpen);
+  assert.equal(data.newStudentName, '保留学员');
+  assert.equal(data.bookingNote, '保留预约');
+  page.toggleBookingForm();
   await page.loadRoster();
   const learner = id => data.roster.students.find(row => row.id === id);
   await page.loadDay(learner(a));

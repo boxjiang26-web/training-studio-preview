@@ -15,12 +15,16 @@
         root.dataset.theme = mode === 'system' ? (systemDark.matches ? 'dark' : 'light') : mode;
       }
       let saved;
+      let accent;
       try {
         saved = localStorage.getItem('studio_theme');
+        accent = localStorage.getItem('studio_accent');
       } catch {
         saved = 'system';
+        accent = 'emerald';
       }
       root.dataset.mode = ['light', 'dark'].includes(saved) ? saved : 'system';
+      root.dataset.accent = ['emerald', 'cyan', 'indigo', 'amber', 'coral'].includes(accent) ? accent : 'emerald';
       resolveTheme();
       systemDark.addEventListener('change', resolveTheme);
       root.addEventListener('studio-theme', resolveTheme);

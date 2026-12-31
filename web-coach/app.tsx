@@ -13,7 +13,7 @@ import type { AnalyticsResponse, AuthResponses, GymStaff, MeResponse, Student } 
 import { api } from './api';
 import { AdminPanel, switchGym } from './components/admin-panel';
 import { GymPanel } from './components/gym-panel';
-import { DayEditor } from './components/day-editor';
+import { beforeIdentityChange, DayEditor } from './components/day-editor';
 import { TrainingReportModal } from './components/training-report-modal';
 import { Brand, CodeButton, Modal, PasswordForm, Segments, StaffOptions } from './components/controls';
 import { IconArrowRight, IconCalendar, IconChevronDown, IconRefresh, IconUsers } from './components/icons';
@@ -26,34 +26,67 @@ function matchesCoach(student: Student, coachId: number): boolean {
     (student.substituteCoaches ?? []).some((coach) => coach.id === coachId);
 }
 
+const ACCENTS = [
+  ['emerald', '翠绿'],
+  ['cyan', '青蓝'],
+  ['indigo', '靛紫'],
+  ['amber', '琥珀橙'],
+  ['coral', '活力玫红'],
+] as const;
+
+type Accent = typeof ACCENTS[number][0];
+type ThemeMode = 'system' | 'light' | 'dark';
+
 function ThemeSwitch() {
   const root = document.documentElement;
-  const [mode, setMode] = useState<'system' | 'light' | 'dark'>(
-    (root.dataset.mode as 'system' | 'light' | 'dark') || 'system',
+  const [mode, setMode] = useState<ThemeMode>(
+    root.dataset.mode === 'light' || root.dataset.mode === 'dark' ? root.dataset.mode : 'system',
+  );
+  const [accent, setAccent] = useState<Accent>(
+    ACCENTS.find(([key]) => key === root.dataset.accent)?.[0] ?? 'emerald',
   );
   const [failed, setFailed] = useState(false);
+
+  function applyTheme(nextMode: ThemeMode, nextAccent: Accent): void {
+    setMode(nextMode);
+    setAccent(nextAccent);
+    root.dataset.mode = nextMode;
+    root.dataset.accent = nextAccent;
+    root.dispatchEvent(new Event('studio-theme'));
+    try {
+      localStorage.setItem('studio_theme', nextMode);
+      localStorage.setItem('studio_accent', nextAccent);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+
   return (
     <div className="theme-switch-wrap">
-      <Segments<'system' | 'light' | 'dark'>
+      <Segments<ThemeMode>
         label="主题"
         value={mode}
-        onChange={(value) => {
-          setMode(value);
-          root.dataset.mode = value;
-          root.dispatchEvent(new Event('studio-theme'));
-          try {
-            localStorage.setItem('studio_theme', value);
-            setFailed(false);
-          } catch {
-            setFailed(true);
-          }
-        }}
+        onChange={value => applyTheme(value, accent)}
         options={[
           ['system', '跟随系统'],
           ['light', '浅色'],
           ['dark', '深色'],
         ]}
       />
+      <div className="accent-switch" role="group" aria-label="强调色">
+        {ACCENTS.map(([key, label]) => (
+          <button
+            type="button"
+            key={key}
+            data-swatch={key}
+            aria-label={label}
+            title={label}
+            aria-pressed={accent === key}
+            onClick={() => applyTheme(mode, key)}
+          />
+        ))}
+      </div>
       {failed && <small>仅本次生效</small>}
     </div>
   );
@@ -82,6 +115,8 @@ function App() {
   const [filter, setFilter] = useState(0);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const accountRoot = useRef<HTMLDivElement>(null);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
   const [rosterQuery, setRosterQuery] = useState('');
   const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'focus'>('overview');
   const [strength, setStrength] = useState<{ id: number; values: Record<string, number> }>();
@@ -99,8 +134,48 @@ function App() {
   const [cycleOpen, setCycleOpen] = useState(false);
   const [deskOpen, setDeskOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [focusRecorder, setFocusRecorder] = useState<{ student: number; day: string } | null>(null);
   const [dayKey, setDayKey] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(new URLSearchParams(location.search).has('library'));
+
+  useEffect(() => {
+    if (focusRecorder && (focusRecorder.student !== selectedStudentId || focusRecorder.day !== day || view !== 'plan')) {
+      setFocusRecorder(null);
+    }
+  }, [focusRecorder, selectedStudentId, day, view]);
+
+  const accountName = me?.user.displayName || platformUser;
+  const accountLabel = me || platformUser ? '账号与设置' : '外观设置';
+  const roleLabel = !me || me.isSuperadmin ? '超管' : me.gymRole === 'gym_admin' ? '馆长' : '教练';
+
+  useEffect(() => {
+    setAccountOpen(false);
+  }, [me?.user.id, me?.activeGym.id, me?.gymRole, platformUser, panel, cycleOpen, deskOpen, reportOpen, libraryOpen]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    function closeOutside(event: Event): void {
+      if (event.target instanceof Node && !accountRoot.current?.contains(event.target)) {
+        setAccountOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setAccountOpen(false);
+      accountTrigger.current?.focus();
+    }
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('click', closeOutside, true);
+    document.addEventListener('focusin', closeOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('click', closeOutside, true);
+      document.removeEventListener('focusin', closeOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountOpen]);
 
   function focusWorkspace() {
     workspace.current?.focus({ preventScroll: true });
@@ -200,7 +275,8 @@ function App() {
     setSelectedStudentId(id);
     setView('plan');
     setDay(targetDay);
-    if (options.focusInspector !== false) {
+    setFocusRecorder(options.focusRecorder ? { student: id, day: targetDay } : null);
+    if (!options.focusRecorder && options.focusInspector !== false) {
       requestAnimationFrame(() => {
         if (inspectorRef.current && inspectorRef.current.offsetParent !== null) {
           inspectorRef.current.focus({ preventScroll: true });
@@ -221,6 +297,7 @@ function App() {
             value={me.activeGym.id}
             onChange={(event) => {
               const id = Number(event.target.value);
+              setAccountOpen(false);
               runAction(() => switchGym(id));
             }}
           >
@@ -249,41 +326,44 @@ function App() {
             </>
           )}
         </nav>
-        {me && (
+        <div className="account-menu" ref={accountRoot}>
           <button
             className="account-toggle"
+            ref={accountTrigger}
+            aria-label={accountLabel}
             aria-controls="account-tools"
             aria-expanded={accountOpen}
-            onClick={() => setAccountOpen(!accountOpen)}
+            onClick={() => setAccountOpen(open => !open)}
           >
-            账号与主题
+            <span className="account-name">{accountName || accountLabel}</span>
+            {(me || platformUser) && <span className="pill neutral role-badge">{roleLabel}</span>}
             <IconChevronDown size={15} />
           </button>
-        )}
-        <div id="account-tools" className={me && !accountOpen ? 'account-tools compact' : 'account-tools'}>
-          <ThemeSwitch />
-          {(me || platformUser) && (
-            <>
-              <strong>
-                {me?.user.displayName || platformUser}
-                {me && (
-                  <span className="pill neutral role-badge">
-                    {me.isSuperadmin ? '超管' : me.gymRole === 'gym_admin' ? '馆长' : '教练'}
-                  </span>
-                )}
-              </strong>
-              <button onClick={() => setPanel('password')}>修改密码</button>
-              <button
-                onClick={() =>
-                  runAction(async () => {
-                    await api('auth/coach/logout', {});
-                    location.reload();
-                  })
-                }
-              >
-                退出登录
-              </button>
-            </>
+          {accountOpen && (
+            <div id="account-tools" className="account-tools" role="group" aria-label={accountLabel}>
+              {(me || platformUser) && (
+                <strong>{accountName}<span className="pill neutral role-badge">{roleLabel}</span></strong>
+              )}
+              <small>外观与主题色</small>
+              <ThemeSwitch />
+              {(me || platformUser) && (
+                <div className="account-actions">
+                  <button onClick={() => {
+                    setAccountOpen(false);
+                    accountTrigger.current?.focus();
+                    setPanel('password');
+                  }}>
+                    修改密码
+                  </button>
+                  <button onClick={() => {
+                    setAccountOpen(false);
+                    runAction(() => beforeIdentityChange(() => api('auth/coach/logout', {})));
+                  }}>
+                    退出登录
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </header>
@@ -797,6 +877,8 @@ function App() {
                   <div className="profiletools">
                     <h3>报告与测评</h3>
                     <TrainingReportModal
+                      gymId={me.activeGym.id}
+                      userId={me.user.id}
                       api={api}
                       students={me.students}
                       sid={selectedStudentId}
@@ -833,6 +915,7 @@ function App() {
                   <div className="ops-main">
                     <div id="daily-overview" hidden={focused}>
                       <CoachOverview
+                        key={me.activeGym.id + ':' + me.user.id}
                         api={api}
                         today={today}
                         version={calendarVersion}
@@ -865,7 +948,7 @@ function App() {
                         </div>
                         {view === 'analytics' && (
                           <StudentAnalyticsPanel
-                            key={selectedStudentId}
+                            key={me.activeGym.id + ':' + me.user.id + ':' + selectedStudentId}
                             student={selectedStudentId}
                             today={today}
                             version={calendarVersion + assessmentVersion}
@@ -897,7 +980,9 @@ function App() {
                         latestE1rms={strength?.id === selectedStudentId ? strength.values : {}}
                         library={libraryOpen}
                         toggleLibrary={setLibraryOpen}
-                        key={`${selectedStudentId}-${day}-${dayKey}`}
+                        key={`${me.activeGym.id}-${me.user.id}-${selectedStudentId}-${day}-${dayKey}`}
+                        focusRecorder={focusRecorder?.student === selectedStudentId && focusRecorder.day === day}
+                        onRecorderFocused={() => setFocusRecorder(null)}
                         me={me}
                         sid={selectedStudentId}
                         studentName={selectedStudentName}

@@ -40,7 +40,7 @@
 .record-count {
   font-weight: 600;
   font-size: 13px;
-  color: var(--action);
+  color: var(--success);
 }
 
 .record-set {
@@ -107,6 +107,10 @@
   border-color: color-mix(in srgb, var(--success) 24%, var(--border-subtle));
 }
 
+.record-set.is-done .record-ordinal {
+  color: var(--success);
+}
+
 .record-ordinal {
   font-size: 12px;
   font-weight: 600;
@@ -153,4 +157,33 @@
   .record-values input[type='number'] {
     width: 60px;
   }
+}
+
+.workout-recorder {
+  scroll-margin-top: 84px;
+}
+
+.record-set.is-reference .record-values input[type='number'] {
+  font-style: italic;
+  color: var(--text-secondary);
+  border-style: dashed;
+}
+
+.record-set.is-reference .record-ordinal::after {
+  content: ' 参考';
+  color: var(--accent-text);
+}
+
+.recorder-history {
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  border-radius: 12px;
+  line-height: 1.8;
+}
+
+.recorder-history summary {
+  cursor: pointer;
 }

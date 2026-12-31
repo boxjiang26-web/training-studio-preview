@@ -1,13 +1,41 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { computeSessionMetrics, createInitialSetLogs, hasFloorOverlay, startedExerciseRows } from '../../shared/strength-calc';
-import type { DayState, DraftSnapshot, ExerciseItem, MeResponse, TrainingTemplate } from '../../shared/types';
+import type { DayState, DraftSnapshot, ExerciseItem, FloorProgressResponse, MeResponse, TrainingTemplate, WorkoutProgress } from '../../shared/types';
 import type { LibraryExercise } from '../library';
-import { DraftStatus, useDraftSession, type Draft } from './draft-session';
+import { DraftStatus, flushPendingDrafts, useDraftSession, type Draft } from './draft-session';
 import { PrescriptionEditor } from './prescription-editor';
-import { WorkoutRecorder } from './workout-recorder';
+import { flushRecorders, planIdentity, WorkoutRecorder, type RecorderHandle } from './workout-recorder';
+
+let switchingIdentity = false;
+
+export async function beforeIdentityChange(change: () => Promise<unknown>) {
+  if (switchingIdentity) return;
+  switchingIdentity = true;
+  document.body.inert = true;
+  try {
+    if (!(await flushRecorders()) || !(await flushPendingDrafts())) {
+      throw new Error('训练记录或草稿仍在处理，请确认同步成功后重试。');
+    }
+    await change();
+    location.reload();
+  } catch (error) {
+    switchingIdentity = false;
+    document.body.inert = false;
+    throw error;
+  }
+}
+
+interface Journal {
+  version: string;
+  entries: string[];
+}
+
+let nextGeneration = 0;
 
 interface DayProps {
+  focusRecorder: boolean;
+  onRecorderFocused: () => void;
   shiftDialog: React.RefObject<HTMLDialogElement | null>;
   shiftOpenerRef?: React.RefObject<(() => void) | null>;
   latestE1rms: Record<string, number>;
@@ -86,6 +114,8 @@ function summarizePrescription(items: ExerciseItem[], state?: DayState): {
 }
 
 export function DayEditor({
+  focusRecorder,
+  onRecorderFocused,
   shiftDialog,
   shiftOpenerRef,
   latestE1rms,
@@ -110,7 +140,7 @@ export function DayEditor({
   const [templates, setTemplates] = useState<TrainingTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
   const [templateError, setTemplateError] = useState('');
-  const recorder = useRef<{ flush: () => Promise<boolean> }>(null);
+  const recorder = useRef<RecorderHandle>(null);
   const shiftTriggerRef = useRef<HTMLElement | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const scope = me.activeGym.id + ':' + me.user.id;
@@ -118,6 +148,10 @@ export function DayEditor({
 
   async function load(): Promise<Draft> {
     const state = await api<DayState>('day?day=' + day + '&student=' + sid);
+    return draftFrom(state);
+  }
+
+  function draftFrom(state: DayState): Draft {
     const planItems = state.plan?.items ?? [];
     const items = state.feedback || state.workout?.reopened
       ? planItems
@@ -138,6 +172,89 @@ export function DayEditor({
   });
   const { draft, dirty, busy, error } = useSyncExternalStore(session.subscribe, session.read);
   const state = draft?.state;
+  const [generation] = useState(() => ++nextGeneration);
+  const active = useRef(true);
+  const refreshSeq = useRef(0);
+  const [journal, setJournal] = useState<Journal>({ version: '', entries: [] });
+  const identity = state && planIdentity(state);
+  const context = JSON.stringify([scope, sid, day, generation]);
+  const recorderKey = context + identity;
+  const displayedVersion = state && version(state);
+  useLayoutEffect(() => {
+    if (journal.version && (error || journal.version !== displayedVersion)) discardJournal();
+  }, [journal, displayedVersion, error]);
+
+  function version(value: DayState | FloorProgressResponse): string {
+    return context + planIdentity(value) + ':' + (value.workout?.rev ?? 0);
+  }
+
+  function current(): boolean {
+    const latest = session.read().draft?.state;
+    return active.current && latest && identity === planIdentity(latest);
+  }
+
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      refreshSeq.current++;
+    };
+  }, [session]);
+
+  function discardJournal() {
+    setJournal({ version: '', entries: [] });
+  }
+
+  function confirmOperations(before: DayState, after: DayState, descriptions: string[]) {
+    const time = new Date().toTimeString().slice(0, 8);
+    setJournal((previous) => ({
+      version: version(after),
+      entries: [
+        ...(previous.version === version(before) ? previous.entries : []),
+        ...descriptions.map((text) => time + ' · ' + text),
+      ],
+    }));
+  }
+
+  function acceptSave(saved: WorkoutProgress, descriptions: string[]) {
+    if (!current()) return;
+    const before = session.read().draft.state;
+    if (saved.rev < (before.workout?.rev ?? 0)) return;
+    refreshSeq.current++;
+    confirmOperations(before, { ...before, workout: saved }, descriptions);
+    session.acceptWorkout(saved);
+    changed();
+  }
+
+  async function refreshDay(
+    message = '',
+    remote?: DayState,
+    operation?: { description: string; matches: (next: DayState) => boolean },
+  ) {
+    if (!current()) return;
+    const sequence = ++refreshSeq.current;
+    if (!(await session.flush())) throw new Error('请先同步排课草稿。');
+    if (!current() || sequence !== refreshSeq.current) return;
+    const before = session.read().draft;
+    // A poll may have read the old draft before the pending autosave finished.
+    const useRemote = remote && (remote.draft?.rev ?? 0) >= before.rev;
+    const next = useRemote ? draftFrom(remote) : await load();
+    if (!current() || sequence !== refreshSeq.current || before !== session.read().draft) return;
+    if (operation?.matches(next.state)) {
+      confirmOperations(before.state, next.state, [operation.description]);
+    } else if (operation || version(before.state) !== version(next.state)) {
+      discardJournal();
+    }
+    session.install(next, message);
+    changed();
+  }
+
+  function refreshRecorder(expected?: FloorProgressResponse, description?: string, remote?: DayState) {
+    return refreshDay('', remote, expected && description ? {
+      description,
+      matches: (next) => version(next) === version(expected) && expected.workout.plan === expected.plan.id,
+    } : undefined);
+  }
 
   useEffect(() => {
     setShiftPreview(null);
@@ -190,6 +307,13 @@ export function DayEditor({
   const autoExpand = Boolean(isAdhoc || reopened || started);
   const expanded = expandedKeys[expandedKey] ?? autoExpand;
 
+  useLayoutEffect(() => {
+    if (!focusRecorder || !state || !recorder.current) return;
+    setExpandedKeys((previous) => ({ ...previous, [expandedKey]: true }));
+    recorder.current.focus();
+    onRecorderFocused();
+  }, [focusRecorder, expandedKey, state]);
+
   function openShiftDialog() {
     shiftTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setShiftPreview(null);
@@ -226,17 +350,17 @@ export function DayEditor({
       !confirm('替换当前草稿中的所有动作？')) return;
     if (route === 'publish' && state?.plan && !confirm('将当前草稿更新发布给学员？')) return;
     void session.run(async ({ rev }) => {
-      if (route === 'publish' && recorder.current && !(await recorder.current.flush())) {
-        throw new Error('请先处理未同步的训练记录，再更新发布。');
+      if (recorder.current && !(await recorder.current.flush())) {
+        throw new Error('请先处理未同步的训练记录，再操作日计划。');
       }
+      if (!current()) return;
       await api(route, {
         student: sid,
         ...(route === 'draft/copy' ? { targetDay: day } : { day }),
         rev,
         ...payload,
       });
-      session.install(await load(), message);
-      changed();
+      await refreshDay(message);
     });
   }
 
@@ -258,14 +382,10 @@ export function DayEditor({
     if (!confirm('撤销当天唯一的完成勾选？已填写的重量、次数和计划均保留。')) return;
     void session.run(async () => {
       if (recorder.current && !(await recorder.current.flush())) throw new Error('请先同步训练记录');
-      await api('coach/workout', {
-        student: sid,
-        day,
-        plan: state.plan!.id,
-        rev: state.workout!.rev,
-        setLogs: state.workout!.setLogs.map((row) => row.map((entry) => ({ ...entry, done: false }))),
-      });
-      await session.refreshDay();
+      if (!current() || !(await recorder.current?.undoSingle())) {
+        throw new Error('记录已变化，请刷新后核对。');
+      }
+      if (!current()) return;
       setShiftMode('cascade');
       setShiftPreview(null);
       changed();
@@ -279,6 +399,7 @@ export function DayEditor({
       if (recorder.current && !(await recorder.current.flush())) {
         throw new Error('请先同步训练记录');
       }
+      if (!current()) return;
       const payload = {
         student: sid,
         day,
@@ -290,13 +411,14 @@ export function DayEditor({
       };
       try {
         const result = await api<{ version: string; moves: ShiftMove[] }>('reschedule', payload);
+        if (!current()) return;
         setShiftPreview({
           version: result.version,
           moves: result.moves,
           payload,
         });
       } catch (err) {
-        setShiftError((err as Error).message);
+        if (current()) setShiftError((err as Error).message);
       }
     });
   }
@@ -307,14 +429,15 @@ export function DayEditor({
     const currentPreview = shiftPreview;
     void session.run(async () => {
       try {
+        if (!current()) return;
+        if (!(await recorder.current?.flush())) throw new Error('请先同步训练记录');
+        if (!current()) return;
         await api('reschedule', { ...currentPreview.payload, version: currentPreview.version });
+        if (!current()) return;
         closeShiftDialog();
-        session.install(
-          await load(),
-          `已${shiftWord} ${currentPreview.moves.length} 个训练日，首日移至 ${currentPreview.moves[0].to}`,
-        );
-        changed();
+        await refreshDay(`已${shiftWord} ${currentPreview.moves.length} 个训练日，首日移至 ${currentPreview.moves[0].to}`);
       } catch (err) {
+        if (!current()) return;
         setShiftError((err as Error).message);
         setShiftPreview(null);
       }
@@ -329,9 +452,15 @@ export function DayEditor({
       if (recorder.current && !(await recorder.current.flush())) {
         throw new Error('请先处理未同步的训练记录，再换动作。');
       }
+      if (!current()) return;
       const fresh = await api<DayState>('day?day=' + day + '&student=' + sid);
+      if (!current()) return;
       if (!fresh.plan) throw new Error('当天没有可替换的计划，请刷新后重试。');
-      await api('replace-exercise', {
+      if (version(fresh) !== version(session.read().draft.state)) {
+        discardJournal();
+        throw new Error('计划或进度已变更，请刷新后重试。');
+      }
+      const result = await api<{ rev: number } & Partial<FloorProgressResponse>>('replace-exercise', {
         student: sid,
         day,
         plan: fresh.plan.id,
@@ -342,8 +471,14 @@ export function DayEditor({
         index,
         name: row.name,
       });
-      session.install(await load(), `已换为「${row.name}」`);
-      changed();
+      if (!current()) return;
+      await refreshDay(`已换为「${row.name}」`, undefined, {
+        description: '替换动作 · ' + fresh.plan.items[index].name + ' → ' + row.name,
+        matches: (next) => next.plan?.rev === result.rev && next.plan.items[index]?.name === row.name &&
+          (result.plan
+            ? version(next) === version({ plan: result.plan, workout: result.workout, feedback: null })
+            : !next.feedback && !next.workout?.reopened && (next.workout?.rev ?? 0) <= 1),
+      });
     });
   }
 
@@ -653,7 +788,14 @@ export function DayEditor({
           <WorkoutRecorder
             ref={recorder}
             disabled={busy}
-            key={(state.plan?.id ?? 0) + (reopened ? ':reopened' : '')}
+            key={recorderKey}
+            operations={journal.version === displayedVersion ? journal.entries : []}
+            isCurrent={current}
+            onEdit={() => {
+              refreshSeq.current++;
+            }}
+            onSaved={acceptSave}
+            onDiscard={discardJournal}
             state={state}
             exercises={me.customExercises}
             scope={scope}
@@ -665,11 +807,7 @@ export function DayEditor({
             onExpandedChange={(next: boolean) => {
               setExpandedKeys((previous) => ({ ...previous, [expandedKey]: next }));
             }}
-            onRefresh={async () => {
-              if (!(await session.flush())) return;
-              session.install(await load());
-              changed();
-            }}
+            onRefresh={refreshRecorder}
           />
         </>
       )}

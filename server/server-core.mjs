@@ -47,6 +47,8 @@ const STATIC_FILES = {
   '/workout.css': { file: 'workout.css', contentType: 'text/css; charset=utf-8' },
   '/theme.css': { file: 'theme.css', contentType: 'text/css; charset=utf-8' },
   '/icon.png': { file: 'icon.png', contentType: 'image/png' },
+  '/hero-atmosphere.jpg': { file: 'hero-atmosphere.jpg', contentType: 'image/jpeg' },
+  '/muscle-sculpture-dual.jpg': { file: 'muscle-sculpture-dual.jpg', contentType: 'image/jpeg' },
   '/favicon.ico': { file: 'icon.png', contentType: 'image/png' },
 };
 

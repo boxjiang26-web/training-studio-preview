@@ -446,6 +446,34 @@ button.full, input, textarea {
 }
 
 input { height: 86rpx; }
+
+button.setting-toggle {
+  min-height: 72rpx;
+  background: transparent;
+  padding: 0;
+  gap: 14rpx;
+  font-size: 29rpx;
+}
+
+.setting-value {
+  text-align: right;
+  font-size: 25rpx;
+  font-weight: 400;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setting-chevron {
+  font-size: 38rpx;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.setting-chevron.expanded {
+  transform: rotate(90deg);
+}
 textarea { height: 156rpx; }
 
 .choices {

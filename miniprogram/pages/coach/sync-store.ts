@@ -2,7 +2,7 @@ import { errorText } from '../../utils/format';
 import { createInitialSetLogs } from '../../utils/strength-calc';
 import { clampPosition, differences, nextTurn } from '../../utils/workout-flow';
 import type { Position } from '../../utils/workout-flow';
-import type { DayState, FloorCancelResponse, FloorProgressResponse, SetLogEntry, WorkoutProgress } from '../../utils/types';
+import type { DayState, ExerciseItem, FloorCancelResponse, FloorProgressResponse, SetLogEntry, WorkoutProgress } from '../../utils/types';
 import {
   clearCoachOffline,
   CoachApiError,
@@ -28,13 +28,62 @@ export interface SessionOperation {
   description: string;
 }
 
+interface EditOperation {
+  kind: 'apply' | 'undo';
+  exercise: number;
+  targets: number[];
+}
+
+interface PendingOperation {
+  editSeq: number;
+  kind: EditOperation['kind'];
+  exercise: number;
+  move: ExerciseItem;
+  targets: Array<{ set: number; entry: SetLogEntry }>;
+}
+
 function appendOperation(bucket: SessionBucket, description: string): void {
   const time = new Date().toTimeString().slice(0, 8);
   bucket.operations = [...bucket.operations, { time, description }];
 }
 
+function sameReference(entry: SetLogEntry | undefined, expected: SetLogEntry): boolean {
+  return Boolean(entry && !entry.done && entry.prefilled && !entry.userEdited &&
+    entry.weight === expected.weight && entry.unit === expected.unit && entry.reps === expected.reps);
+}
+
+function confirmOperations(
+  bucket: SessionBucket,
+  frozenSeq: number,
+  frozenRows: SetLogEntry[][],
+  saved: WorkoutProgress,
+): void {
+  const pending = bucket.pendingOperations;
+  bucket.pendingOperations = pending.filter(event => event.editSeq > frozenSeq);
+  if (saved.rev !== bucket.workoutRev + 1 || saved.source !== 'coach' || saved.plan !== bucket.planId ||
+      saved.reopenToken !== bucket.reopenToken || Boolean(saved.reopened) !== bucket.reopened) return;
+
+  for (const event of pending) {
+    const i = event.exercise;
+    if (event.editSeq > frozenSeq || bucket.state.plan?.items[i] !== event.move) continue;
+    const previous = bucket.state.workout?.setLogs[i];
+    const name = bucket.state.plan?.items[i]?.name ?? '';
+    const confirmed = event.targets.filter(({ set, entry }) => {
+      const sent = frozenRows[i]?.[set];
+      const received = saved.setLogs[i]?.[set];
+      if (event.kind === 'undo') return previous?.[set]?.done && sent?.done === false && received?.done === false;
+      return sameReference(sent, entry) && sameReference(received, entry) && !sameReference(previous?.[set], entry);
+    });
+    if (!confirmed.length) continue;
+    appendOperation(bucket, event.kind === 'undo'
+      ? `撤销勾选 · ${name} 第 ${confirmed[0].set + 1} 组`
+      : `${name} · 套用到后续 ${confirmed.length} 组`);
+  }
+}
+
 export interface SessionBucket {
   operations: SessionOperation[];
+  pendingOperations: PendingOperation[];
   key: string;
   studentId: number;
   day: string;
@@ -172,6 +221,10 @@ export class CoachSyncStore {
     return this.buckets.get(bucket.key) === bucket;
   }
 
+  discardPending(bucket: SessionBucket | null): void {
+    if (bucket) bucket.pendingOperations = [];
+  }
+
   // The same bucket object can be rebound to a new plan or reopen while a response is pending.
   guardSession(bucket: SessionBucket): () => boolean {
     const { planId, planInstanceId, reopenToken, reopened } = bucket;
@@ -287,6 +340,7 @@ export class CoachSyncStore {
       day,
       ...identity(remoteState),
       operations: existing && sameSession(existing, remoteState) ? existing.operations : [],
+      pendingOperations: [],
       structuralSeq: 0,
       planRev,
       workoutRev,
@@ -317,11 +371,22 @@ export class CoachSyncStore {
   applyEdit(
     bucket: SessionBucket,
     mutator: (rows: SetLogEntry[][], weightTexts: string[][]) => void,
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; operation?: EditOperation },
   ): void {
     if (!this.valid(bucket) || !bucket.state.plan || bucket.state.feedback || bucket.structuralPending || bucket.conflict) return;
     mutator(bucket.rows, bucket.weightTexts);
     bucket.editSeq += 1;
+    const operation = options?.operation;
+    if (operation) {
+      const { kind, exercise, targets } = operation;
+      bucket.pendingOperations.push({
+        kind,
+        exercise,
+        move: bucket.state.plan.items[exercise],
+        editSeq: bucket.editSeq,
+        targets: targets.map(set => ({ set, entry: bucket.rows[exercise][set] })),
+      });
+    }
     bucket.syncStatus = 'pending';
     bucket.syncError = '';
 
@@ -363,6 +428,8 @@ export class CoachSyncStore {
     }
 
     const runner = (async (): Promise<boolean> => {
+      const current = this.guardSession(bucket);
+      const sessionRows = bucket.rows;
       bucket.writing = true;
       bucket.syncStatus = 'syncing';
       bucket.syncError = '';
@@ -370,10 +437,16 @@ export class CoachSyncStore {
 
       try {
         while (bucket.editSeq > bucket.acknowledgedSeq && !bucket.conflict) {
-          const current = this.guardSession(bucket);
+          // The serial writer also picks up edits made while the previous request was in flight.
+          if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
+          bucket.debounceTimer = null;
           const frozenSeq = bucket.editSeq;
           const frozenRev = bucket.workoutRev;
           const frozenRows = cloneRows(bucket.rows);
+          // Each edit replaces its entry. Discard superseded targets before freezing this batch.
+          for (const event of bucket.pendingOperations) {
+            event.targets = event.targets.filter(({ set, entry }) => sessionRows[event.exercise]?.[set] === entry);
+          }
 
           const saved = await coachRequest<WorkoutProgress>('workout', {
             ...writeTarget(bucket),
@@ -382,16 +455,8 @@ export class CoachSyncStore {
           });
 
           // If a structural op replaced the plan while this response was in flight, drop stale response
-          if (!current()) return false;
-
-          const previous = bucket.state.workout?.setLogs;
-          if (previous) {
-            saved.setLogs.forEach((row, i) => row.forEach((entry, j) => {
-              if (!entry.done && previous[i]?.[j]?.done) {
-                appendOperation(bucket, '撤销勾选 · ' + bucket.state.plan?.items[i].name + ' 第 ' + (j + 1) + ' 组');
-              }
-            }));
-          }
+          if (!current() || sessionRows !== bucket.rows) return false;
+          confirmOperations(bucket, frozenSeq, frozenRows, saved);
 
           // Always advance confirmed server rev even if user typed newer edits while in flight (P0-3)
           bucket.workoutRev = saved.rev;
@@ -410,7 +475,8 @@ export class CoachSyncStore {
         }
         return bucket.editSeq <= bucket.acknowledgedSeq;
       } catch (err) {
-        if (!this.valid(bucket)) return false;
+        if (!current() || sessionRows !== bucket.rows) return false;
+        this.discardPending(bucket);
         if (err instanceof CoachApiError) {
           if (err.status === 401) {
             bucket.syncStatus = 'error';
@@ -496,6 +562,7 @@ export class CoachSyncStore {
     if (!this.valid(bucket)) return false;
     const conflict = bucket.conflict;
     if (!conflict) return true;
+    this.discardPending(bucket);
     const remote = conflict.remoteState;
     if (choice === 'cloud' || conflict.kind !== 'same_plan') {
       this.applyDay(bucket, remote);
@@ -538,6 +605,7 @@ export class CoachSyncStore {
 
   applyDay(bucket: SessionBucket, state: DayState, preferred?: Position, operation?: string): void {
     if (!this.valid(bucket)) return;
+    this.discardPending(bucket);
     if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
     bucket.debounceTimer = null;
     bucket.restDeadline = 0;
@@ -598,6 +666,7 @@ export class CoachSyncStore {
       ...(result.latestE1rms ? { latestE1rms: result.latestE1rms } : {}),
     };
     const nextRows = cloneRows(result.workout.setLogs);
+    this.discardPending(bucket);
     if (!sameSession(bucket, nextState)) bucket.operations = [];
     if (operation) appendOperation(bucket, operation);
     bucket.state = nextState;
@@ -620,8 +689,15 @@ export class CoachSyncStore {
   }
 
   mergeRemotePoll(bucket: SessionBucket, latest: DayState, stamp: ReturnType<typeof readStamp>): boolean {
-    if (!this.canMerge(bucket, stamp)) return false;
     const same = sameSession(bucket, latest) && structure(bucket.state) === structure(latest);
+    if (!this.canMerge(bucket, stamp)) {
+      if (this.valid(bucket) && stamp.key === bucket.key && stamp.structuralSeq === bucket.structuralSeq &&
+          stamp.workoutRev === bucket.workoutRev && (!same || latest.feedback ||
+            (latest.workout?.rev ?? 0) !== bucket.workoutRev || latest.plan?.rev !== bucket.state.plan?.rev)) {
+        this.discardPending(bucket);
+      }
+      return false;
+    }
     if (same && (latest.workout?.rev ?? 0) === bucket.workoutRev &&
         latest.plan?.rev === bucket.state.plan?.rev && !latest.feedback && !bucket.state.feedback) {
       return false;
@@ -649,6 +725,7 @@ export class CoachSyncStore {
     for (const [key, bucket] of this.buckets.entries()) {
       if (bucket.studentId !== studentId) continue;
       if (daySet && !daySet.has(bucket.day)) continue;
+      this.discardPending(bucket);
       if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
       bucket.operations = [];
       this.buckets.delete(key);
@@ -657,6 +734,7 @@ export class CoachSyncStore {
 
   clearAll(): void {
     for (const bucket of this.buckets.values()) {
+      this.discardPending(bucket);
       bucket.operations = [];
       if (bucket.debounceTimer) clearTimeout(bucket.debounceTimer);
     }

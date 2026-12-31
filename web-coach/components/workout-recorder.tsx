@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type {
   AdHocEntry,
   CustomExercise,
@@ -29,8 +29,48 @@ import {
   type LibraryExercise,
 } from '../library';
 
+export interface RecorderHandle {
+  flush: () => Promise<boolean>;
+  undoSingle: () => Promise<boolean>;
+  focus: () => void;
+}
+
+export function planIdentity(state: Pick<DayState, 'plan' | 'workout' | 'feedback'>): string {
+  return JSON.stringify([
+    state.plan?.id, state.plan?.instanceId, Boolean(state.workout?.reopened),
+    state.workout?.reopenToken, state.feedback?.id,
+  ]);
+}
+
+const finalWrites = new Set<Promise<boolean>>();
+const mountedRecorders = new Set<() => Promise<boolean>>();
+
+export async function flushRecorders(): Promise<boolean> {
+  const saving = [...mountedRecorders].map((prepare) => prepare());
+  return (await Promise.all([...finalWrites, ...saving])).every(Boolean);
+}
+
+interface PendingOperation {
+  sequence: number;
+  kind: 'apply' | 'undo';
+  exercise: number;
+  move: ExerciseItem;
+  targets: Array<{ set: number; entry: SetLogEntry }>;
+}
+
+function sameReference(entry: SetLogEntry | undefined, expected: SetLogEntry): boolean {
+  return Boolean(entry?.prefilled && !entry.done && !entry.userEdited &&
+    entry.weight === expected.weight && entry.unit === expected.unit && entry.reps === expected.reps);
+}
+
 interface RecorderProps {
-  ref: React.Ref<{ flush: () => Promise<boolean> }>;
+  ref: React.Ref<RecorderHandle>;
+  operations: string[];
+  isCurrent: () => boolean;
+  onEdit: () => void;
+  onSaved: (saved: WorkoutProgress, descriptions: string[]) => void;
+  onDiscard: () => void;
+  onRefresh: (expected?: FloorProgressResponse, description?: string, remote?: DayState) => Promise<void>;
   disabled: boolean;
   state: DayState;
   exercises: CustomExercise[];
@@ -41,7 +81,6 @@ interface RecorderProps {
   day: string;
   expanded: boolean;
   onExpandedChange: (next: boolean) => void;
-  onRefresh: () => Promise<void>;
 }
 
 type FloorLoadUnit = 'kg' | 'lb' | '自重';
@@ -153,6 +192,11 @@ export function WorkoutRecorder({
   expanded,
   onExpandedChange,
   onRefresh,
+  onSaved,
+  isCurrent,
+  onEdit,
+  onDiscard,
+  operations,
 }: RecorderProps) {
   const { plan, feedback, workout } = state;
   const reopened = Boolean(workout?.reopened);
@@ -195,24 +239,77 @@ export function WorkoutRecorder({
   const submission = useRef<{ signature: string; id: string } | null>(null);
   const debounce = useRef<number>(0);
   const mounted = useRef(true);
-  const refresh = useRef(onRefresh);
-  refresh.current = onRefresh;
+  const confirmed = useRef(state.workout);
+  const editSeq = useRef(0);
+  const events = useRef<PendingOperation[]>([]);
+  const [hint, setApplyHint] = useState('');
+  const identity = planIdentity(state);
   const busy = disabled || submitting || reloading || structuralBusy;
-  useImperativeHandle(ref, () => ({ flush }));
+  const active = () => mounted.current && isCurrent();
+  const flushActive = useRef(flush);
+  const refresh = useRef(onRefresh);
+  const reportSave = useRef(onSaved);
+  const discard = useRef(onDiscard);
+  useLayoutEffect(() => {
+    flushActive.current = flush;
+    refresh.current = onRefresh;
+    reportSave.current = onSaved;
+    discard.current = onDiscard;
+  });
+  useImperativeHandle(ref, () => ({
+    flush: () => structural.current ? Promise.resolve(false) : flush(),
+    undoSingle,
+    focus: () => {
+      container.current?.focus({ preventScroll: true });
+      container.current?.scrollIntoView({ block: 'start' });
+    },
+  }));
 
   function receive(next: DayState) {
-    if (!mounted.current || plan?.id !== next.plan?.id) return;
-    if (!next.feedback && (pending.current || (next.workout?.rev ?? 0) <= revision.current)) return;
-    revision.current = next.workout?.rev ?? 0;
-    pending.current = null;
+    if (!active() || planIdentity(next) !== identity) return;
+    const rev = next.workout?.rev ?? 0;
+    if (rev <= revision.current) return;
+    events.current = [];
+    if (pending.current) {
+      setSyncError('另一端已更新记录，请刷新核对。');
+      return;
+    }
+    confirmed.current = next.workout;
+    revision.current = rev;
+    setApplyHint('');
     setLogs(executionRows(next));
     setSource(next.workout?.source);
     setError('');
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     receive(state);
   }, [state]);
+
+  function acknowledge(snapshot: SetLogEntry[][], sequence: number, saved: WorkoutProgress): string[] {
+    const batch = events.current.filter((event) => event.sequence <= sequence);
+    events.current = events.current.filter((event) => event.sequence > sequence);
+    if (saved.rev !== revision.current + 1 || saved.source !== 'coach') return [];
+    const descriptions: string[] = [];
+    for (const event of batch) {
+      const i = event.exercise;
+      if (plan.items[i] !== event.move) continue;
+      const targets = event.targets.filter(({ set, entry }) => {
+        const previous = confirmed.current?.setLogs[i]?.[set];
+        const sent = snapshot[i]?.[set];
+        const received = saved.setLogs[i]?.[set];
+        if (sent !== entry || pending.current?.[i]?.[set] !== entry) return false;
+        if (event.kind === 'undo') return previous?.done && !sent.done && received?.done === false;
+        return !sameReference(previous, entry) && sameReference(sent, entry) && sameReference(received, entry);
+      });
+      if (targets.length) {
+        descriptions.push(event.kind === 'undo'
+          ? `撤销勾选 · ${event.move.name} 第 ${targets[0].set + 1} 组`
+          : `${event.move.name} · 套用到后续 ${targets.length} 组`);
+      }
+    }
+    return descriptions;
+  }
 
   function workoutPayload(setLogs: SetLogEntry[][]) {
     return {
@@ -245,20 +342,40 @@ export function WorkoutRecorder({
     const save = async (): Promise<boolean> => {
       try {
         while (pending.current) {
+          // Rows are immutable. New edits replace the affected entry while this snapshot is in flight.
           const snapshot = pending.current;
+          const sequence = editSeq.current;
           const saved = await api<WorkoutProgress>('coach/workout', workoutPayload(snapshot));
+          if (saved.plan !== plan.id || saved.reopenToken !== reopenToken ||
+              Boolean(saved.reopened) !== reopened || saved.rev < revision.current) {
+            throw new Error('计划身份已变化，请刷新核对。');
+          }
+          const changes = acknowledge(snapshot, sequence, saved);
+          if (saved.rev > revision.current + 1 || saved.source !== 'coach') {
+            events.current = [];
+            if (mounted.current) discard.current();
+          }
           revision.current = saved.rev;
-          if (snapshot === pending.current) pending.current = null;
-          if (mounted.current) setSource(saved.source);
+          confirmed.current = saved;
+          if (snapshot === pending.current) {
+            pending.current = null;
+            if (active()) setLogs(createInitialSetLogs(plan.items, saved.setLogs));
+          }
+          if (active()) {
+            setSource(saved.source);
+            reportSave.current(saved, changes);
+          }
         }
-        if (mounted.current) {
-          setError('');
-          void refresh.current().catch((err: Error) => setSyncError(err.message));
-        }
+        if (active()) setError('');
         return true;
       } catch (err) {
-        if (mounted.current) setError((err as Error).message);
-        else window.alert(day + ' 的训练记录未能同步，请返回该日期核对。' + (err as Error).message);
+        events.current = [];
+        if (mounted.current) {
+          discard.current();
+          setError((err as Error).message);
+        } else {
+          window.alert(day + ' 的训练记录未能同步，请返回该日期核对。' + (err as Error).message);
+        }
         return false;
       } finally {
         inFlight.current = null;
@@ -269,11 +386,13 @@ export function WorkoutRecorder({
     return inFlight.current;
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
+    const prepare = () => structural.current ? Promise.resolve(false) : flushActive.current();
+    mountedRecorders.add(prepare);
     const leave = (event: BeforeUnloadEvent) => {
       if (!pending.current) return;
-      void flush();
+      void flushActive.current();
       event.preventDefault();
       event.returnValue = true;
     };
@@ -281,27 +400,35 @@ export function WorkoutRecorder({
     return () => {
       mounted.current = false;
       window.removeEventListener('beforeunload', leave);
-      void flush();
+      mountedRecorders.delete(prepare);
+      events.current = [];
+      if (pending.current) {
+        const write = flushActive.current();
+        finalWrites.add(write);
+        void write.finally(() => finalWrites.delete(write));
+      }
     };
   }, []);
 
   useEffect(() => {
     if (!plan || feedback || busy) return;
-    let active = true;
+    let listening = true;
     let polling = false;
     async function sync() {
       if (polling || document.hidden || !container.current?.getClientRects().length || pending.current) return;
+      const sequence = editSeq.current;
       polling = true;
       try {
         const next = await api<DayState>(`day?student=${sid}&day=${day}`);
-        if (!active || pending.current) return;
-        if (next.feedback || next.plan?.id !== plan.id || next.workout?.rev > revision.current) {
-          receive(next);
-          await refresh.current();
+        if (!listening || !active() || structural.current || pending.current || sequence !== editSeq.current) return;
+        if (planIdentity(next) !== identity || (next.workout?.rev ?? 0) > revision.current) {
+          events.current = [];
+          discard.current();
+          await refresh.current(undefined, undefined, next);
         }
-        if (active) setSyncError('');
+        if (listening && active()) setSyncError('');
       } catch (err) {
-        if (active) setSyncError((err as Error).message);
+        if (listening && active()) setSyncError((err as Error).message);
       } finally {
         polling = false;
       }
@@ -310,11 +437,11 @@ export function WorkoutRecorder({
     window.addEventListener('focus', sync);
     if (expanded) void sync();
     return () => {
-      active = false;
+      listening = false;
       window.clearInterval(timer);
       window.removeEventListener('focus', sync);
     };
-  }, [plan?.id, feedback?.id, expanded, busy]);
+  }, [sid, day, scope, plan?.id, plan?.instanceId, reopened, reopenToken, feedback?.id, expanded, busy]);
 
   useEffect(() => {
     if (plan || !adhocOpen) return;
@@ -333,15 +460,77 @@ export function WorkoutRecorder({
     };
   }, [plan, adhocOpen]);
 
-  function edit(i: number, j: number, patch: Partial<SetLogEntry>) {
-    if (feedback || busy) return;
-    const updated = logs.map((row, index) => index !== i ? row :
-      row.map((set, position) => position === j ? applyActual(set, patch) : set));
+  function queueRow(i: number, row: SetLogEntry[], kind?: PendingOperation['kind'], targets: number[] = []) {
+    const updated = logs.map((existing, index) => index === i ? row : existing);
+    onEdit();
+    editSeq.current++;
+    if (kind) {
+      events.current.push({
+        sequence: editSeq.current,
+        kind,
+        exercise: i,
+        move: plan.items[i],
+        targets: targets.map((set) => ({ set, entry: row[set] })),
+      });
+    }
     pending.current = updated;
     setLogs(updated);
     setSaving(true);
     window.clearTimeout(debounce.current);
     debounce.current = window.setTimeout(flush, 350);
+  }
+
+  function edit(i: number, j: number, patch: Partial<SetLogEntry>) {
+    if (feedback || busy || structural.current) return;
+    setApplyHint('');
+    const row = logs[i].map((entry, index) => index === j ? applyActual(entry, patch) : entry);
+    queueRow(i, row, patch.done === false ? 'undo' : undefined, [j]);
+  }
+
+  async function undoSingle(): Promise<boolean> {
+    if (structural.current || feedback || !active() || pending.current) return false;
+    const rows = confirmed.current?.setLogs;
+    if (rows?.flat().filter((entry) => entry.done).length !== 1) return false;
+    const i = rows.findIndex((row) => row.some((entry) => entry.done));
+    const j = rows[i].findIndex((entry) => entry.done);
+    queueRow(i, logs[i].map((entry, index) => index === j ? { ...entry, done: false } : entry), 'undo', [j]);
+    return flush();
+  }
+
+  function applyToRemaining(i: number, j: number) {
+    if (feedback || busy || structural.current) return;
+    const source = logs[i][j];
+    if (source.weight == null && source.reps == null) {
+      setApplyHint('请先输入参考重量或' + (plan.items[i].unit === '秒' ? '时长' : '次数'));
+      return;
+    }
+    let completed = 0;
+    let edited = 0;
+    const targets: number[] = [];
+    const row = logs[i].map((entry, index) => {
+      if (index <= j) return entry;
+      if (entry.done) {
+        completed++;
+        return entry;
+      }
+      if (entry.userEdited) {
+        edited++;
+        return entry;
+      }
+      const next = {
+        ...entry,
+        ...(source.weight != null ? { weight: source.weight, unit: source.unit } : {}),
+        ...(source.reps != null ? { reps: source.reps } : {}),
+        done: false,
+        prefilled: true,
+        userEdited: false,
+      };
+      if (sameReference(entry, next)) return entry;
+      targets.push(index);
+      return next;
+    });
+    setApplyHint(`套用 ${targets.length} 组，跳过已完成 ${completed} 组、手填 ${edited} 组`);
+    if (targets.length) queueRow(i, row, 'apply', targets);
   }
 
   function stepWeight(i: number, j: number, delta: number) {
@@ -351,34 +540,57 @@ export function WorkoutRecorder({
   }
 
   async function reload() {
+    if (structural.current || inFlight.current) return;
     if (pending.current && !window.confirm('放弃本机未同步的修改，读取最新训练记录？')) return;
+    structural.current = true;
     setReloading(true);
+    window.clearTimeout(debounce.current);
+    events.current = [];
+    discard.current();
     try {
       const next = await api<DayState>(`day?student=${sid}&day=${day}`);
+      if (!active()) return;
       pending.current = null;
       revision.current = -1;
       receive(next);
-      await refresh.current();
+      await refresh.current(undefined, undefined, next);
+      if (!active()) return;
       setSyncError('');
+      setApplyHint('');
       setError('');
     } catch (err) {
-      setSyncError((err as Error).message);
+      if (mounted.current) setSyncError((err as Error).message);
     } finally {
-      setReloading(false);
+      structural.current = false;
+      if (mounted.current) setReloading(false);
     }
   }
 
-  async function runStructural(action: () => Promise<void>) {
-    if (structural.current) return;
+  async function runStructural(
+    action: () => Promise<FloorProgressResponse | { cancelled: true } | void>,
+    description?: string,
+  ) {
+    if (structural.current || !active()) return;
     structural.current = true;
     setStructuralBusy(true);
     setError('');
     try {
       if (!feedback && !(await flush())) return;
-      await action();
-      await refresh.current();
+      if (!active()) return;
+      const result = await action();
+      if (!active() || !result) return;
+      events.current = [];
+      if ('cancelled' in result) {
+        discard.current();
+        await refresh.current();
+      } else {
+        await refresh.current(result, description);
+      }
     } catch (err) {
-      if (mounted.current) setError((err as Error).message);
+      if (mounted.current) {
+        discard.current();
+        setError((err as Error).message);
+      }
     } finally {
       structural.current = false;
       if (mounted.current) setStructuralBusy(false);
@@ -388,16 +600,21 @@ export function WorkoutRecorder({
   function mutate(change: FloorChange, prompt?: string) {
     if (!plan || feedback) return;
     if (prompt && !window.confirm(prompt)) return;
-    void runStructural(async () => {
-      const result = await api<FloorProgressResponse | FloorCancelResponse>('coach/floor/mutate', {
-        ...floorTarget(),
-        ...change,
-      });
-      if ('cancelled' in result) {
-        pending.current = null;
-        revision.current = -1;
-      }
-    });
+    const labels: Record<FloorChange['op'], string> = {
+      add_set: '加组',
+      remove_set: '删组',
+      remove_exercise: '删除动作',
+      cancel_adhoc: '撤销速记',
+      rename_exercise: '替换动作',
+      update_exercise: '修改属性',
+      move_exercise: '移动动作',
+      set_group: '修改组合',
+    };
+    const name = plan.items[change.exerciseIndex]?.name ?? '';
+    void runStructural(() => api<FloorProgressResponse | FloorCancelResponse>('coach/floor/mutate', {
+      ...floorTarget(),
+      ...change,
+    }), labels[change.op] + ' · ' + name + (change.name ? ' → ' + change.name : ''));
   }
 
   function updateFloorType(index: number, change: FloorChange, promptName?: string) {
@@ -533,13 +750,13 @@ export function WorkoutRecorder({
     if (!entries.length) return;
     void runStructural(async () => {
       if (plan) {
-        await api<FloorProgressResponse>('coach/floor/append', {
+        return api<FloorProgressResponse>('coach/floor/append', {
           ...floorTarget(),
           entries,
           prefill: true,
         });
       } else {
-        await api<FloorProgressResponse>('coach/adhoc/save', {
+        return api<FloorProgressResponse>('coach/adhoc/save', {
           student: sid,
           day,
           plan: null,
@@ -551,7 +768,7 @@ export function WorkoutRecorder({
           confirm: false,
         });
       }
-    });
+    }, '临场新增 · ' + entries.map((entry) => entry.name).join('、'));
   }
 
   function startFrom(mode: 'last_session' | 'template') {
@@ -561,28 +778,28 @@ export function WorkoutRecorder({
       return;
     }
     void runStructural(async () => {
-      await api<FloorProgressResponse>('coach/floor/start-from', {
+      return api<FloorProgressResponse>('coach/floor/start-from', {
         student: sid,
         day,
         planInstanceId: null,
         mode,
         ...(mode === 'template' ? { templateId: startTemplateId } : {}),
       });
-    });
+    }, mode === 'template' ? '套用模板开练' : '沿用上次课开练');
   }
 
   function reopenFeedback() {
     if (!plan || !feedback) return;
     if (!window.confirm('重新打开修改？原结课数据会保留到重新保存。')) return;
     void runStructural(async () => {
-      await api<FloorProgressResponse>('coach/feedback/reopen', {
+      return api<FloorProgressResponse>('coach/feedback/reopen', {
         student: sid,
         day,
         plan: plan.id,
         planInstanceId: plan.instanceId ?? null,
         feedbackId: feedback.id,
       });
-    });
+    }, '重开修改');
   }
 
   function cancelReopen() {
@@ -590,9 +807,7 @@ export function WorkoutRecorder({
     if (!window.confirm('放弃本次全部修改，恢复原结课记录？')) return;
     void runStructural(async () => {
       const target = floorTarget();
-      await api<{ cancelled: true }>('coach/feedback/reopen-cancel', target);
-      pending.current = null;
-      revision.current = -1;
+      return api<{ cancelled: true }>('coach/feedback/reopen-cancel', target);
     });
   }
 
@@ -611,6 +826,7 @@ export function WorkoutRecorder({
         name,
         includeLoad,
       });
+      if (!mounted.current) return;
       setTemplateOpen(false);
       setTemplateName('');
       setIncludeLoad(false);
@@ -748,7 +964,7 @@ export function WorkoutRecorder({
 
   if (!plan) {
     return (
-      <div className="workout-recorder" ref={container}>
+      <div className="workout-recorder" tabIndex={-1} ref={container}>
         {picker}
         {previewDialog}
         <div className="record-toolbar">
@@ -826,10 +1042,12 @@ export function WorkoutRecorder({
     if (!window.confirm(`已完成 ${logs.flat().filter((entry) => entry.done).length}/${total} 组。确认代为结课？提交后双方均不能再修改本次训练。`)) {
       return;
     }
+    if (structural.current) return;
+    structural.current = true;
     setSubmitting(true);
     setError('');
     try {
-      if (!(await flush())) return;
+      if (!(await flush()) || !active()) return;
       const payload = {
         student: sid,
         day,
@@ -847,17 +1065,23 @@ export function WorkoutRecorder({
         submission.current = { signature, id: makeClientRequestId() };
       }
       await api('coach/feedback', { ...payload, clientRequestId: submission.current.id });
+      if (!active()) return;
       submission.current = null;
+      discard.current();
       await refresh.current();
     } catch (err) {
-      setError((err as Error).message);
+      if (mounted.current) {
+        discard.current();
+        setError((err as Error).message);
+      }
     } finally {
-      setSubmitting(false);
+      structural.current = false;
+      if (mounted.current) setSubmitting(false);
     }
   }
 
   return (
-    <div className="workout-recorder" ref={container}>
+    <div className="workout-recorder" tabIndex={-1} ref={container}>
       {picker}
       {previewDialog}
       {reopened && (
@@ -888,6 +1112,7 @@ export function WorkoutRecorder({
         )}
         <button className="alt" disabled={saving || busy} onClick={reload}>刷新记录</button>
       </div>
+      {hint && <small role="status">{hint}</small>}
       {(error || syncError) && (
         <div role="alert">
           <span>{error || syncError}</span>
@@ -975,7 +1200,7 @@ export function WorkoutRecorder({
                     ? row.length > 1
                     : item.plannedSets != null && j >= item.plannedSets;
                   return (
-                    <div key={j} className={`record-set${entry.done ? ' is-done' : ''}`}>
+                    <div key={j} className={`record-set${entry.done ? ' is-done' : entry.prefilled ? ' is-reference' : ''}`}>
                       <span className="record-ordinal">{warmup ? '热身' : j + 1}</span>
                       <small>{setHint(item, j)}</small>
                       {feedback ? (
@@ -1029,6 +1254,17 @@ export function WorkoutRecorder({
                           <span>{item.unit}</span>
                           <input type="checkbox" checked={entry.done} disabled={busy} aria-label={name + '完成'}
                             onChange={(event) => edit(i, j, { done: event.target.checked })} />
+                          {j + 1 < row.length && (
+                            <button
+                              type="button"
+                              className="alt"
+                              aria-label={name + '套用后续'}
+                              disabled={busy || !row.slice(j + 1).some((target) => !target.done)}
+                              onClick={() => applyToRemaining(i, j)}
+                            >
+                              套用后续
+                            </button>
+                          )}
                           {removable && (
                             <button
                               className="alt"
@@ -1186,6 +1422,12 @@ export function WorkoutRecorder({
           )}
         </>
       )}
+      <details className="recorder-history">
+        <summary>本次打开期间的操作记录，仅在本机显示（{operations.length}）</summary>
+        <ol>
+          {operations.map((operation, index) => <li key={index}>{operation}</li>)}
+        </ol>
+      </details>
     </div>
   );
 }

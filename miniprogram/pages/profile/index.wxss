@@ -1,3 +1,17 @@
+.identity-card {
+  padding-block: 24rpx 12rpx;
+}
+
+.identity-card .title {
+  font-size: 38rpx;
+}
+
+.identity-card .bind-entry {
+  justify-content: flex-start;
+  padding: 0;
+  margin-top: 8rpx;
+}
+
 .goals {
   gap: 8rpx;
 }

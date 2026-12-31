@@ -1,4 +1,5 @@
 import {
+  appearanceModes, appearanceAccents, appearanceSummary,
   applyPageChrome, getAppearancePref, watchPageAppearance, themeClassFor, setAppearancePref, resolveEffectiveTheme,
 } from '../../utils/theme';
 import type { AppearancePref, AccentKey, ThemeMode } from '../../utils/theme';
@@ -28,18 +29,10 @@ Page({
     themeClass: themeClassFor(getAppearancePref()),
     appearance: getAppearancePref(),
     darkMode: resolveEffectiveTheme() === 'dark',
-    modes: [
-      { key: 'system', label: '跟随系统' },
-      { key: 'light', label: '浅色' },
-      { key: 'dark', label: '深色' },
-    ],
-    accents: [
-      { key: 'emerald', label: '翠绿' },
-      { key: 'cyan', label: '青蓝' },
-      { key: 'indigo', label: '靛紫' },
-      { key: 'amber', label: '琥珀橙' },
-      { key: 'coral', label: '活力玫红' },
-    ],
+    modes: appearanceModes,
+    accents: appearanceAccents,
+    appearanceOpen: false,
+    appearanceLabel: appearanceSummary(getAppearancePref()),
     me: null as Me | null,
     form: profileForm(null),
     goals: [1, 2, 3, 4, 5, 6, 7],
@@ -53,6 +46,10 @@ Page({
       { key: 'heightCm', label: '身高 (cm)', type: 'digit' },
       { key: 'weightKg', label: '体重 (kg)', type: 'digit' },
     ],
+    bindingOpen: false,
+    profileOpen: false,
+    profileDirty: false,
+    profileSaving: false,
     code: '',
     error: '',
     busy: false,
@@ -62,10 +59,14 @@ Page({
   },
   debounce: 0,
   version: 0,
-  dirty: false,
+  pendingBinding: null as Me['activeMembership'] | null,
   writing: null as Promise<boolean> | null,
 
   stopAppearance: null as (() => void) | null,
+
+  toggleAppearance() {
+    this.setData({ appearanceOpen: !this.data.appearanceOpen });
+  },
 
   chooseMode(event: WechatMiniprogram.Tap<{ mode: ThemeMode }>) {
     const { mode } = event.currentTarget.dataset;
@@ -80,13 +81,18 @@ Page({
   onShow() {
     this.stopAppearance?.();
     const refreshAppearance = (pref: AppearancePref): void => {
-      this.setData({ themeClass: themeClassFor(pref), appearance: pref, darkMode: resolveEffectiveTheme(pref) === 'dark' });
+      this.setData({
+        themeClass: themeClassFor(pref),
+        appearance: pref,
+        appearanceLabel: appearanceSummary(pref),
+        darkMode: resolveEffectiveTheme(pref) === 'dark',
+      });
       applyPageChrome(pref, { isTabPage: true });
     };
     this.stopAppearance = watchPageAppearance(this, refreshAppearance);
     if (!this.stopAppearance && typeof getCurrentPages === 'function') return;
     if (!requireMembership() || this.data.busy) return;
-    if (activeStudent(this.data.me) && this.dirty) {
+    if (activeStudent(this.data.me) && this.data.profileDirty) {
       if (!this.data.saveError) void this.flush();
       return;
     }
@@ -96,7 +102,7 @@ Page({
   onHide() {
     this.stopAppearance?.();
     this.stopAppearance = null;
-    if (this.dirty && !this.data.saveError) void this.flush();
+    if (this.data.profileDirty && !this.data.saveError) void this.flush();
   },
 
   onUnload() {
@@ -105,43 +111,70 @@ Page({
     clearTimeout(this.debounce);
   },
 
-  async refresh() {
-    clearTimeout(this.debounce);
-    this.dirty = false;
-    this.setData({
-      busy: true, error: '', saveStatus: '', saveError: '', conflict: false,
-    });
+  toggleProfile() {
+    const { busy, profileDirty, profileSaving, conflict, saveError, profileOpen } = this.data;
+    if (busy || profileDirty || profileSaving || conflict || saveError) return;
+    this.setData({ profileOpen: !profileOpen });
+  },
+
+  toggleBinding() {
+    if (!this.data.busy) this.setData({ bindingOpen: !this.data.bindingOpen });
+  },
+
+  async refresh(): Promise<boolean> {
+    if (this.data.busy || this.data.profileDirty || this.writing) return false;
+    this.setData({ busy: true });
+    try {
+      return await this.readProfile();
+    } finally {
+      this.setData({ busy: false });
+    }
+  },
+
+  async readProfile(): Promise<boolean> {
     try {
       const me = await getMe();
+      const target = this.pendingBinding;
+      if (!activeStudent(me) || (target && (me.activeMembership.gymId !== target.gymId ||
+          me.activeMembership.studentId !== target.studentId))) {
+        throw new Error('场馆身份已变化，请重新加载');
+      }
       this.setData({
         me,
         goal: me.weeklyGoal,
         genderIndex: Math.max(0, GENDER_OPTIONS.indexOf(me.profile?.gender || '')),
         levelIndex: Math.max(0, TRAINING_LEVELS.indexOf(me.profile?.trainingLevel || '')),
         form: profileForm(me.profile),
-        code: '',
+        error: '', saveStatus: '', saveError: '', conflict: false,
+        profileDirty: false, profileSaving: false,
+        ...(target ? { code: '', bindingOpen: false } : {}),
       });
+      this.pendingBinding = null;
+      return true;
     } catch (error) {
       this.setData({ error: errorText(error) });
-    } finally {
-      this.setData({ busy: false });
+      return false;
     }
   },
 
   editCode(event: WechatMiniprogram.Input) {
-    this.setData({ code: event.detail.value });
+    if (!this.data.busy) this.setData({ code: event.detail.value });
   },
 
   async changeGym(event: WechatMiniprogram.Tap<{ gym?: number }>) {
     const { gym } = event.currentTarget.dataset;
-    if (this.data.busy) return;
-    this.setData({ busy: true });
+    if (this.data.busy || this.pendingBinding) return;
+    this.setData({ busy: true, bindingOpen: !gym || this.data.bindingOpen });
     try {
       if (!await this.flush()) return notify('请先处理未保存的档案');
-      if (gym) await switchGym(gym);
-      else await bindCode(this.data.code);
+      if (gym) {
+        await switchGym(gym);
+      } else {
+        const result = await bindCode(this.data.code);
+        this.pendingBinding = result.activeMembership;
+      }
       getApp<StudioApp>().completion = null;
-      await this.refresh();
+      if (!await this.readProfile()) notify(this.data.error);
     } catch (error) {
       notify(errorText(error));
     } finally {
@@ -175,7 +208,7 @@ Page({
 
   queueSave() {
     this.version++;
-    this.dirty = true;
+    this.setData({ profileDirty: true, profileOpen: true });
     clearTimeout(this.debounce);
     if (this.data.conflict) return;
     this.setData({ saveStatus: '等待自动保存…', saveError: '' });
@@ -185,16 +218,19 @@ Page({
   async flush(): Promise<boolean> {
     clearTimeout(this.debounce);
     if (this.writing) return this.writing;
+    if (!this.data.profileDirty) return true;
+    this.setData({ profileSaving: true, profileOpen: true });
     this.writing = this.writeChanges();
     try {
       return await this.writing;
     } finally {
       this.writing = null;
+      this.setData({ profileSaving: false });
     }
   },
 
   async writeChanges(): Promise<boolean> {
-    while (this.dirty) {
+    while (this.data.profileDirty) {
       const { me, goal, form, conflict } = this.data;
       if (conflict || !activeStudent(me)) return false;
       if (form.weightKg && (!/^\d+(\.\d)?$/.test(form.weightKg) ||
@@ -212,14 +248,15 @@ Page({
           weightKg: form.weightKg ? Number(form.weightKg) : null,
           injuryTags: form.injuryTags.split(/[,，、]+/).map(tag => tag.trim()).filter(Boolean),
         }, me.profileRev);
-        if (!activeStudent(me) || !this.dirty) return false;
-        this.dirty = version !== this.version;
+        if (!activeStudent(me) || !this.data.profileDirty) return false;
+        const profileDirty = version !== this.version;
         this.setData({
+          profileDirty,
           me: { ...me, profileRev: result.profileRev, profile: result.profile, weeklyGoal: result.weeklyGoal },
-          saveStatus: this.dirty ? '正在保存…' : '已自动保存',
+          saveStatus: profileDirty ? '正在保存…' : '已自动保存',
         });
       } catch (error) {
-        if (!activeStudent(me) || !this.dirty) return false;
+        if (!activeStudent(me) || !this.data.profileDirty) return false;
         const conflict = error instanceof RevisionConflict;
         if (!conflict && version !== this.version) continue;
         this.setData({
@@ -248,9 +285,9 @@ Page({
 
   async restore(merge: boolean) {
     const { me, form, goal, busy } = this.data;
-    if (busy || !activeStudent(me)) return;
+    if (busy || this.writing || !activeStudent(me)) return;
     clearTimeout(this.debounce);
-    this.setData({ busy: true });
+    this.setData({ busy: true, profileOpen: true });
     try {
       const latest = await getMe();
       if (!activeStudent(me)) return;
@@ -261,8 +298,8 @@ Page({
           if (form[key] !== original[key]) next[key] = form[key];
         }
       }
-      this.dirty = merge;
       this.setData({
+        profileDirty: merge,
         me: latest,
         form: next,
         genderIndex: Math.max(0, GENDER_OPTIONS.indexOf(next.gender)),
@@ -292,7 +329,7 @@ Page({
     if (this.data.busy) return;
     this.setData({ busy: true });
     try {
-      if (this.dirty) {
+      if (this.data.profileDirty) {
         const saved = await this.flush();
         if (!saved) {
           const force = await new Promise<boolean>((resolve) =>

@@ -9,13 +9,34 @@ import type {
 interface RingProps {
   label: string;
   percent: number;
-  innerPercent?: number;
+  innerPercent?: number | null;
+  dualTicks?: boolean;
+  centerValue?: string;
+  centerLabel?: string;
+  onCenterClick?: () => void;
 }
 
-export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
-  const { ref, counter } = useChartMotion<SVGSVGElement>(label + ':' + (innerPercent ?? ''), 760, percent);
+export function ActivityRingSvg({
+  label, percent, innerPercent, dualTicks, centerValue, centerLabel, onCenterClick,
+}: RingProps) {
+  const { ref, counter } = useChartMotion<SVGSVGElement>(label + ':' + (innerPercent ?? ''), 760, centerValue == null ? percent : undefined);
 
   function ring(radius: number, value: number, color: string) {
+    if (dualTicks) {
+      const filled = Math.round(Math.min(100, value) * 0.6);
+      return (
+        <g stroke={color} strokeWidth="3" strokeLinecap="round">
+          {Array.from({ length: 60 }, (_, index) => (
+            <line
+              key={index}
+              transform={`rotate(${index * 6} 60 60)`}
+              x1="60" x2="60" y1={56 - radius} y2={64 - radius}
+              strokeOpacity={index < filled ? 1 : 0.17}
+            />
+          ))}
+        </g>
+      );
+    }
     return (
       <g fill="none" stroke={color} strokeWidth="9" transform="rotate(-90 60 60)">
         <circle cx="60" cy="60" r={radius} strokeOpacity=".17" />
@@ -35,29 +56,43 @@ export function ActivityRingSvg({ label, percent, innerPercent }: RingProps) {
   }
 
   const detail = innerPercent == null ? '' : `，组数 ${innerPercent}%`;
-  return (
+  const description = `${label} ${centerValue ?? percent + '%'}${detail}`;
+  const chart = (
     <svg
       ref={ref}
       className="activity-ring"
       role="img"
-      aria-label={`${label} ${percent}%${detail}`}
+      aria-label={description}
       viewBox="0 0 120 120"
     >
       {ring(54, percent, 'var(--accent-ring)')}
       {innerPercent != null && ring(42, innerPercent, 'var(--accent-strength)')}
       <text
-        ref={counter}
+        key={centerValue == null ? 'counter' : 'custom'}
+        ref={centerValue == null ? counter : undefined}
         x="60"
-        y="61"
+        y={centerLabel ? 54 : 61}
         textAnchor="middle"
         dominantBaseline="central"
         fill="var(--text-primary)"
         fontWeight="700"
         fontSize={innerPercent == null ? 26 : 21}
       >
-        {percent + '%'}
+        {centerValue ?? percent + '%'}
       </text>
+      {centerLabel && (
+        <text x="60" y="76" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">
+          {centerLabel}
+        </text>
+      )}
     </svg>
+  );
+  if (!onCenterClick) return chart;
+  return (
+    <span className="ring-control">
+      {chart}
+      <button type="button" aria-label={description} onClick={onCenterClick} />
+    </span>
   );
 }
 

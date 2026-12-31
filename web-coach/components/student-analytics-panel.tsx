@@ -142,12 +142,67 @@ function prevMetricValue(
   return metric === 'sets' ? row.prevSets : metric === 'volume' ? row.prevVolumeKg : row.prevDurationSec;
 }
 
+const regions = ['臀腿', '背', '胸肩', '核心'] as const;
+type Region = typeof regions[number];
+const zones: Array<[Region, number, number, number, number]> = [
+  ['胸肩', 21, 22, 20, 11],
+  ['核心', 25.5, 33, 11, 14],
+  ['背', 60, 21, 18, 23],
+  ['臀腿', 62.5, 44, 13, 12],
+  ['臀腿', 24, 49, 5.6, 18],
+  ['臀腿', 32, 49, 5.6, 18],
+  ['臀腿', 62.5, 55, 5.6, 18],
+  ['臀腿', 70.5, 55, 5.6, 18],
+];
+
+function MuscleSculpture({ groups, metric }: { groups: MuscleComparison[]; metric: MuscleMetric }) {
+  const [region, selectRegion] = useState<Region>('臀腿');
+  const selected = groups.filter((row) => region === '胸肩'
+    ? row.group === '胸' || row.group === '肩'
+    : row.group === region);
+  const totals = selected.reduce((sum, row) => ({
+    sets: sum.sets + row.sets,
+    volumeKg: Number((sum.volumeKg + row.volumeKg).toFixed(2)),
+    durationSec: sum.durationSec + row.durationSec,
+  }), { sets: 0, volumeKg: 0, durationSec: 0 });
+  const hasData = Boolean(totals.sets || totals.volumeKg || totals.durationSec);
+  return (
+    <div className="muscle-map">
+      <div className="muscle-sculpture">
+        <img src="/muscle-sculpture-dual.jpg" alt="正面和背面肌群位置" />
+        {zones.map(([name, left, top, width, height], index) => (
+          <button
+            type="button"
+            key={index}
+            aria-label={name + '热区'}
+            aria-pressed={region === name}
+            className={region === name && hasData ? 'lit' : ''}
+            style={{ left: left + '%', top: top + '%', width: width + '%', height: height + '%' }}
+            onClick={() => selectRegion(name)}
+          />
+        ))}
+      </div>
+      <div>
+        <Segments<Region> label="部位明细" value={region} options={regions.map((name) => [name, name])} onChange={selectRegion} />
+        <p aria-live="polite">{region} · {hasData
+          ? `${totals.sets} 组 · ${totals.volumeKg} kg · ${totals.durationSec} 秒`
+          : '本期暂无训练记录'}</p>
+        {hasData && selected.map((row) => (
+          <div key={row.group}>
+            {row.exercises.filter((ex) => ex.sets || ex.volumeKg || ex.durationSec).map((ex) => (
+              <p key={ex.name}><small>{row.group} · {ex.name}</small>　{formatMuscleValue(ex, metric)}</p>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
   const [metric, setMetric] = useState<MuscleMetric>('sets');
   const [openGroup, setOpenGroup] = useState<string>('');
-  const groups = (data.muscleComparison ?? []).filter(
-    (row) => row.sets > 0 || row.prevSets > 0 || row.volumeKg > 0 || row.durationSec > 0,
-  );
+  const groups = data.muscleComparison ?? [];
   const activeMetric: MuscleMetric = metric === 'duration' && !data.hasTimedWork ? 'sets' : metric;
   const options: Array<[MuscleMetric, string]> = [
     ['sets', '有效组数'],
@@ -166,6 +221,7 @@ function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
         <h3>训练部位分布（本期 vs 上期）</h3>
         <Segments<MuscleMetric> label="对比指标" value={activeMetric} onChange={setMetric} options={options} />
       </div>
+      <MuscleSculpture groups={groups} metric={activeMetric} />
       {ratios && (ratios.pushSets > 0 || ratios.pullSets > 0 || ratios.upperSets > 0 || ratios.lowerSets > 0) && (
         <div className="ratio-strip">
           <span className={ratios.pushPullStatus === '均衡' ? 'pill good' : 'pill warn'}>
@@ -212,6 +268,7 @@ function MuscleComparisonCard({ data }: { data: AnalyticsResponse }) {
                   <b className="muscle-val">{formatMuscleValue(row, activeMetric)}</b>
                   <small className="muscle-delta">较上期 {formatMuscleDelta(row, activeMetric)}</small>
                 </button>
+                {expanded && !row.exercises.length && <small>暂无动作明细</small>}
                 {expanded && row.exercises.length > 0 && (
                   <ul className="muscle-detail">
                     {row.exercises.map((ex) => (

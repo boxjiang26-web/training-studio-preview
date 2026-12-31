@@ -7,6 +7,7 @@ import { IconChevronDown, IconChevronRight } from './icons';
 
 export interface SelectStudentOptions {
   focusInspector?: boolean;
+  focusRecorder?: boolean;
 }
 
 export interface CoachOverviewHandle {
@@ -92,13 +93,21 @@ export function CoachOverview({
     [selectedStudentId, filteredRows],
   );
 
-  if (!data) return error ? <aside role="alert">{error}</aside> : <p className="muted-hint">正在读取总览…</p>;
+  if (!data || data.day !== today) return error ? <aside role="alert">{error}</aside> : <p className="muted-hint">正在读取总览…</p>;
 
   const { highRpeAlerts, painAlerts, churnAlerts, recentPrs } = data;
   const alertCount = highRpeAlerts.length + painAlerts.length + churnAlerts.length;
   const latest = recentPrs[0];
   const loading = data.churnDays !== churnDays;
 
+  const { completedToday, pendingToday } = data;
+  const scheduled = completedToday + pendingToday;
+  const progress = scheduled ? Math.round(100 * completedToday / scheduled) : null;
+  const drafts = rosterToday.filter((row) => row.status === 'draft').length;
+  const shortcuts = [
+    ...rosterToday.filter((row) => row.status === 'pending'),
+    ...rosterToday.filter((row) => row.status === 'completed'),
+  ].slice(0, 3);
   const restCount = rosterToday.filter((row) => row.status === 'rest').length;
   const filteredCompleted = filteredRows.filter((row) => row.status === 'completed').length;
   const filteredPending = filteredRows.filter((row) => row.status === 'pending').length;
@@ -140,6 +149,35 @@ export function CoachOverview({
 
   return (
     <div className="overview-panel" role="region" aria-label="今日总览看板">
+      <section className="today-progress" aria-label="今日训练进展">
+        <div>
+          <h2>今日训练进展</h2>
+          <p>已完成 {completedToday} 人 · 待练 {pendingToday} 人 · 草稿 {drafts} 人</p>
+          {progress == null && <small>当日暂无待执行计划</small>}
+          <div className="inline-actions">
+            {shortcuts.map((row) => (
+              <button
+                type="button"
+                key={row.id}
+                className="alt"
+                disabled={Boolean(error)}
+                onClick={() => onSelectStudent(row.id, today, { focusRecorder: true })}
+              >
+                {row.name} · {row.status === 'pending' ? '进入代记' : '查看记录'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="today-ring">
+          <ActivityRingSvg
+            label="当日训练完成率"
+            dualTicks
+            percent={progress ?? 0}
+            centerValue={progress == null ? '—' : progress + '%'}
+          />
+          <small>当日训练完成率</small>
+        </div>
+      </section>
       <div className="health-head overview-topbar">
         <h2>
           今日队列 <small>{today}</small>

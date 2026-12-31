@@ -50,6 +50,13 @@ function mockService() {
     }
     if (route === 'me') return reply(me);
     if (route === 'cycle-weeks' || route === 'cycle-reports') return reply([]);
+    if (route === 'auth/bind') {
+      if (data.code !== '123456') return reply({ error: '绑定码无效' }, 400);
+      me.activeMembership = memberships[0];
+      me.profile = null;
+      me.profileRev = 'bound';
+      return reply(me);
+    }
     if (route === 'auth/switch-gym') {
       me.activeMembership = memberships[1];
       me.profile = null;
@@ -83,7 +90,7 @@ function mockService() {
     app, me, requests, notices,
     posts: route => requests.filter(item => item.route === route).map(item => item.data),
     hold: route => { pause = route; },
-    release: body => pending(body),
+    release: (body, status) => pending(body, status),
     disconnect: value => { offline = value; },
   };
 }
@@ -117,19 +124,34 @@ function verifyWorkoutFlowDomain(flow) {
 
 async function profile(page, service) {
   const { me, posts } = service;
-  await page.refresh();
+  assert.equal(await page.refresh(), true);
+  assert.equal(page.data.profileOpen, false);
+  assert.equal(page.data.bindingOpen, false);
+  const assertProtected = () => {
+    page.toggleProfile();
+    assert.equal(page.data.profileOpen, true);
+    assert.equal(page.data.profileDirty, true);
+  };
   page.chooseGoal(event({ goal: 4 }));
   page.edit(input('injuryNotes', '右肩热身'));
   page.edit(input('weightKg', '55'));
+  assertProtected();
+  assert.equal(await page.refresh(), false);
   assert.equal(posts('profile').length, 0);
   await delay(710);
   assert.equal(posts('profile').length, 1);
   assert.equal(me.profile.weightKg, 55);
   assert.equal(me.weeklyGoal, 4);
+  assert.equal(page.data.profileDirty, false);
+  assert.equal(page.data.profileOpen, true);
+  page.toggleProfile();
+  assert.equal(page.data.profileOpen, false);
 
   service.hold('profile');
   page.edit(input('weightKg', '56'));
   const saving = page.flush();
+  assert.equal(page.data.profileSaving, true);
+  assertProtected();
   page.edit(input('weightKg', '57'));
   page.chooseGoal(event({ goal: 6 }));
   assert.equal(posts('profile').length, 2);
@@ -137,6 +159,8 @@ async function profile(page, service) {
   me.profileRev = 'v2';
   service.release(me);
   await saving;
+  assert.equal(page.data.profileSaving, false);
+  assert.equal(page.data.profileDirty, false);
   assert.deepEqual(posts('profile').map(body => body.profileRev), ['v0', 'v0+', 'v2']);
   assert.equal(me.profile.weightKg, 57);
   assert.equal(me.weeklyGoal, 6);
@@ -145,6 +169,13 @@ async function profile(page, service) {
   page.edit(input('weightKg', '58'));
   assert.equal(await page.flush(), false);
   assert.match(page.data.saveError, /无法连接/);
+  assertProtected();
+  page.toggleBinding();
+  page.editCode(input('code', '123456'));
+  await page.changeGym(event({}));
+  assert.equal(posts('auth/bind').length, 0);
+  assert.equal(page.data.bindingOpen, true);
+  assert.equal(page.data.code, '123456');
   await page.changeGym(event({ gym: 2 }));
   assert.equal(posts('auth/switch-gym').length, 0);
   assert.equal(page.data.form.weightKg, '58');
@@ -156,6 +187,9 @@ async function profile(page, service) {
   page.edit(input('weightKg', '59'));
   assert.equal(await page.flush(), false);
   assert.equal(page.data.conflict, true);
+  assertProtected();
+  await page.changeGym(event({ gym: 2 }));
+  assert.equal(posts('auth/switch-gym').length, 0);
   await page.restore(true);
   assert.equal(me.profile.weightKg, 59);
   assert.equal(me.profile.heightCm, 168);
@@ -169,6 +203,35 @@ async function profile(page, service) {
   await page.flush();
   assert.equal(posts('profile').at(-1).student, 22);
   assert.equal(posts('profile').at(-1).profileRev, 'other');
+  page.editCode(input('code', '999999'));
+  await page.changeGym(event({}));
+  assert.equal(page.data.bindingOpen, true);
+  assert.equal(page.data.code, '999999');
+  assert.equal(page.data.me.activeMembership.studentId, 22);
+  page.editCode(input('code', '123456'));
+  service.hold('me');
+  const binding = page.changeGym(event({}));
+  await delay(10);
+  service.release({ error: '读取失败' }, 400);
+  await binding;
+  assert.ok(page.data.error);
+  assert.equal(page.data.bindingOpen, true);
+  assert.equal(page.data.code, '123456');
+  await page.changeGym(event({}));
+  assert.equal(posts('auth/bind').length, 2);
+  assert.equal(await page.refresh(), true);
+  assert.equal(page.data.me.activeMembership.studentId, 11);
+  assert.equal(page.data.bindingOpen, false);
+  assert.equal(page.data.code, '');
+  assert.equal(page.data.error, '');
+  page.edit(input('weightKg', '301'));
+  assert.equal(await page.flush(), false);
+  assertProtected();
+  await page.restore(false);
+  assert.equal(page.data.profileDirty, false);
+  assert.equal(page.data.profileOpen, true);
+  page.toggleProfile();
+  assert.equal(page.data.profileOpen, false);
 }
 
 export default async function verify() {
@@ -181,6 +244,10 @@ export default async function verify() {
   assert.ok(today.includes('bindtap="openCoach"'));
   assert.doesNotMatch(profileMarkup, /已发布训练周|bindtap="week"|bindtap="save"|<navigator/);
   assert.ok(profileMarkup.includes('bindtap="openCoach"'));
+  assert.ok(profileMarkup.indexOf('动作示范库') < profileMarkup.indexOf('本馆个人档案'));
+  for (const action of ['保留本机修改', '读取云端', '重试']) {
+    assert.ok(profileMarkup.includes(action) && profileMarkup.indexOf(action) < profileMarkup.indexOf('wx:if="{{profileOpen}}"'));
+  }
 
   const hooks = registerMiniProgramImports();
   const service = mockService();
